@@ -1,0 +1,118 @@
+import { EventEmitter } from 'node:events'
+import { HttpException, HttpStatus, NotFoundException } from '@nestjs/common'
+import type { Response } from 'express'
+import { AssistantController } from './assistant.controller'
+import type { AssistantService } from './assistant.service'
+import type { UserSession } from '@/auth/auth.config'
+
+const SESSION = {
+  user: { id: 'u1', name: 'Ploy', isAnonymous: false, universityId: 'k' },
+} as unknown as UserSession
+const USER = { id: 'u1', name: 'Ploy', isAnonymous: false, universityName: 'KMUTT' }
+
+function fakeResponse() {
+  const res = new EventEmitter() as EventEmitter & {
+    writeHead: jest.Mock
+    flushHeaders: jest.Mock
+    write: jest.Mock
+    end: jest.Mock
+  }
+  res.writeHead = jest.fn()
+  res.flushHeaders = jest.fn()
+  res.write = jest.fn()
+  res.end = jest.fn()
+  return res
+}
+
+describe('AssistantController', () => {
+  let service: Record<string, jest.Mock>
+  let controller: AssistantController
+
+  beforeEach(() => {
+    service = {
+      userFromSession: jest.fn().mockResolvedValue(USER),
+      sendMessage: jest.fn(),
+      listConversations: jest.fn(),
+      status: jest.fn(),
+    }
+    controller = new AssistantController(service as unknown as AssistantService)
+  })
+
+  describe('POST conversations/:id/messages', () => {
+    it('streams each event as an SSE frame, then ends', async () => {
+      service.sendMessage.mockImplementation(async function* () {
+        yield { type: 'text', delta: 'Hi' }
+        yield { type: 'done', messageId: 'm1' }
+      })
+      const res = fakeResponse()
+
+      await controller.sendMessage('c1', { text: 'Hello' }, SESSION, res as unknown as Response)
+
+      expect(service.sendMessage).toHaveBeenCalledWith('c1', USER, 'Hello', expect.any(AbortSignal))
+      expect(res.writeHead).toHaveBeenCalledWith(
+        200,
+        expect.objectContaining({ 'Content-Type': 'text/event-stream' }),
+      )
+      expect(res.write.mock.calls.map((c) => c[0])).toEqual([
+        'data: {"type":"text","delta":"Hi"}\n\n',
+        'data: {"type":"done","messageId":"m1"}\n\n',
+      ])
+      expect(res.end).toHaveBeenCalled()
+    })
+
+    it.each([
+      ['404', new NotFoundException('Conversation not found')],
+      ['429', new HttpException('limit', HttpStatus.TOO_MANY_REQUESTS)],
+    ])('a %s before the first event is thrown before any header is sent', async (_c, error) => {
+      // A stream whose first next() rejects, as the service's checks do.
+      service.sendMessage.mockReturnValue({
+        [Symbol.asyncIterator]: () => ({
+          next: () => Promise.reject(error),
+          return: () => Promise.resolve({ done: true, value: undefined }),
+        }),
+      })
+      const res = fakeResponse()
+
+      await expect(
+        controller.sendMessage('c1', { text: 'Hello' }, SESSION, res as unknown as Response),
+      ).rejects.toBe(error)
+      expect(res.writeHead).not.toHaveBeenCalled()
+    })
+
+    it('a failure after streaming started is sent as an error event', async () => {
+      service.sendMessage.mockImplementation(async function* () {
+        yield { type: 'text', delta: 'Hi' }
+        throw new HttpException('busy', HttpStatus.SERVICE_UNAVAILABLE)
+      })
+      const res = fakeResponse()
+
+      await controller.sendMessage('c1', { text: 'Hello' }, SESSION, res as unknown as Response)
+
+      expect(res.write).toHaveBeenLastCalledWith(
+        'data: {"type":"error","status":503,"message":"busy"}\n\n',
+      )
+      expect(res.end).toHaveBeenCalled()
+    })
+
+    it('aborts the generation when the student closes the connection', async () => {
+      let signal: AbortSignal | undefined
+      const res = fakeResponse()
+      service.sendMessage.mockImplementation(async function* (
+        _id: string,
+        _u: unknown,
+        _t: string,
+        s: AbortSignal,
+      ) {
+        signal = s
+        yield { type: 'text', delta: 'a' }
+        res.emit('close')
+        yield { type: 'text', delta: 'b' }
+      })
+
+      await controller.sendMessage('c1', { text: 'Hello' }, SESSION, res as unknown as Response)
+
+      expect(signal?.aborted).toBe(true)
+      expect(res.write).toHaveBeenCalledTimes(1)
+    })
+  })
+})

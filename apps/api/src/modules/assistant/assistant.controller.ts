@@ -1,0 +1,152 @@
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  HttpException,
+  Logger,
+  Param,
+  Patch,
+  Post,
+  Res,
+  UseGuards,
+} from '@nestjs/common'
+import {
+  ApiCreatedResponse,
+  ApiExcludeEndpoint,
+  ApiNoContentResponse,
+  ApiOkResponse,
+  ApiTags,
+} from '@nestjs/swagger'
+import { Throttle } from '@nestjs/throttler'
+import { Session } from '@thallesp/nestjs-better-auth'
+import type { Response } from 'express'
+import type { UserSession } from '@/auth/auth.config'
+import { GuestReadOnly } from '@/common/decorators/guest-read-only.decorator'
+import { ResponseMessage } from '@/common/decorators/response-message.decorator'
+import { ThrottleBucket } from '@/common/decorators/throttle-bucket.decorator'
+import { UserThrottlerGuard } from '@/common/guards/user-throttler.guard'
+import { formatSseEvent, SSE_HEADERS } from '@/common/utils/sse'
+import { AssistantService } from './assistant.service'
+import { RenameConversationDto } from './dto/rename-conversation.dto'
+import { SendAssistantMessageDto } from './dto/send-assistant-message.dto'
+import {
+  AssistantConversationEntity,
+  AssistantMessageEntity,
+  AssistantStatusEntity,
+} from './entities/assistant.entity'
+
+/**
+ * The Assistant (US-41): a student's saved conversations with Gemini. Guests get 403 everywhere,
+ * reads included, in the service.
+ */
+@ApiTags('assistant')
+@GuestReadOnly()
+@Controller('assistant')
+export class AssistantController {
+  private readonly logger = new Logger(AssistantController.name)
+
+  constructor(private readonly assistantService: AssistantService) {}
+
+  private async user(session: UserSession) {
+    return this.assistantService.userFromSession(session.user)
+  }
+
+  @Get('status')
+  @ApiOkResponse({ type: AssistantStatusEntity })
+  @ResponseMessage('Assistant status fetched')
+  async status(@Session() session: UserSession) {
+    return this.assistantService.status(await this.user(session))
+  }
+
+  @Get('conversations')
+  @ApiOkResponse({ type: [AssistantConversationEntity] })
+  @ResponseMessage('Conversations fetched')
+  async listConversations(@Session() session: UserSession) {
+    return this.assistantService.listConversations(await this.user(session))
+  }
+
+  @Post('conversations')
+  @ApiCreatedResponse({ type: AssistantConversationEntity })
+  @ResponseMessage('Conversation created')
+  async createConversation(@Session() session: UserSession) {
+    return this.assistantService.createConversation(await this.user(session))
+  }
+
+  @Patch('conversations/:id')
+  @ApiOkResponse({ type: AssistantConversationEntity })
+  @ResponseMessage('Conversation renamed')
+  async rename(
+    @Param('id') id: string,
+    @Body() dto: RenameConversationDto,
+    @Session() session: UserSession,
+  ) {
+    return this.assistantService.rename(id, await this.user(session), dto.title)
+  }
+
+  @Delete('conversations/:id')
+  @HttpCode(204)
+  @ApiNoContentResponse()
+  async remove(@Param('id') id: string, @Session() session: UserSession) {
+    await this.assistantService.remove(id, await this.user(session))
+  }
+
+  @Get('conversations/:id/messages')
+  @ApiOkResponse({ type: [AssistantMessageEntity] })
+  @ResponseMessage('Messages fetched')
+  async getMessages(@Param('id') id: string, @Session() session: UserSession) {
+    return this.assistantService.getMessages(id, await this.user(session))
+  }
+
+  /**
+   * Streams the reply over SSE, written by hand like `PostsController.aiChatStream`: the first
+   * event is pulled before any header goes out, so a 403, 404, 429 or 503 is still a real status.
+   */
+  @Post('conversations/:id/messages')
+  @UseGuards(UserThrottlerGuard)
+  @Throttle({ default: { limit: 20, ttl: 60000 } })
+  @ThrottleBucket('assistant')
+  @ApiExcludeEndpoint()
+  async sendMessage(
+    @Param('id') id: string,
+    @Body() dto: SendAssistantMessageDto,
+    @Session() session: UserSession,
+    @Res() res: Response,
+  ) {
+    const abort = new AbortController()
+    const stream = this.assistantService.sendMessage(
+      id,
+      await this.user(session),
+      dto.text,
+      abort.signal,
+    )
+    const iterator = stream[Symbol.asyncIterator]()
+    const first = await iterator.next()
+
+    let clientGone = false
+    res.on('close', () => {
+      clientGone = true
+      abort.abort()
+    })
+
+    res.writeHead(200, SSE_HEADERS)
+    res.flushHeaders?.()
+
+    try {
+      for (let result = first; !result.done; result = await iterator.next()) {
+        if (clientGone) break
+        res.write(formatSseEvent(result.value))
+      }
+    } catch (err) {
+      const status = err instanceof HttpException ? err.getStatus() : 500
+      const message =
+        err instanceof HttpException ? err.message : 'Something went wrong. Please try again.'
+      this.logger.warn(`Assistant stream failed for conversation ${id}: ${String(err)}`)
+      if (!clientGone) res.write(formatSseEvent({ type: 'error', status, message }))
+    } finally {
+      await iterator.return?.(undefined)
+      res.end()
+    }
+  }
+}
