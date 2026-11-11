@@ -8,6 +8,8 @@ import type { PostsService } from '@/modules/posts/posts.service'
 import type { PostsRepository } from '@/modules/posts/posts.repository'
 import type { CoursesService } from '@/modules/courses/courses.service'
 import type { ExamsService } from '@/modules/exams/exams.service'
+import type { CommentsService } from '@/modules/posts/comments/comments.service'
+import type { PostRequestsService } from '@/modules/post-requests/post-requests.service'
 import { createBoardSchema, boardSlugSchema } from '@/modules/mcp/dto/board.dto'
 import { drawBoardSchema } from '@/modules/mcp/dto/draw-board.dto'
 import { requestUploadUrlSchema } from '@/modules/mcp/dto/request-upload-url.dto'
@@ -19,6 +21,10 @@ jest.mock('@/modules/posts/posts.service', () => ({ PostsService: class {} }))
 jest.mock('@/modules/posts/posts.repository', () => ({ PostsRepository: class {} }))
 jest.mock('@/modules/courses/courses.service', () => ({ CoursesService: class {} }))
 jest.mock('@/modules/exams/exams.service', () => ({ ExamsService: class {} }))
+jest.mock('@/modules/posts/comments/comments.service', () => ({ CommentsService: class {} }))
+jest.mock('@/modules/post-requests/post-requests.service', () => ({
+  PostRequestsService: class {},
+}))
 
 /** A fake McpToolsService whose methods carry the same scopes as the real one. */
 class FakeMcpToolsService {
@@ -56,6 +62,13 @@ const READ_NAMES = [
   'list_my_exams',
   'list_saved_posts',
 ]
+const WRITE_NAMES = [
+  'comment_on_post',
+  'react_to_post',
+  'save_post',
+  'unsave_post',
+  'create_request',
+]
 
 const CTX: ToolContext = {
   user: { id: 'u1', role: 'STUDENT', departmentId: 'd1', enrollmentYear: 2026 },
@@ -67,13 +80,20 @@ describe('AgentToolsService', () => {
   let service: AgentToolsService
 
   beforeEach(() => {
-    posts = { findOne: jest.fn(), searchPosts: jest.fn(), chatWithPost: jest.fn() }
+    posts = {
+      findOne: jest.fn(),
+      searchPosts: jest.fn(),
+      chatWithPost: jest.fn(),
+      savePost: jest.fn(),
+    }
     service = new AgentToolsService(
       new FakeMcpToolsService() as unknown as McpToolsService,
       posts as unknown as PostsService,
       { findSaved: jest.fn() } as unknown as PostsRepository,
       { findAll: jest.fn() } as unknown as CoursesService,
       { findInRange: jest.fn() } as unknown as ExamsService,
+      { create: jest.fn() } as unknown as CommentsService,
+      { create: jest.fn() } as unknown as PostRequestsService,
     )
   })
 
@@ -100,14 +120,15 @@ describe('AgentToolsService', () => {
   })
 
   describe('Assistant', () => {
-    it('offers only the 6 read tools', () => {
-      expect(service.forAssistant().map((t) => t.name)).toEqual(READ_NAMES)
-      expect(service.forAssistant().every((t) => t.kind === 'read')).toBe(true)
+    it('offers the 6 read tools and the 5 write tools', () => {
+      expect(service.forAssistant().map((t) => t.name)).toEqual([...READ_NAMES, ...WRITE_NAMES])
+      expect(WRITE_NAMES.every((name) => service.isWrite(name))).toBe(true)
+      expect(READ_NAMES.some((name) => service.isWrite(name))).toBe(false)
     })
 
     it('describes each tool to Gemini with a JSON schema of its input', () => {
       const declarations = service.geminiDeclarations()
-      expect(declarations.map((d) => d.name)).toEqual(READ_NAMES)
+      expect(declarations.map((d) => d.name)).toEqual([...READ_NAMES, ...WRITE_NAMES])
       for (const d of declarations) {
         expect(d.description).toBeTruthy()
         expect(d.parametersJsonSchema).toMatchObject({ type: 'object' })
@@ -149,6 +170,48 @@ describe('AgentToolsService', () => {
       const outcome = await service.runForAssistant(CTX, 'get_post', { postId: 'p1' })
       expect(outcome.result).toMatchObject({ id: 'p1', title: 'Week 1' })
       expect(outcome.sources).toEqual([{ id: 'p1', title: 'Week 1' }])
+    })
+  })
+
+  describe('write tools', () => {
+    it('never runs a write tool from a function call', async () => {
+      const outcome = await service.runForAssistant(CTX, 'save_post', { postId: 'p1' })
+      expect(outcome.result).toEqual({
+        error: 'save_post changes data and needs the student to confirm',
+      })
+      expect(posts.savePost).not.toHaveBeenCalled()
+    })
+
+    it('proposes a write: validated arguments and the card text, without running it', async () => {
+      posts.findOne.mockResolvedValue({ id: 'p1', title: 'Week 1' })
+
+      await expect(service.proposeWrite(CTX, 'save_post', { postId: 'p1' })).resolves.toEqual({
+        ok: true,
+        tool: 'save_post',
+        args: { postId: 'p1' },
+        summary: 'Save Week 1',
+        targetType: 'post',
+        targetId: 'p1',
+      })
+      expect(posts.savePost).not.toHaveBeenCalled()
+    })
+
+    it('refuses to propose with invalid arguments or for a post the student cannot see', async () => {
+      await expect(service.proposeWrite(CTX, 'save_post', {})).resolves.toMatchObject({ ok: false })
+      posts.findOne.mockRejectedValue(new NotFoundException())
+      await expect(service.proposeWrite(CTX, 'save_post', { postId: 'p9' })).resolves.toEqual({
+        ok: false,
+        error: 'Not found, or not visible to this student',
+      })
+    })
+
+    it('runs a confirmed write with the saved arguments', async () => {
+      await service.runConfirmed(CTX, 'save_post', { postId: 'p1' })
+      expect(posts.savePost).toHaveBeenCalledWith('p1', 'u1', CTX.scope)
+    })
+
+    it('refuses to run anything but a write tool as a confirmed action', async () => {
+      await expect(service.runConfirmed(CTX, 'get_post', { postId: 'p1' })).rejects.toThrow()
     })
   })
 

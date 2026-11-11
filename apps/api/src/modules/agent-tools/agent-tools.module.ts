@@ -3,6 +3,7 @@ import { CollabModule } from '@/modules/collab/collab.module'
 import { PostsModule } from '@/modules/posts/posts.module'
 import { CoursesModule } from '@/modules/courses/courses.module'
 import { ExamsModule } from '@/modules/exams/exams.module'
+import { PostRequestsModule } from '@/modules/post-requests/post-requests.module'
 import { FilesModule } from '@/modules/files/files.module'
 import { PrismaModule } from '@/prisma/prisma.module'
 import { McpRepository } from '@/modules/mcp/mcp.repository'
@@ -14,7 +15,15 @@ import { AgentToolsService } from './agent-tools.service'
  * can both use the list without importing each other.
  */
 @Module({
-  imports: [CollabModule, PostsModule, CoursesModule, ExamsModule, FilesModule, PrismaModule],
+  imports: [
+    CollabModule,
+    PostsModule,
+    CoursesModule,
+    ExamsModule,
+    PostRequestsModule,
+    FilesModule,
+    PrismaModule,
+  ],
   providers: [AgentToolsService, McpToolsService, McpRepository],
   exports: [AgentToolsService],
 })

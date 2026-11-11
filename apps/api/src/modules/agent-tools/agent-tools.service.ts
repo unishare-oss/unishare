@@ -6,14 +6,32 @@ import { PostsService } from '@/modules/posts/posts.service'
 import { PostsRepository } from '@/modules/posts/posts.repository'
 import { CoursesService } from '@/modules/courses/courses.service'
 import { ExamsService } from '@/modules/exams/exams.service'
+import { CommentsService } from '@/modules/posts/comments/comments.service'
+import { PostRequestsService } from '@/modules/post-requests/post-requests.service'
 import type { AgentTool, SourcePost, ToolContext } from './agent-tool.types'
 import { mcpTools } from './mcp-tools'
 import { readTools } from './read-tools'
+import { writeTools } from './write-tools'
 
 export interface ToolOutcome {
   result: unknown
   sources: SourcePost[]
+  /** A write proposed for the student to confirm (US-43). */
+  action?: { id: string; summary: string }
 }
+
+export type WriteProposal =
+  | {
+      ok: true
+      tool: string
+      args: Record<string, unknown>
+      summary: string
+      targetType: 'post' | 'course'
+      targetId: string
+    }
+  | { ok: false; error: string }
+
+const NOT_VISIBLE = 'Not found, or not visible to this student'
 
 export interface GeminiDeclaration {
   name: string
@@ -36,12 +54,15 @@ export class AgentToolsService {
     postsRepository: PostsRepository,
     courses: CoursesService,
     exams: ExamsService,
+    comments: CommentsService,
+    postRequests: PostRequestsService,
     @Optional() config?: ConfigService,
   ) {
     const academicStartMonth = Number(config?.get<string>('ACADEMIC_START_MONTH') ?? 8)
     this.tools = [
       ...mcpTools(mcpToolsService),
       ...readTools({ posts, postsRepository, courses, exams, academicStartMonth }),
+      ...writeTools({ posts, comments, postRequests, courses }),
     ]
   }
 
@@ -50,9 +71,16 @@ export class AgentToolsService {
     return this.tools.filter((tool) => tool.surfaces.includes('mcp'))
   }
 
-  /** The tools the Assistant may call. Write tools join in US-43. */
+  /** The tools the Assistant may call: read tools run at once, write tools need a Confirm. */
   forAssistant(): AgentTool[] {
-    return this.tools.filter((tool) => tool.surfaces.includes('assistant') && tool.kind === 'read')
+    return this.tools.filter(
+      (tool) =>
+        tool.surfaces.includes('assistant') && (tool.kind === 'read' || tool.kind === 'write'),
+    )
+  }
+
+  isWrite(name: string): boolean {
+    return this.forAssistant().some((tool) => tool.name === name && tool.kind === 'write')
   }
 
   geminiDeclarations(): GeminiDeclaration[] {
@@ -75,6 +103,12 @@ export class AgentToolsService {
   async runForAssistant(ctx: ToolContext, name: string, args: unknown): Promise<ToolOutcome> {
     const tool = this.forAssistant().find((t) => t.name === name)
     if (!tool) return { result: { error: `Unknown function: ${name}` }, sources: [] }
+    if (tool.kind === 'write') {
+      return {
+        result: { error: `${name} changes data and needs the student to confirm` },
+        sources: [],
+      }
+    }
 
     const parsed = tool.input.safeParse(args ?? {})
     if (!parsed.success) {
@@ -86,10 +120,47 @@ export class AgentToolsService {
       return { result, sources: tool.sources?.(result) ?? [] }
     } catch (err) {
       if (err instanceof NotFoundException || err instanceof ForbiddenException) {
-        return { result: { error: 'Not found, or not visible to this student' }, sources: [] }
+        return { result: { error: NOT_VISIBLE }, sources: [] }
       }
       this.logger.warn(`Assistant tool ${name} failed: ${String(err)}`)
       return { result: { error: 'That did not work. Try again later.' }, sources: [] }
     }
+  }
+
+  /**
+   * A write Gemini asked for, checked and described but not run: what the confirm card shows and
+   * what Confirm will run. Fails (and nothing is saved) for invalid input or an invisible target.
+   */
+  async proposeWrite(ctx: ToolContext, name: string, args: unknown): Promise<WriteProposal> {
+    const tool = this.forAssistant().find((t) => t.name === name && t.kind === 'write')
+    if (!tool?.describe) return { ok: false, error: `Unknown function: ${name}` }
+
+    const parsed = tool.input.safeParse(args ?? {})
+    if (!parsed.success)
+      return { ok: false, error: `Invalid input: ${z.prettifyError(parsed.error)}` }
+
+    try {
+      const described = await tool.describe(ctx, parsed.data)
+      return {
+        ok: true,
+        tool: name,
+        args: (described.args ?? parsed.data) as Record<string, unknown>,
+        summary: described.summary,
+        targetType: described.targetType,
+        targetId: described.targetId,
+      }
+    } catch (err) {
+      if (err instanceof NotFoundException || err instanceof ForbiddenException) {
+        return { ok: false, error: NOT_VISIBLE }
+      }
+      throw err
+    }
+  }
+
+  /** Runs a write the student confirmed, with its saved arguments. Errors are thrown. */
+  async runConfirmed(ctx: ToolContext, name: string, args: unknown): Promise<unknown> {
+    const tool = this.forAssistant().find((t) => t.name === name && t.kind === 'write')
+    if (!tool) throw new NotFoundException(`Unknown action: ${name}`)
+    return tool.run(ctx, tool.input.parse(args))
   }
 }

@@ -20,6 +20,15 @@ export interface SourcePost {
   title: string
 }
 
+/** What a write tool would do, in plain words, before the student confirms it (US-43). */
+export interface WriteDescription {
+  summary: string
+  targetType: 'post' | 'course'
+  targetId: string
+  /** The arguments to save, when describing found more (a course id from a course code). */
+  args?: Record<string, unknown>
+}
+
 /** Annotations the MCP SDK shows to clients. */
 export interface ToolAnnotations {
   readOnlyHint?: boolean
@@ -43,6 +52,11 @@ export interface AgentTool<I = any> {
   /** The status line the Assistant shows while the tool runs. */
   label(input: Partial<I>): string
   run(ctx: ToolContext, input: I): Promise<unknown>
+  /**
+   * Write tools only: the confirm card text, read with the student's scope. Throws when the
+   * target isn't visible, so no action is ever saved for it.
+   */
+  describe?(ctx: ToolContext, input: I): Promise<WriteDescription>
   /** The posts a result used, for the links under the Assistant's answer. */
   sources?(result: unknown): SourcePost[]
 }

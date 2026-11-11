@@ -1,4 +1,5 @@
 import {
+  ConflictException,
   ForbiddenException,
   HttpException,
   HttpStatus,
@@ -9,7 +10,9 @@ import {
 import type { Content } from '@google/genai'
 import type { Prisma } from '@/generated/prisma/client'
 import { universityScope } from '@/common/university-scope'
-import { AgentToolsService } from '@/modules/agent-tools/agent-tools.service'
+import { AgentToolsService, type ToolOutcome } from '@/modules/agent-tools/agent-tools.service'
+import { AuditService } from '@/modules/audit/audit.service'
+import type { AuditActionValue } from '@/modules/audit/audit.actions'
 import type { ToolContext } from '@/modules/agent-tools/agent-tool.types'
 import { AssistantRepository } from './assistant.repository'
 import { GeminiAgentService, type AgentEvent, type AgentToolset } from './gemini-agent.service'
@@ -40,6 +43,25 @@ interface SavedMessage {
   role: string
   content: string
   parts?: unknown
+  createdAt?: Date
+}
+
+interface Decision {
+  summary: string
+  status: string
+  result: unknown
+}
+
+/** One line per action the student decided since the last reply, for Gemini to know. */
+function decisionNote(decisions: Decision[]) {
+  const lines = decisions.map((d) => {
+    if (d.status === 'CONFIRMED') return `- ${d.summary}: confirmed by the student and done.`
+    if (d.status === 'CANCELLED')
+      return `- ${d.summary}: cancelled by the student. Nothing changed.`
+    const error = (d.result as { error?: string } | null)?.error ?? 'unknown error'
+    return `- ${d.summary}: confirmed, but it failed (${error}). Nothing changed.`
+  })
+  return `[Unishare update, not written by the student. Since your last reply:\n${lines.join('\n')}]`
 }
 
 /** A saved message as Gemini history: a reply with function calls replays all of them. */
@@ -68,6 +90,7 @@ export class AssistantService {
     private readonly repo: AssistantRepository,
     private readonly agent: GeminiAgentService,
     private readonly tools: AgentToolsService,
+    private readonly audit: AuditService,
   ) {}
 
   /** The session user plus what the tools and the prompt need, read fresh from the database. */
@@ -89,9 +112,8 @@ export class AssistantService {
     }
   }
 
-  /** The read tools, bound to the student: every call runs in their university scope. */
-  private toolsetFor(user: AssistantUser): AgentToolset {
-    const ctx: ToolContext = {
+  private contextFor(user: AssistantUser): ToolContext {
+    return {
       user: {
         id: user.id,
         role: user.role,
@@ -100,10 +122,51 @@ export class AssistantService {
       },
       scope: universityScope({ role: user.role, universityId: user.universityId }),
     }
+  }
+
+  /**
+   * The tools, bound to the student and this conversation. Read tools run at once in the
+   * student's scope; a write only becomes a pending action that the student has to confirm.
+   */
+  private toolsetFor(user: AssistantUser, conversationId: string): AgentToolset {
+    const ctx = this.contextFor(user)
     return {
       declarations: this.tools.geminiDeclarations(),
-      run: (name, args) => this.tools.runForAssistant(ctx, name, args),
+      run: (name, args) =>
+        this.tools.isWrite(name)
+          ? this.proposeAction(ctx, conversationId, user.id, name, args)
+          : this.tools.runForAssistant(ctx, name, args),
       label: (name, args) => this.tools.labelFor(name, args),
+    }
+  }
+
+  private async proposeAction(
+    ctx: ToolContext,
+    conversationId: string,
+    ownerId: string,
+    name: string,
+    args: unknown,
+  ): Promise<ToolOutcome> {
+    const proposal = await this.tools.proposeWrite(ctx, name, args)
+    if (!proposal.ok) return { result: { error: proposal.error }, sources: [] }
+    const action = await this.repo.createAction({
+      conversationId,
+      ownerId,
+      tool: proposal.tool,
+      args: proposal.args,
+      summary: proposal.summary,
+      targetType: proposal.targetType,
+      targetId: proposal.targetId,
+    })
+    return {
+      result: {
+        status: 'pending_confirmation',
+        actionId: action.id,
+        summary: proposal.summary,
+        note: 'Nothing has changed yet. The student sees a card to confirm or cancel this.',
+      },
+      sources: [],
+      action: { id: action.id, summary: proposal.summary },
     }
   }
 
@@ -182,9 +245,18 @@ export class AssistantService {
     if (conversation.title === DEFAULT_TITLE)
       await this.repo.renameConversation(id, titleFrom(text))
 
-    const history: Content[] = (await this.repo.recentMessages(id, HISTORY_SIZE)).flatMap(
-      (m: SavedMessage) => toContents(m),
-    )
+    const recent: SavedMessage[] = await this.repo.recentMessages(id, HISTORY_SIZE)
+    const history: Content[] = recent.flatMap((m) => toContents(m))
+
+    // Tell Gemini what the student confirmed or cancelled since its last reply.
+    const lastReply = [...recent].reverse().find((m) => m.role === 'MODEL')
+    if (lastReply?.createdAt) {
+      const decisions = await this.repo.decidedActionsSince(id, lastReply.createdAt)
+      const last = history[history.length - 1]
+      if (decisions.length > 0 && last?.role === 'user') {
+        last.parts = [...(last.parts ?? []), { text: decisionNote(decisions) }]
+      }
+    }
 
     let reply = ''
     let turns: Content[] | undefined
@@ -194,7 +266,7 @@ export class AssistantService {
         history,
         assistantSystemPrompt(user, context),
         signal,
-        this.toolsetFor(user),
+        this.toolsetFor(user, id),
       )
       for await (const event of events) {
         if (event.type === 'turns') {
@@ -215,5 +287,55 @@ export class AssistantService {
         await this.repo.addMessage(id, 'MODEL', `${reply.trim()} (interrupted)`)
       }
     }
+  }
+
+  async listActions(conversationId: string, user: AssistantUser) {
+    this.assertStudent(user)
+    await this.ownConversation(conversationId, user)
+    return this.repo.listActions(conversationId)
+  }
+
+  private async ownAction(id: string, user: AssistantUser) {
+    const action = await this.repo.findAction(id, user.id)
+    if (!action) throw new NotFoundException('Action not found')
+    return action
+  }
+
+  /**
+   * The student's Confirm click: runs exactly the saved arguments, once, through the normal
+   * services with a fresh scope, and records it in the audit log.
+   */
+  async confirmAction(id: string, user: AssistantUser) {
+    this.assertStudent(user)
+    const action = await this.ownAction(id, user)
+    if (!(await this.repo.claimAction(id, 'CONFIRMED'))) {
+      throw new ConflictException('This action was already decided')
+    }
+
+    try {
+      const result = await this.tools.runConfirmed(this.contextFor(user), action.tool, action.args)
+      await this.repo.finishAction(id, 'CONFIRMED', result ?? null)
+      this.audit.record({
+        action: `assistant.${action.tool}` as AuditActionValue,
+        actorId: user.id,
+        targetType: action.targetType,
+        targetId: action.targetId,
+        metadata: { via: 'assistant', actionId: id, args: action.args as Prisma.InputJsonValue },
+      })
+      return { id, status: 'CONFIRMED' as const, result: result ?? null }
+    } catch (err) {
+      const error = err instanceof Error ? err.message : 'Something went wrong'
+      await this.repo.finishAction(id, 'FAILED', { error })
+      return { id, status: 'FAILED' as const, error }
+    }
+  }
+
+  async cancelAction(id: string, user: AssistantUser) {
+    this.assertStudent(user)
+    await this.ownAction(id, user)
+    if (!(await this.repo.claimAction(id, 'CANCELLED'))) {
+      throw new ConflictException('This action was already decided')
+    }
+    return { id, status: 'CANCELLED' as const }
   }
 }

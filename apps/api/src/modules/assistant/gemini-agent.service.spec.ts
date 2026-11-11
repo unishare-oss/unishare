@@ -243,6 +243,31 @@ describe('GeminiAgentService', () => {
       expect(events).toContainEqual({ type: 'text', delta: 'Done.' })
     })
 
+    it('announces a proposed action so the page can show its confirm card', async () => {
+      generateContentStream
+        .mockResolvedValueOnce(chunks(callChunk(callPart('comment_on_post', { postId: 'p1' }))))
+        .mockResolvedValueOnce(chunks(textChunk('Please confirm the comment.')))
+      const run = jest.fn().mockResolvedValue({
+        result: { status: 'pending_confirmation', actionId: 'a1' },
+        sources: [],
+        action: { id: 'a1', summary: 'Comment "Thanks!" on Week 1' },
+      })
+
+      const events = await collect(
+        service().stream([{ role: 'user', parts: [{ text: 'q' }] }], 'p', undefined, {
+          declarations: DECLARATIONS,
+          run,
+          label: () => 'Preparing a comment…',
+        }),
+      )
+
+      expect(events).toContainEqual({
+        type: 'action',
+        id: 'a1',
+        summary: 'Comment "Thanks!" on Week 1',
+      })
+    })
+
     it('lists each source post once per reply, even when two steps used it', async () => {
       generateContentStream
         .mockResolvedValueOnce(chunks(callChunk(callPart('search_posts', {}))))

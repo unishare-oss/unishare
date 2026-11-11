@@ -32,6 +32,8 @@ import { AssistantService } from './assistant.service'
 import { RenameConversationDto } from './dto/rename-conversation.dto'
 import { SendAssistantMessageDto } from './dto/send-assistant-message.dto'
 import {
+  AssistantActionDecisionEntity,
+  AssistantActionEntity,
   AssistantConversationEntity,
   AssistantMessageEntity,
   AssistantStatusEntity,
@@ -97,6 +99,30 @@ export class AssistantController {
   @ResponseMessage('Messages fetched')
   async getMessages(@Param('id') id: string, @Session() session: UserSession) {
     return this.assistantService.getMessages(id, await this.user(session))
+  }
+
+  @Get('conversations/:id/actions')
+  @ApiOkResponse({ type: [AssistantActionEntity] })
+  @ResponseMessage('Actions fetched')
+  async listActions(@Param('id') id: string, @Session() session: UserSession) {
+    return this.assistantService.listActions(id, await this.user(session))
+  }
+
+  /** The student's Confirm click on an action card: runs it once, with the saved arguments. */
+  @Post('actions/:id/confirm')
+  @HttpCode(200)
+  @ApiOkResponse({ type: AssistantActionDecisionEntity })
+  @ResponseMessage('Action decided')
+  async confirmAction(@Param('id') id: string, @Session() session: UserSession) {
+    return this.assistantService.confirmAction(id, await this.user(session))
+  }
+
+  @Post('actions/:id/cancel')
+  @HttpCode(200)
+  @ApiOkResponse({ type: AssistantActionDecisionEntity })
+  @ResponseMessage('Action cancelled')
+  async cancelAction(@Param('id') id: string, @Session() session: UserSession) {
+    return this.assistantService.cancelAction(id, await this.user(session))
   }
 
   /**

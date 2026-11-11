@@ -34,6 +34,9 @@ describe('AssistantController', () => {
       sendMessage: jest.fn(),
       listConversations: jest.fn(),
       status: jest.fn(),
+      confirmAction: jest.fn().mockResolvedValue({ id: 'a1', status: 'CONFIRMED' }),
+      cancelAction: jest.fn().mockResolvedValue({ id: 'a1', status: 'CANCELLED' }),
+      listActions: jest.fn().mockResolvedValue([]),
     }
     controller = new AssistantController(service as unknown as AssistantService)
   })
@@ -141,6 +144,26 @@ describe('AssistantController', () => {
 
       expect(signal?.aborted).toBe(true)
       expect(res.write).toHaveBeenCalledTimes(1)
+    })
+  })
+
+  describe('actions', () => {
+    it('confirms and cancels as the signed-in student', async () => {
+      await expect(controller.confirmAction('a1', SESSION)).resolves.toEqual({
+        id: 'a1',
+        status: 'CONFIRMED',
+      })
+      await expect(controller.cancelAction('a1', SESSION)).resolves.toEqual({
+        id: 'a1',
+        status: 'CANCELLED',
+      })
+      expect(service.confirmAction).toHaveBeenCalledWith('a1', USER)
+      expect(service.cancelAction).toHaveBeenCalledWith('a1', USER)
+    })
+
+    it('lists a conversation’s actions', async () => {
+      await controller.listActions('c1', SESSION)
+      expect(service.listActions).toHaveBeenCalledWith('c1', USER)
     })
   })
 })

@@ -1,0 +1,147 @@
+import { NotFoundException } from '@nestjs/common'
+import { writeTools } from './write-tools'
+import type { AgentTool, ToolContext } from './agent-tool.types'
+
+const SCOPE = { kind: 'university' as const, universityId: 'k' }
+const CTX: ToolContext = {
+  user: { id: 'u1', role: 'STUDENT', departmentId: 'd1', enrollmentYear: 2026 },
+  scope: SCOPE,
+}
+const POST = { id: 'p1', title: 'Week 1: Variables', course: { code: 'CSC102' } }
+
+describe('write tools', () => {
+  let deps: {
+    posts: Record<string, jest.Mock>
+    comments: Record<string, jest.Mock>
+    postRequests: Record<string, jest.Mock>
+    courses: Record<string, jest.Mock>
+  }
+  let tools: Record<string, AgentTool>
+
+  beforeEach(() => {
+    deps = {
+      posts: {
+        findOne: jest.fn().mockResolvedValue(POST),
+        toggleReaction: jest.fn(),
+        savePost: jest.fn(),
+        unsavePost: jest.fn(),
+      },
+      comments: { create: jest.fn() },
+      postRequests: { create: jest.fn() },
+      courses: {
+        findAll: jest.fn().mockResolvedValue({
+          items: [{ id: 'c209', code: 'CSC209', name: 'Data Structures' }],
+        }),
+      },
+    }
+    tools = Object.fromEntries(writeTools(deps as never).map((t) => [t.name, t]))
+  })
+
+  it('offers the five write tools, all for the Assistant only', () => {
+    expect(Object.keys(tools)).toEqual([
+      'comment_on_post',
+      'react_to_post',
+      'save_post',
+      'unsave_post',
+      'create_request',
+    ])
+    for (const tool of Object.values(tools)) {
+      expect(tool.kind).toBe('write')
+      expect(tool.surfaces).toEqual(['assistant'])
+      expect(tool.describe).toBeDefined()
+    }
+  })
+
+  describe('describe: the confirm card text, read with the student’s scope', () => {
+    it.each([
+      [
+        'comment_on_post',
+        { postId: 'p1', body: 'Thanks!' },
+        'Comment "Thanks!" on Week 1: Variables',
+      ],
+      ['react_to_post', { postId: 'p1', type: 'HELPFUL' }, 'React HELPFUL to Week 1: Variables'],
+      ['save_post', { postId: 'p1' }, 'Save Week 1: Variables'],
+      ['unsave_post', { postId: 'p1' }, 'Remove Week 1: Variables from saved'],
+    ])('%s', async (name, input, summary) => {
+      await expect(tools[name].describe!(CTX, input)).resolves.toEqual({
+        summary,
+        targetType: 'post',
+        targetId: 'p1',
+      })
+      expect(deps.posts.findOne).toHaveBeenCalledWith('p1', SCOPE, { id: 'u1', role: 'STUDENT' })
+    })
+
+    it('create_request finds the course by code in the student’s department', async () => {
+      const described = await tools.create_request.describe!(CTX, {
+        courseCode: 'csc209',
+        title: 'Hash table notes',
+      })
+      expect(described).toEqual({
+        summary: 'Ask for "Hash table notes" in CSC209',
+        targetType: 'course',
+        targetId: 'c209',
+        args: { courseCode: 'csc209', title: 'Hash table notes', courseId: 'c209' },
+      })
+      expect(deps.courses.findAll).toHaveBeenCalledWith({ page: 1, limit: 100 }, SCOPE, 'd1')
+    })
+
+    it('fails for a post the student cannot see, so no action is saved', async () => {
+      deps.posts.findOne.mockRejectedValue(new NotFoundException('Post not found'))
+      await expect(tools.save_post.describe!(CTX, { postId: 'p9' })).rejects.toThrow(
+        NotFoundException,
+      )
+    })
+
+    it('fails for a course code the student does not have', async () => {
+      await expect(
+        tools.create_request.describe!(CTX, { courseCode: 'XYZ999', title: 't' }),
+      ).rejects.toThrow(NotFoundException)
+    })
+  })
+
+  describe('run: the normal scoped services, only after the student confirms', () => {
+    it('comment_on_post creates the comment as the student', async () => {
+      await tools.comment_on_post.run(CTX, { postId: 'p1', body: 'Thanks!' })
+      expect(deps.comments.create).toHaveBeenCalledWith('p1', { content: 'Thanks!' }, 'u1', SCOPE)
+    })
+
+    it('react_to_post reacts as the student', async () => {
+      await tools.react_to_post.run(CTX, { postId: 'p1', type: 'HELPFUL' })
+      expect(deps.posts.toggleReaction).toHaveBeenCalledWith(
+        'p1',
+        { type: 'HELPFUL' },
+        'u1',
+        SCOPE,
+        'STUDENT',
+      )
+    })
+
+    it('save_post and unsave_post change the student’s saved posts', async () => {
+      await tools.save_post.run(CTX, { postId: 'p1' })
+      await tools.unsave_post.run(CTX, { postId: 'p1' })
+      expect(deps.posts.savePost).toHaveBeenCalledWith('p1', 'u1', SCOPE)
+      expect(deps.posts.unsavePost).toHaveBeenCalledWith('p1', 'u1')
+    })
+
+    it('create_request asks for notes in the course found when it was described', async () => {
+      await tools.create_request.run(CTX, {
+        courseCode: 'csc209',
+        title: 'Hash table notes',
+        description: 'Week 5 please',
+        courseId: 'c209',
+      })
+      expect(deps.postRequests.create).toHaveBeenCalledWith(
+        { courseId: 'c209', title: 'Hash table notes', description: 'Week 5 please' },
+        'u1',
+        SCOPE,
+      )
+    })
+  })
+
+  it('limits comments to 2000 characters and only known reactions', () => {
+    expect(
+      tools.comment_on_post.input.safeParse({ postId: 'p', body: 'a'.repeat(2001) }).success,
+    ).toBe(false)
+    expect(tools.react_to_post.input.safeParse({ postId: 'p', type: 'ANGRY' }).success).toBe(false)
+  })
+})

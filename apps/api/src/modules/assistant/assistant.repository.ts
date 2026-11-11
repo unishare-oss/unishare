@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common'
 import { PrismaService } from '@/prisma/prisma.service'
-import type { AssistantRole, Prisma } from '@/generated/prisma/client'
+import type { AssistantActionStatus, AssistantRole, Prisma } from '@/generated/prisma/client'
 
 const CONVERSATION_FIELDS = {
   id: true,
@@ -64,7 +64,7 @@ export class AssistantRepository {
       where: { conversationId },
       orderBy: { createdAt: 'desc' },
       take,
-      select: { role: true, content: true, parts: true },
+      select: { role: true, content: true, parts: true, createdAt: true },
     })
     return rows.reverse()
   }
@@ -108,5 +108,70 @@ export class AssistantRepository {
       }),
     ])
     return message
+  }
+
+  createAction(data: {
+    conversationId: string
+    ownerId: string
+    tool: string
+    args: Record<string, unknown>
+    summary: string
+    targetType: string
+    targetId: string
+  }) {
+    return this.prisma.assistantAction.create({
+      data: { ...data, args: data.args as Prisma.InputJsonValue },
+      select: { id: true },
+    })
+  }
+
+  /** The action, or null when it doesn't exist or belongs to someone else. */
+  findAction(id: string, ownerId: string) {
+    return this.prisma.assistantAction.findFirst({ where: { id, ownerId } })
+  }
+
+  /**
+   * Moves a PENDING action to its decision in one statement, so two clicks can't both get
+   * through. False when it was no longer pending.
+   */
+  async claimAction(id: string, status: 'CONFIRMED' | 'CANCELLED') {
+    const { count } = await this.prisma.assistantAction.updateMany({
+      where: { id, status: 'PENDING' },
+      data: { status, decidedAt: new Date() },
+    })
+    return count === 1
+  }
+
+  finishAction(id: string, status: AssistantActionStatus, result: unknown) {
+    return this.prisma.assistantAction.update({
+      where: { id },
+      data: { status, result: result as Prisma.InputJsonValue },
+      select: { id: true },
+    })
+  }
+
+  /** Actions the student decided after `since`, oldest first. */
+  decidedActionsSince(conversationId: string, since: Date) {
+    return this.prisma.assistantAction.findMany({
+      where: { conversationId, status: { not: 'PENDING' }, decidedAt: { gt: since } },
+      orderBy: { decidedAt: 'asc' },
+      select: { summary: true, status: true, result: true },
+    })
+  }
+
+  listActions(conversationId: string) {
+    return this.prisma.assistantAction.findMany({
+      where: { conversationId },
+      orderBy: { createdAt: 'asc' },
+      select: {
+        id: true,
+        tool: true,
+        summary: true,
+        status: true,
+        result: true,
+        createdAt: true,
+        decidedAt: true,
+      },
+    })
   }
 }

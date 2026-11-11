@@ -1,5 +1,6 @@
 import { Test } from '@nestjs/testing'
 import {
+  ConflictException,
   ForbiddenException,
   HttpException,
   HttpStatus,
@@ -10,6 +11,7 @@ import { AssistantService, DAILY_MESSAGE_LIMIT, type AssistantUser } from './ass
 import { AssistantRepository } from './assistant.repository'
 import { GeminiAgentService } from './gemini-agent.service'
 import { AgentToolsService } from '@/modules/agent-tools/agent-tools.service'
+import { AuditService } from '@/modules/audit/audit.service'
 
 const STUDENT: AssistantUser = {
   id: 'u1',
@@ -38,7 +40,8 @@ describe('AssistantService', () => {
   let service: AssistantService
   let repo: Record<string, jest.Mock>
   let agent: { enabled: boolean; stream: jest.Mock }
-  let tools: { geminiDeclarations: jest.Mock; runForAssistant: jest.Mock; labelFor: jest.Mock }
+  let tools: Record<string, jest.Mock>
+  let audit: { record: jest.Mock }
 
   beforeEach(async () => {
     repo = {
@@ -51,6 +54,12 @@ describe('AssistantService', () => {
       recentMessages: jest.fn().mockResolvedValue([]),
       countUserMessagesSince: jest.fn().mockResolvedValue(0),
       profile: jest.fn(),
+      createAction: jest.fn(),
+      findAction: jest.fn(),
+      claimAction: jest.fn(),
+      finishAction: jest.fn(),
+      decidedActionsSince: jest.fn().mockResolvedValue([]),
+      listActions: jest.fn().mockResolvedValue([]),
       addMessage: jest
         .fn()
         .mockImplementation((_c, role) =>
@@ -62,7 +71,11 @@ describe('AssistantService', () => {
       geminiDeclarations: jest.fn().mockReturnValue([{ name: 'search_posts' }]),
       runForAssistant: jest.fn().mockResolvedValue({ result: { ok: true }, sources: [] }),
       labelFor: jest.fn().mockReturnValue('Searching posts…'),
+      isWrite: jest.fn((name: string) => name === 'comment_on_post'),
+      proposeWrite: jest.fn(),
+      runConfirmed: jest.fn(),
     }
+    audit = { record: jest.fn() }
 
     const module = await Test.createTestingModule({
       providers: [
@@ -70,6 +83,7 @@ describe('AssistantService', () => {
         { provide: AssistantRepository, useValue: repo },
         { provide: GeminiAgentService, useValue: agent },
         { provide: AgentToolsService, useValue: tools },
+        { provide: AuditService, useValue: audit },
       ],
     }).compile()
     service = module.get(AssistantService)
@@ -383,6 +397,207 @@ describe('AssistantService', () => {
       await iterator.return?.(undefined)
 
       expect(repo.addMessage).toHaveBeenLastCalledWith('c1', 'MODEL', 'one (interrupted)')
+    })
+  })
+
+  describe('actions (US-43)', () => {
+    const CTX = {
+      user: { id: 'u1', role: 'STUDENT', departmentId: 'd1', enrollmentYear: 2026 },
+      scope: { kind: 'university', universityId: 'k' },
+    }
+    const ACTION = {
+      id: 'a1',
+      ownerId: 'u1',
+      tool: 'comment_on_post',
+      args: { postId: 'p1', body: 'Thanks!' },
+      summary: 'Comment "Thanks!" on Week 1',
+      targetType: 'post',
+      targetId: 'p1',
+      status: 'PENDING',
+    }
+
+    beforeEach(() => repo.findConversation.mockResolvedValue(CONVERSATION))
+
+    async function toolsetFromAMessage() {
+      await collect(service.sendMessage('c1', STUDENT, 'comment thanks on week 1'))
+      return agent.stream.mock.calls[0][3]
+    }
+
+    it('saves a write Gemini asks for as a pending action, without running it', async () => {
+      tools.proposeWrite.mockResolvedValue({
+        ok: true,
+        tool: 'comment_on_post',
+        args: { postId: 'p1', body: 'Thanks!' },
+        summary: 'Comment "Thanks!" on Week 1',
+        targetType: 'post',
+        targetId: 'p1',
+      })
+      repo.createAction.mockResolvedValue({ id: 'a1' })
+      const toolset = await toolsetFromAMessage()
+
+      const outcome = await toolset.run('comment_on_post', { postId: 'p1', body: 'Thanks!' })
+
+      expect(tools.proposeWrite).toHaveBeenCalledWith(CTX, 'comment_on_post', {
+        postId: 'p1',
+        body: 'Thanks!',
+      })
+      expect(repo.createAction).toHaveBeenCalledWith({
+        conversationId: 'c1',
+        ownerId: 'u1',
+        tool: 'comment_on_post',
+        args: { postId: 'p1', body: 'Thanks!' },
+        summary: 'Comment "Thanks!" on Week 1',
+        targetType: 'post',
+        targetId: 'p1',
+      })
+      expect(tools.runConfirmed).not.toHaveBeenCalled()
+      expect(tools.runForAssistant).not.toHaveBeenCalled()
+      expect(outcome.action).toEqual({ id: 'a1', summary: 'Comment "Thanks!" on Week 1' })
+      expect(outcome.result).toMatchObject({ status: 'pending_confirmation', actionId: 'a1' })
+    })
+
+    it('saves nothing when the write cannot be proposed', async () => {
+      tools.proposeWrite.mockResolvedValue({ ok: false, error: 'Not found' })
+      const toolset = await toolsetFromAMessage()
+
+      const outcome = await toolset.run('comment_on_post', { postId: 'p9', body: 'x' })
+
+      expect(repo.createAction).not.toHaveBeenCalled()
+      expect(outcome).toEqual({ result: { error: 'Not found' }, sources: [] })
+    })
+
+    it('tells Gemini that writes wait for the student and must not be called done', async () => {
+      await collect(service.sendMessage('c1', STUDENT, 'hi'))
+      const prompt: string = agent.stream.mock.calls[0][1]
+      expect(prompt).toMatch(/confirm/i)
+      expect(prompt).toMatch(/never say .*done/i)
+    })
+
+    describe('confirmAction', () => {
+      it('answers 404 for an action the student does not own', async () => {
+        repo.findAction.mockResolvedValue(null)
+        await expect(service.confirmAction('a1', STUDENT)).rejects.toThrow(NotFoundException)
+        expect(repo.findAction).toHaveBeenCalledWith('a1', 'u1')
+        expect(tools.runConfirmed).not.toHaveBeenCalled()
+      })
+
+      it('answers 409 when the action was already decided, and runs nothing', async () => {
+        repo.findAction.mockResolvedValue(ACTION)
+        repo.claimAction.mockResolvedValue(false)
+        await expect(service.confirmAction('a1', STUDENT)).rejects.toThrow(ConflictException)
+        expect(tools.runConfirmed).not.toHaveBeenCalled()
+      })
+
+      it('runs exactly the saved arguments once, stores the result and writes the audit log', async () => {
+        repo.findAction.mockResolvedValue(ACTION)
+        repo.claimAction.mockResolvedValue(true)
+        tools.runConfirmed.mockResolvedValue({ id: 'comment1' })
+
+        await expect(service.confirmAction('a1', STUDENT)).resolves.toEqual({
+          id: 'a1',
+          status: 'CONFIRMED',
+          result: { id: 'comment1' },
+        })
+
+        expect(repo.claimAction).toHaveBeenCalledWith('a1', 'CONFIRMED')
+        expect(tools.runConfirmed).toHaveBeenCalledTimes(1)
+        expect(tools.runConfirmed).toHaveBeenCalledWith(CTX, 'comment_on_post', {
+          postId: 'p1',
+          body: 'Thanks!',
+        })
+        expect(repo.finishAction).toHaveBeenCalledWith('a1', 'CONFIRMED', { id: 'comment1' })
+        expect(audit.record).toHaveBeenCalledWith({
+          action: 'assistant.comment_on_post',
+          actorId: 'u1',
+          targetType: 'post',
+          targetId: 'p1',
+          metadata: { via: 'assistant', actionId: 'a1', args: { postId: 'p1', body: 'Thanks!' } },
+        })
+      })
+
+      it('marks the action FAILED with the error when the service refuses it', async () => {
+        repo.findAction.mockResolvedValue(ACTION)
+        repo.claimAction.mockResolvedValue(true)
+        tools.runConfirmed.mockRejectedValue(new NotFoundException('Post not found'))
+
+        await expect(service.confirmAction('a1', STUDENT)).resolves.toEqual({
+          id: 'a1',
+          status: 'FAILED',
+          error: 'Post not found',
+        })
+        expect(repo.finishAction).toHaveBeenCalledWith('a1', 'FAILED', { error: 'Post not found' })
+        expect(audit.record).not.toHaveBeenCalled()
+      })
+
+      it('answers 403 for a guest', async () => {
+        await expect(service.confirmAction('a1', GUEST)).rejects.toThrow(ForbiddenException)
+      })
+    })
+
+    describe('cancelAction', () => {
+      it('marks a pending action cancelled and runs nothing', async () => {
+        repo.findAction.mockResolvedValue(ACTION)
+        repo.claimAction.mockResolvedValue(true)
+
+        await expect(service.cancelAction('a1', STUDENT)).resolves.toEqual({
+          id: 'a1',
+          status: 'CANCELLED',
+        })
+        expect(repo.claimAction).toHaveBeenCalledWith('a1', 'CANCELLED')
+        expect(tools.runConfirmed).not.toHaveBeenCalled()
+      })
+
+      it('answers 409 for an action already decided, and 404 for someone else’s', async () => {
+        repo.findAction.mockResolvedValue(ACTION)
+        repo.claimAction.mockResolvedValue(false)
+        await expect(service.cancelAction('a1', STUDENT)).rejects.toThrow(ConflictException)
+
+        repo.findAction.mockResolvedValue(null)
+        await expect(service.cancelAction('a1', STUDENT)).rejects.toThrow(NotFoundException)
+      })
+    })
+
+    it('tells Gemini in the next turn what the student decided', async () => {
+      const lastReply = new Date('2026-11-11T10:00:00Z')
+      repo.recentMessages.mockResolvedValue([
+        {
+          role: 'USER',
+          content: 'comment thanks',
+          parts: null,
+          createdAt: new Date('2026-11-11T09:59:00Z'),
+        },
+        { role: 'MODEL', content: 'Waiting for you.', parts: null, createdAt: lastReply },
+        {
+          role: 'USER',
+          content: 'did it work?',
+          parts: null,
+          createdAt: new Date('2026-11-11T10:05:00Z'),
+        },
+      ])
+      repo.decidedActionsSince.mockResolvedValue([
+        { summary: 'Comment "Thanks!" on Week 1', status: 'CONFIRMED', result: { id: 'c1' } },
+        { summary: 'Save Week 2', status: 'CANCELLED', result: null },
+      ])
+
+      await collect(service.sendMessage('c1', STUDENT, 'did it work?'))
+
+      expect(repo.decidedActionsSince).toHaveBeenCalledWith('c1', lastReply)
+      const history = agent.stream.mock.calls[0][0]
+      const lastTurn = history.at(-1)
+      expect(lastTurn.role).toBe('user')
+      expect(lastTurn.parts[0]).toEqual({ text: 'did it work?' })
+      const note: string = lastTurn.parts[1].text
+      expect(note).toContain('Comment "Thanks!" on Week 1: confirmed by the student and done')
+      expect(note).toContain('Save Week 2: cancelled by the student')
+    })
+
+    it('lists a conversation’s actions for its owner only', async () => {
+      repo.findConversation.mockResolvedValue(null)
+      await expect(service.listActions('c1', STUDENT)).rejects.toThrow(NotFoundException)
+
+      repo.findConversation.mockResolvedValue(CONVERSATION)
+      await service.listActions('c1', STUDENT)
+      expect(repo.listActions).toHaveBeenCalledWith('c1')
     })
   })
 })
