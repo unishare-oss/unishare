@@ -1,11 +1,34 @@
 import { Injectable, Logger, ServiceUnavailableException } from '@nestjs/common'
 import { ConfigService } from '@nestjs/config'
-import { ApiError, GoogleGenAI, type Content } from '@google/genai'
+import { ApiError, GoogleGenAI, type Content, type Part } from '@google/genai'
+import type { GeminiDeclaration, ToolOutcome } from '@/modules/agent-tools/agent-tools.service'
+import type { SourcePost } from '@/modules/agent-tools/agent-tool.types'
 
 export const DEFAULT_ASSISTANT_MODEL = 'gemini-3.8-flash'
+/** Function runs per message before Gemini has to answer with what it has. */
+export const MAX_TOOL_RUNS = 5
 
-/** What the Assistant streams to the page. US-42 adds function events. */
-export type AgentEvent = { type: 'text'; delta: string }
+/**
+ * What a reply streams. `tool_call` and `sources` go to the page; `turns` (every function call,
+ * result and answer Gemini produced) is for saving the reply, and is only sent when tools are on.
+ */
+export type AgentEvent =
+  | { type: 'text'; delta: string }
+  | { type: 'tool_call'; name: string; label: string }
+  | { type: 'sources'; posts: SourcePost[] }
+  | { type: 'turns'; contents: Content[] }
+
+/** The functions Gemini may call during one reply, already bound to the student. */
+export interface AgentToolset {
+  declarations: GeminiDeclaration[]
+  run(name: string, args: unknown): Promise<ToolOutcome>
+  label(name: string, args: unknown): string
+}
+
+interface StreamChunk {
+  text?: string
+  candidates?: { finishReason?: string; content?: { parts?: Part[] } }[]
+}
 
 const SAFETY_REFUSAL = "I can't help with that."
 
@@ -41,41 +64,104 @@ export class GeminiAgentService {
   }
 
   /**
-   * Streams Gemini's reply. Anything that fails before the first chunk throws an HttpException, so
-   * the controller can still answer with a real status code.
+   * Streams Gemini's reply. With a toolset, Gemini may call functions: each call is run, its result
+   * sent back, and Gemini called again, up to MAX_TOOL_RUNS runs; then it must answer without
+   * tools. Anything that fails before the first chunk throws an HttpException, so the controller can
+   * still answer with a real status code.
    */
   async *stream(
     history: Content[],
     systemPrompt: string,
     signal?: AbortSignal,
+    toolset?: AgentToolset,
   ): AsyncGenerator<AgentEvent> {
     if (!this.enabled) throw new ServiceUnavailableException('The Assistant is turned off')
 
-    let chunks: AsyncIterable<{ text?: string; candidates?: { finishReason?: string }[] }>
-    try {
-      chunks = await this.getClient().models.generateContentStream({
-        model: this.model,
-        contents: history,
-        config: { systemInstruction: systemPrompt, abortSignal: signal },
-      })
-    } catch (err) {
-      throw this.toHttpError(err)
-    }
-
+    const contents = [...history]
+    const produced: Content[] = []
+    let runs = 0
     let sentText = false
     let blocked = false
-    for await (const chunk of chunks) {
-      const text = chunk.text
-      if (text) {
-        sentText = true
-        yield { type: 'text', delta: text }
+    const seenSources = new Set<string>()
+
+    for (;;) {
+      const useTools = !!toolset && runs < MAX_TOOL_RUNS
+      let chunks: AsyncIterable<StreamChunk>
+      try {
+        chunks = await this.getClient().models.generateContentStream({
+          model: this.model,
+          contents,
+          config: {
+            systemInstruction: systemPrompt,
+            abortSignal: signal,
+            ...(useTools && { tools: [{ functionDeclarations: toolset.declarations }] }),
+          },
+        })
+      } catch (err) {
+        throw this.toHttpError(err)
       }
-      const reason = chunk.candidates?.[0]?.finishReason
-      if (reason === 'SAFETY' || reason === 'PROHIBITED_CONTENT' || reason === 'BLOCKLIST') {
-        blocked = true
+
+      // Gemini's own parts are kept as they are: function calls carry a thought signature that
+      // has to go back unchanged on the next call.
+      const parts: Part[] = []
+      for await (const chunk of chunks) {
+        const chunkParts = chunk.candidates?.[0]?.content?.parts
+        if (chunkParts?.length) parts.push(...chunkParts)
+        else if (chunk.text) parts.push({ text: chunk.text })
+        if (chunk.text) {
+          sentText = true
+          yield { type: 'text', delta: chunk.text }
+        }
+        const reason = chunk.candidates?.[0]?.finishReason
+        if (reason === 'SAFETY' || reason === 'PROHIBITED_CONTENT' || reason === 'BLOCKLIST') {
+          blocked = true
+        }
       }
+
+      const modelTurn: Content = { role: 'model', parts }
+      const calls = parts.filter((part) => part.functionCall)
+      if (!useTools || calls.length === 0) {
+        produced.push(modelTurn)
+        break
+      }
+
+      contents.push(modelTurn)
+      produced.push(modelTurn)
+      const responses: Part[] = []
+      const newSources: SourcePost[] = []
+      for (const part of calls) {
+        const { id, name = 'unknown', args } = part.functionCall!
+        if (runs >= MAX_TOOL_RUNS) {
+          responses.push({
+            functionResponse: {
+              ...(id && { id }),
+              name,
+              response: { error: 'Step limit reached. Answer with what you have.' },
+            },
+          })
+          continue
+        }
+        runs++
+        yield { type: 'tool_call', name, label: toolset.label(name, args) }
+        const outcome = await toolset.run(name, args ?? {})
+        for (const post of outcome.sources) {
+          if (seenSources.has(post.id)) continue
+          seenSources.add(post.id)
+          newSources.push(post)
+        }
+        responses.push({
+          functionResponse: { ...(id && { id }), name, response: { result: outcome.result } },
+        })
+      }
+      if (newSources.length > 0) yield { type: 'sources', posts: newSources }
+
+      const resultTurn: Content = { role: 'user', parts: responses }
+      contents.push(resultTurn)
+      produced.push(resultTurn)
     }
+
     if (!sentText && blocked) yield { type: 'text', delta: SAFETY_REFUSAL }
+    if (toolset) yield { type: 'turns', contents: produced }
   }
 
   private toHttpError(err: unknown) {

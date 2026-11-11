@@ -48,7 +48,13 @@ describe('AssistantController', () => {
 
       await controller.sendMessage('c1', { text: 'Hello' }, SESSION, res as unknown as Response)
 
-      expect(service.sendMessage).toHaveBeenCalledWith('c1', USER, 'Hello', expect.any(AbortSignal))
+      expect(service.sendMessage).toHaveBeenCalledWith(
+        'c1',
+        USER,
+        'Hello',
+        expect.any(AbortSignal),
+        undefined,
+      )
       expect(res.writeHead).toHaveBeenCalledWith(
         200,
         expect.objectContaining({ 'Content-Type': 'text/event-stream' }),
@@ -58,6 +64,28 @@ describe('AssistantController', () => {
         'data: {"type":"done","messageId":"m1"}\n\n',
       ])
       expect(res.end).toHaveBeenCalled()
+    })
+
+    it('passes the page context on to the service', async () => {
+      service.sendMessage.mockImplementation(async function* () {
+        yield { type: 'done', messageId: 'm1' }
+      })
+      const context = { route: '/posts/abc', postId: 'abc' }
+
+      await controller.sendMessage(
+        'c1',
+        { text: 'explain this', context },
+        SESSION,
+        fakeResponse() as unknown as Response,
+      )
+
+      expect(service.sendMessage).toHaveBeenCalledWith(
+        'c1',
+        USER,
+        'explain this',
+        expect.any(AbortSignal),
+        context,
+      )
     })
 
     it.each([

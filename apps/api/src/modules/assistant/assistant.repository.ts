@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common'
 import { PrismaService } from '@/prisma/prisma.service'
-import type { AssistantRole } from '@/generated/prisma/client'
+import type { AssistantRole, Prisma } from '@/generated/prisma/client'
 
 const CONVERSATION_FIELDS = {
   id: true,
@@ -64,7 +64,7 @@ export class AssistantRepository {
       where: { conversationId },
       orderBy: { createdAt: 'desc' },
       take,
-      select: { role: true, content: true },
+      select: { role: true, content: true, parts: true },
     })
     return rows.reverse()
   }
@@ -75,19 +75,30 @@ export class AssistantRepository {
     })
   }
 
-  async universityName(universityId: string) {
-    const university = await this.prisma.university.findUnique({
-      where: { id: universityId },
-      select: { name: true },
+  /** What the tools and the prompt need to know about the student, read fresh. */
+  profile(userId: string) {
+    return this.prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        role: true,
+        departmentId: true,
+        enrollmentYear: true,
+        universityId: true,
+        university: { select: { name: true } },
+      },
     })
-    return university?.name ?? null
   }
 
   /** Saves a message and moves its conversation to the top of the list. */
-  async addMessage(conversationId: string, role: AssistantRole, content: string) {
+  async addMessage(
+    conversationId: string,
+    role: AssistantRole,
+    content: string,
+    parts?: Prisma.InputJsonValue,
+  ) {
     const [message] = await this.prisma.$transaction([
       this.prisma.assistantMessage.create({
-        data: { conversationId, role, content },
+        data: { conversationId, role, content, ...(parts !== undefined && { parts }) },
         select: MESSAGE_FIELDS,
       }),
       this.prisma.assistantConversation.update({

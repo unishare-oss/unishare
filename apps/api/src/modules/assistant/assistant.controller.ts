@@ -120,6 +120,7 @@ export class AssistantController {
       await this.user(session),
       dto.text,
       abort.signal,
+      dto.context,
     )
     const iterator = stream[Symbol.asyncIterator]()
     const first = await iterator.next()

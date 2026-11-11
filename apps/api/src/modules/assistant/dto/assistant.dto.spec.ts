@@ -22,6 +22,24 @@ describe('SendAssistantMessageDto', () => {
   })
 })
 
+describe('SendAssistantMessageDto page context', () => {
+  it('accepts the page the student is on', async () => {
+    const errors = await errorsFor(SendAssistantMessageDto, {
+      text: 'explain this',
+      context: { route: '/posts/abc', postId: 'abc' },
+    })
+    expect(errors).toHaveLength(0)
+  })
+
+  it.each([
+    ['a route that is not a path', { route: 'https://evil.test' }],
+    ['a very long route', { route: `/${'a'.repeat(300)}` }],
+    ['a non-string post id', { route: '/posts/1', postId: 7 }],
+  ])('refuses %s', async (_name, context) => {
+    expect(await errorsFor(SendAssistantMessageDto, { text: 'hi', context })).not.toHaveLength(0)
+  })
+})
+
 describe('RenameConversationDto', () => {
   it('accepts a title of 1 to 80 characters', async () => {
     expect(await errorsFor(RenameConversationDto, { title: 'Exam prep' })).toHaveLength(0)

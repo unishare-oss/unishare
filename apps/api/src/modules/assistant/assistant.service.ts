@@ -7,9 +7,13 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common'
 import type { Content } from '@google/genai'
+import type { Prisma } from '@/generated/prisma/client'
+import { universityScope } from '@/common/university-scope'
+import { AgentToolsService } from '@/modules/agent-tools/agent-tools.service'
+import type { ToolContext } from '@/modules/agent-tools/agent-tool.types'
 import { AssistantRepository } from './assistant.repository'
-import { GeminiAgentService, type AgentEvent } from './gemini-agent.service'
-import { assistantSystemPrompt } from './assistant.prompt'
+import { GeminiAgentService, type AgentEvent, type AgentToolset } from './gemini-agent.service'
+import { assistantSystemPrompt, type PageContext } from './assistant.prompt'
 
 export const DAILY_MESSAGE_LIMIT = 50
 /** How many messages of a conversation Gemini sees. Older ones stay on the page. */
@@ -21,10 +25,29 @@ export interface AssistantUser {
   id: string
   name: string
   isAnonymous?: boolean | null
+  role?: string | null
+  departmentId?: string | null
+  enrollmentYear?: number | null
+  universityId?: string | null
   universityName?: string | null
 }
 
-export type AssistantStreamEvent = AgentEvent | { type: 'done'; messageId: string }
+/** What the page receives: everything the agent streams except the saved-turns record. */
+export type AssistantStreamEvent =
+  Exclude<AgentEvent, { type: 'turns' }> | { type: 'done'; messageId: string }
+
+interface SavedMessage {
+  role: string
+  content: string
+  parts?: unknown
+}
+
+/** A saved message as Gemini history: a reply with function calls replays all of them. */
+function toContents(message: SavedMessage): Content[] {
+  if (message.role === 'USER') return [{ role: 'user', parts: [{ text: message.content }] }]
+  if (Array.isArray(message.parts) && message.parts.length > 0) return message.parts as Content[]
+  return [{ role: 'model', parts: [{ text: message.content }] }]
+}
 
 function startOfTodayUtc(now = new Date()) {
   return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()))
@@ -44,20 +67,43 @@ export class AssistantService {
   constructor(
     private readonly repo: AssistantRepository,
     private readonly agent: GeminiAgentService,
+    private readonly tools: AgentToolsService,
   ) {}
 
-  /** The session user, plus the university name the system prompt mentions. */
+  /** The session user plus what the tools and the prompt need, read fresh from the database. */
   async userFromSession(user: {
     id: string
     name: string
     isAnonymous?: boolean | null
-    universityId?: string | null
   }): Promise<AssistantUser> {
+    const profile = await this.repo.profile(user.id)
     return {
       id: user.id,
       name: user.name,
       isAnonymous: user.isAnonymous ?? false,
-      universityName: user.universityId ? await this.repo.universityName(user.universityId) : null,
+      role: profile?.role ?? null,
+      departmentId: profile?.departmentId ?? null,
+      enrollmentYear: profile?.enrollmentYear ?? null,
+      universityId: profile?.universityId ?? null,
+      universityName: profile?.university?.name ?? null,
+    }
+  }
+
+  /** The read tools, bound to the student: every call runs in their university scope. */
+  private toolsetFor(user: AssistantUser): AgentToolset {
+    const ctx: ToolContext = {
+      user: {
+        id: user.id,
+        role: user.role,
+        departmentId: user.departmentId,
+        enrollmentYear: user.enrollmentYear,
+      },
+      scope: universityScope({ role: user.role, universityId: user.universityId }),
+    }
+    return {
+      declarations: this.tools.geminiDeclarations(),
+      run: (name, args) => this.tools.runForAssistant(ctx, name, args),
+      label: (name, args) => this.tools.labelFor(name, args),
     }
   }
 
@@ -120,6 +166,7 @@ export class AssistantService {
     user: AssistantUser,
     text: string,
     signal?: AbortSignal,
+    context?: PageContext,
   ): AsyncGenerator<AssistantStreamEvent> {
     this.assertStudent(user)
     if (!this.agent.enabled) throw new ServiceUnavailableException('The Assistant is turned off')
@@ -135,22 +182,32 @@ export class AssistantService {
     if (conversation.title === DEFAULT_TITLE)
       await this.repo.renameConversation(id, titleFrom(text))
 
-    const history: Content[] = (await this.repo.recentMessages(id, HISTORY_SIZE)).map(
-      (m: { role: string; content: string }) => ({
-        role: m.role === 'USER' ? 'user' : 'model',
-        parts: [{ text: m.content }],
-      }),
+    const history: Content[] = (await this.repo.recentMessages(id, HISTORY_SIZE)).flatMap(
+      (m: SavedMessage) => toContents(m),
     )
 
     let reply = ''
+    let turns: Content[] | undefined
     let finished = false
     try {
-      for await (const event of this.agent.stream(history, assistantSystemPrompt(user), signal)) {
+      const events = this.agent.stream(
+        history,
+        assistantSystemPrompt(user, context),
+        signal,
+        this.toolsetFor(user),
+      )
+      for await (const event of events) {
+        if (event.type === 'turns') {
+          turns = event.contents
+          continue
+        }
         if (event.type === 'text') reply += event.delta
         yield event
       }
       finished = true
-      const saved = await this.repo.addMessage(id, 'MODEL', reply)
+      const saved = turns
+        ? await this.repo.addMessage(id, 'MODEL', reply, turns as unknown as Prisma.InputJsonValue)
+        : await this.repo.addMessage(id, 'MODEL', reply)
       yield { type: 'done', messageId: saved.id }
     } finally {
       // Stopped by the student or failed midway: keep what was written so far.

@@ -9,11 +9,16 @@ import {
 import { AssistantService, DAILY_MESSAGE_LIMIT, type AssistantUser } from './assistant.service'
 import { AssistantRepository } from './assistant.repository'
 import { GeminiAgentService } from './gemini-agent.service'
+import { AgentToolsService } from '@/modules/agent-tools/agent-tools.service'
 
 const STUDENT: AssistantUser = {
   id: 'u1',
   name: 'Ploy',
   isAnonymous: false,
+  role: 'STUDENT',
+  departmentId: 'd1',
+  enrollmentYear: 2026,
+  universityId: 'k',
   universityName: 'KMUTT',
 }
 const GUEST: AssistantUser = { ...STUDENT, id: 'g1', isAnonymous: true }
@@ -33,6 +38,7 @@ describe('AssistantService', () => {
   let service: AssistantService
   let repo: Record<string, jest.Mock>
   let agent: { enabled: boolean; stream: jest.Mock }
+  let tools: { geminiDeclarations: jest.Mock; runForAssistant: jest.Mock; labelFor: jest.Mock }
 
   beforeEach(async () => {
     repo = {
@@ -44,7 +50,7 @@ describe('AssistantService', () => {
       listMessages: jest.fn().mockResolvedValue([]),
       recentMessages: jest.fn().mockResolvedValue([]),
       countUserMessagesSince: jest.fn().mockResolvedValue(0),
-      universityName: jest.fn().mockResolvedValue(null),
+      profile: jest.fn(),
       addMessage: jest
         .fn()
         .mockImplementation((_c, role) =>
@@ -52,12 +58,18 @@ describe('AssistantService', () => {
         ),
     }
     agent = { enabled: true, stream: jest.fn().mockImplementation(() => textStream('Hi')) }
+    tools = {
+      geminiDeclarations: jest.fn().mockReturnValue([{ name: 'search_posts' }]),
+      runForAssistant: jest.fn().mockResolvedValue({ result: { ok: true }, sources: [] }),
+      labelFor: jest.fn().mockReturnValue('Searching posts…'),
+    }
 
     const module = await Test.createTestingModule({
       providers: [
         AssistantService,
         { provide: AssistantRepository, useValue: repo },
         { provide: GeminiAgentService, useValue: agent },
+        { provide: AgentToolsService, useValue: tools },
       ],
     }).compile()
     service = module.get(AssistantService)
@@ -117,25 +129,42 @@ describe('AssistantService', () => {
   })
 
   describe('userFromSession', () => {
-    it('adds the student’s university name for the system prompt', async () => {
-      repo.universityName.mockResolvedValue("King Mongkut's University of Technology Thonburi")
+    it('loads the student’s role, department, year and university for the tools and the prompt', async () => {
+      repo.profile.mockResolvedValue({
+        role: 'STUDENT',
+        departmentId: 'd1',
+        enrollmentYear: 2026,
+        universityId: 'k',
+        university: { name: "King Mongkut's University of Technology Thonburi" },
+      })
 
       await expect(
-        service.userFromSession({ id: 'u1', name: 'Ploy', isAnonymous: false, universityId: 'k' }),
+        service.userFromSession({ id: 'u1', name: 'Ploy', isAnonymous: false }),
       ).resolves.toEqual({
         id: 'u1',
         name: 'Ploy',
         isAnonymous: false,
+        role: 'STUDENT',
+        departmentId: 'd1',
+        enrollmentYear: 2026,
+        universityId: 'k',
         universityName: "King Mongkut's University of Technology Thonburi",
       })
-      expect(repo.universityName).toHaveBeenCalledWith('k')
+      expect(repo.profile).toHaveBeenCalledWith('u1')
     })
 
     it('leaves the university out when the student has none', async () => {
+      repo.profile.mockResolvedValue({
+        role: 'STUDENT',
+        departmentId: null,
+        enrollmentYear: null,
+        universityId: null,
+        university: null,
+      })
       await expect(service.userFromSession({ id: 'u1', name: 'Ploy' })).resolves.toMatchObject({
         universityName: null,
+        universityId: null,
       })
-      expect(repo.universityName).not.toHaveBeenCalled()
     })
   })
 
@@ -252,6 +281,87 @@ describe('AssistantService', () => {
       repo.findConversation.mockResolvedValue({ ...CONVERSATION, title: 'Exam prep' })
       await collect(service.sendMessage('c1', STUDENT, 'hi'))
       expect(repo.renameConversation).not.toHaveBeenCalled()
+    })
+
+    it('lets Gemini call the read tools as the student, in their university', async () => {
+      await collect(service.sendMessage('c1', STUDENT, 'Find stack notes'))
+
+      const [, , , toolset] = agent.stream.mock.calls[0]
+      expect(toolset.declarations).toEqual([{ name: 'search_posts' }])
+      await toolset.run('search_posts', { query: 'stack' })
+      expect(tools.runForAssistant).toHaveBeenCalledWith(
+        {
+          user: { id: 'u1', role: 'STUDENT', departmentId: 'd1', enrollmentYear: 2026 },
+          scope: { kind: 'university', universityId: 'k' },
+        },
+        'search_posts',
+        { query: 'stack' },
+      )
+      expect(toolset.label('search_posts', {})).toBe('Searching posts…')
+    })
+
+    it('streams tool status and sources, and saves the function calls with the reply', async () => {
+      const turns = [
+        { role: 'model', parts: [{ functionCall: { name: 'search_posts', args: {} } }] },
+        { role: 'user', parts: [{ functionResponse: { name: 'search_posts', response: {} } }] },
+        { role: 'model', parts: [{ text: 'Found one.' }] },
+      ]
+      agent.stream.mockImplementation(async function* () {
+        yield { type: 'tool_call' as const, name: 'search_posts', label: 'Searching posts…' }
+        yield { type: 'sources' as const, posts: [{ id: 'p1', title: 'Stacks' }] }
+        yield { type: 'text' as const, delta: 'Found one.' }
+        yield { type: 'turns' as const, contents: turns }
+      })
+
+      const events = await collect(service.sendMessage('c1', STUDENT, 'stack?'))
+
+      expect(events).toEqual([
+        { type: 'tool_call', name: 'search_posts', label: 'Searching posts…' },
+        { type: 'sources', posts: [{ id: 'p1', title: 'Stacks' }] },
+        { type: 'text', delta: 'Found one.' },
+        { type: 'done', messageId: 'm-model' },
+      ])
+      expect(repo.addMessage).toHaveBeenLastCalledWith('c1', 'MODEL', 'Found one.', turns)
+    })
+
+    it('replays saved function calls in the history of the next turn', async () => {
+      const turns = [
+        { role: 'model', parts: [{ functionCall: { name: 'search_posts', args: {} } }] },
+        { role: 'user', parts: [{ functionResponse: { name: 'search_posts', response: {} } }] },
+        { role: 'model', parts: [{ text: 'Found one.' }] },
+      ]
+      repo.recentMessages.mockResolvedValue([
+        { role: 'USER', content: 'stack?', parts: null },
+        { role: 'MODEL', content: 'Found one.', parts: turns },
+        { role: 'USER', content: 'thanks', parts: null },
+      ])
+
+      await collect(service.sendMessage('c1', STUDENT, 'thanks'))
+
+      expect(agent.stream.mock.calls[0][0]).toEqual([
+        { role: 'user', parts: [{ text: 'stack?' }] },
+        ...turns,
+        { role: 'user', parts: [{ text: 'thanks' }] },
+      ])
+    })
+
+    it('tells Gemini which page the student is on', async () => {
+      await collect(
+        service.sendMessage('c1', STUDENT, 'explain this', undefined, {
+          route: '/posts/abc',
+          postId: 'abc',
+        }),
+      )
+      expect(agent.stream.mock.calls[0][1]).toContain(
+        'The student is on /posts/abc, viewing post abc',
+      )
+    })
+
+    it('never passes a chat page to Gemini', async () => {
+      await collect(
+        service.sendMessage('c1', STUDENT, 'hi', undefined, { route: '/chat/room-1', postId: 'x' }),
+      )
+      expect(agent.stream.mock.calls[0][1]).not.toContain('The student is on')
     })
 
     it('saves the partial reply marked "(interrupted)" when the stream fails midway', async () => {

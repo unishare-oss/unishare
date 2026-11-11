@@ -141,6 +141,153 @@ describe('GeminiAgentService', () => {
     expect(events).toEqual([{ type: 'text', delta: "I can't help with that." }])
   })
 
+  describe('function calling', () => {
+    const DECLARATIONS = [{ name: 'search_posts', description: 'Search', parametersJsonSchema: {} }]
+    const callPart = (name: string, args: object) => ({
+      functionCall: { name, args, id: `call-${name}` },
+      thoughtSignature: 'sig',
+    })
+    const callChunk = (...parts: object[]) => ({
+      candidates: [{ content: { role: 'model', parts } }],
+    })
+    const textChunk = (text: string) => ({
+      text,
+      candidates: [{ content: { role: 'model', parts: [{ text }] } }],
+    })
+
+    function service() {
+      return new GeminiAgentService(config({ ASSISTANT_GEMINI_API_KEY: 'k' }))
+    }
+
+    it('runs the function Gemini asks for, sends back the result, then streams the answer', async () => {
+      generateContentStream
+        .mockResolvedValueOnce(chunks(callChunk(callPart('search_posts', { query: 'stack' }))))
+        .mockResolvedValueOnce(chunks(textChunk('Here are '), textChunk('two notes.')))
+      const run = jest.fn().mockResolvedValue({
+        result: { posts: [{ id: 'p1' }] },
+        sources: [{ id: 'p1', title: 'Stacks' }],
+      })
+      const label = jest.fn().mockReturnValue('Searching posts…')
+
+      const events = await collect(
+        service().stream([{ role: 'user', parts: [{ text: 'stack notes?' }] }], 'p', undefined, {
+          declarations: DECLARATIONS,
+          run,
+          label,
+        }),
+      )
+
+      expect(run).toHaveBeenCalledWith('search_posts', { query: 'stack' })
+      expect(events.slice(0, 4)).toEqual([
+        { type: 'tool_call', name: 'search_posts', label: 'Searching posts…' },
+        { type: 'sources', posts: [{ id: 'p1', title: 'Stacks' }] },
+        { type: 'text', delta: 'Here are ' },
+        { type: 'text', delta: 'two notes.' },
+      ])
+      expect(generateContentStream.mock.calls[0][0].config.tools).toEqual([
+        { functionDeclarations: DECLARATIONS },
+      ])
+
+      // The second call carries Gemini's own call part (signature intact) and the result.
+      const secondContents = generateContentStream.mock.calls[1][0].contents
+      expect(secondContents.at(-2)).toEqual({
+        role: 'model',
+        parts: [callPart('search_posts', { query: 'stack' })],
+      })
+      expect(secondContents.at(-1)).toEqual({
+        role: 'user',
+        parts: [
+          {
+            functionResponse: {
+              id: 'call-search_posts',
+              name: 'search_posts',
+              response: { result: { posts: [{ id: 'p1' }] } },
+            },
+          },
+        ],
+      })
+
+      // The whole exchange is handed back so it can be saved with the reply.
+      expect(events.at(-1)).toEqual({
+        type: 'turns',
+        contents: [
+          secondContents.at(-2),
+          secondContents.at(-1),
+          { role: 'model', parts: [{ text: 'Here are ' }, { text: 'two notes.' }] },
+        ],
+      })
+    })
+
+    it('stops after 5 function runs and makes Gemini answer without tools', async () => {
+      // A Gemini that would keep asking for a function forever, but answers once tools are gone.
+      let asked = 0
+      generateContentStream.mockImplementation(
+        async ({ config: c }: { config: { tools?: unknown } }) =>
+          c.tools
+            ? chunks(callChunk(callPart('search_posts', { query: `q${asked++}` })))
+            : chunks(textChunk('Done.')),
+      )
+      const run = jest.fn().mockResolvedValue({ result: {}, sources: [] })
+
+      const events = await collect(
+        service().stream([{ role: 'user', parts: [{ text: 'q' }] }], 'p', undefined, {
+          declarations: DECLARATIONS,
+          run,
+          label: () => 'Searching…',
+        }),
+      )
+
+      expect(run).toHaveBeenCalledTimes(5)
+      expect(generateContentStream).toHaveBeenCalledTimes(6)
+      expect(generateContentStream.mock.calls[5][0].config.tools).toBeUndefined()
+      expect(events).toContainEqual({ type: 'text', delta: 'Done.' })
+    })
+
+    it('lists each source post once per reply, even when two steps used it', async () => {
+      generateContentStream
+        .mockResolvedValueOnce(chunks(callChunk(callPart('search_posts', {}))))
+        .mockResolvedValueOnce(chunks(callChunk(callPart('get_post', { postId: 'p1' }))))
+        .mockResolvedValueOnce(chunks(textChunk('ok')))
+      const run = jest
+        .fn()
+        .mockResolvedValueOnce({ result: {}, sources: [{ id: 'p1', title: 'Loops' }] })
+        .mockResolvedValueOnce({
+          result: {},
+          sources: [
+            { id: 'p1', title: 'Loops' },
+            { id: 'p2', title: 'Ranges' },
+          ],
+        })
+
+      const events = await collect(
+        service().stream([{ role: 'user', parts: [{ text: 'q' }] }], 'p', undefined, {
+          declarations: DECLARATIONS,
+          run,
+          label: () => 'Working…',
+        }),
+      )
+
+      expect(events.filter((e) => e.type === 'sources')).toEqual([
+        { type: 'sources', posts: [{ id: 'p1', title: 'Loops' }] },
+        { type: 'sources', posts: [{ id: 'p2', title: 'Ranges' }] },
+      ])
+    })
+
+    it('does not send sources when a function used no posts', async () => {
+      generateContentStream
+        .mockResolvedValueOnce(chunks(callChunk(callPart('search_posts', {}))))
+        .mockResolvedValueOnce(chunks(textChunk('ok')))
+      const events = await collect(
+        service().stream([{ role: 'user', parts: [{ text: 'q' }] }], 'p', undefined, {
+          declarations: DECLARATIONS,
+          run: jest.fn().mockResolvedValue({ result: {}, sources: [] }),
+          label: () => 'Searching…',
+        }),
+      )
+      expect(events.some((e) => e.type === 'sources')).toBe(false)
+    })
+  })
+
   it('passes the abort signal to Gemini so Stop ends the generation', async () => {
     generateContentStream.mockResolvedValue(chunks({ text: 'a' }))
     const service = new GeminiAgentService(config({ ASSISTANT_GEMINI_API_KEY: 'k' }))
