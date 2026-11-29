@@ -1,3 +1,18 @@
+# [0.41.0](https://github.com/unishare-oss/unishare/compare/v0.40.0...v0.41.0) (2026-11-29)
+
+### Bug Fixes
+
+- **api:** accept up to 64 KB of response headers in link previews ([054e52d](https://github.com/unishare-oss/unishare/commit/054e52d5bc1b0b5a64f7680d3a51803f2ef34ce4))
+- **api:** read up to 1 MB of a page for its link preview ([2cf8eae](https://github.com/unishare-oss/unishare/commit/2cf8eae0073abe16ccbe8fb4271be6e8c9b23c28))
+
+### Features
+
+- **api:** deliver live notifications to every API pod through Redis ([ab7bdbf](https://github.com/unishare-oss/unishare/commit/ab7bdbf92969700f2d98a81450b275a45ef65c86))
+
+### Performance Improvements
+
+- **api:** save each exam reminder in one insert instead of one per student ([7bff221](https://github.com/unishare-oss/unishare/commit/7bff221880e840b45659e8c63c2070c3810014ba))
+
 # [0.40.0](https://github.com/unishare-oss/unishare/compare/v0.39.0...v0.40.0) (2026-11-29)
 
 ### Bug Fixes
