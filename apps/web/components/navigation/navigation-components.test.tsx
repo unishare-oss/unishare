@@ -67,6 +67,8 @@ vi.mock('@/src/lib/auth/uniauth', () => ({
   signOutOfUniauth: vi.fn(),
 }))
 vi.mock('@/components/feedback/feedback-dialog', () => ({ FeedbackDialog: () => null }))
+// The countdown chip has its own tests; here it would need a query client for its exams request.
+vi.mock('@/components/exams/exam-countdown-chip', () => ({ ExamCountdownChip: () => null }))
 
 describe('responsive navigation', () => {
   beforeEach(() => {
