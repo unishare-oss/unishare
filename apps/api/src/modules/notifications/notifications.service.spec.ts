@@ -1,5 +1,8 @@
 import { firstValueFrom } from 'rxjs'
+import { NotificationsBus } from './notifications.bus'
 import { NotificationsService } from './notifications.service'
+
+const localBus = () => new NotificationsBus({ get: () => undefined } as any)
 
 describe('NotificationsService mentions', () => {
   let repo: { create: jest.Mock; createMentions: jest.Mock }
@@ -14,7 +17,7 @@ describe('NotificationsService mentions', () => {
           Promise.resolve(rows.map((row, i) => ({ id: `n${i}`, ...row }))),
         ),
     }
-    service = new NotificationsService(repo as any)
+    service = new NotificationsService(repo as any, localBus())
   })
 
   it('saves one MENTION row per recipient and streams each to its recipient', async () => {
@@ -86,7 +89,7 @@ describe('NotificationsService mentions', () => {
 describe('NotificationsService exam reminders', () => {
   it('formats the exam date in Bangkok time', async () => {
     const repo = { create: jest.fn().mockResolvedValue({ id: 'n1' }) }
-    const service = new NotificationsService(repo as any)
+    const service = new NotificationsService(repo as any, localBus())
     await service.notifyExamReminder('e1', 'CS101', 'Final', new Date('2026-11-24T23:00:00.000Z'), [
       'u1',
     ])
@@ -98,7 +101,7 @@ describe('NotificationsService exam reminders', () => {
 
   it('gives the closer reminder the day and time in Bangkok time', async () => {
     const repo = { create: jest.fn().mockResolvedValue({ id: 'n1' }) }
-    const service = new NotificationsService(repo as any)
+    const service = new NotificationsService(repo as any, localBus())
     await service.notifyExamFinalReminder(
       'e1',
       'CS101',
@@ -120,7 +123,7 @@ describe('NotificationsService exam reminders', () => {
 
   it('sends no closer reminder when no one is taking the course', async () => {
     const repo = { create: jest.fn() }
-    const service = new NotificationsService(repo as any)
+    const service = new NotificationsService(repo as any, localBus())
 
     await service.notifyExamFinalReminder('e1', 'CS101', 'Final', new Date(), [])
 

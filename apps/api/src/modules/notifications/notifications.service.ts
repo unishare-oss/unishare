@@ -1,27 +1,21 @@
 import { Injectable } from '@nestjs/common'
-import { Observable, Subject } from 'rxjs'
-import { filter, map } from 'rxjs/operators'
+import { Observable } from 'rxjs'
 import { NotificationType, PostStatus } from '@/generated/prisma/client'
+import { NotificationsBus } from './notifications.bus'
 import { NotificationsRepository } from './notifications.repository'
 
 const EXAM_REMINDER_TIMEZONE = 'Asia/Bangkok'
 
-interface SseEvent {
-  userId: string
-  data: object
-}
-
 @Injectable()
 export class NotificationsService {
-  private readonly events$ = new Subject<SseEvent>()
+  constructor(
+    private readonly notificationsRepository: NotificationsRepository,
+    private readonly bus: NotificationsBus,
+  ) {}
 
-  constructor(private readonly notificationsRepository: NotificationsRepository) {}
-
+  /** This pod's live stream for one user, fed by notifications made on any pod. */
   streamForUser(userId: string): Observable<MessageEvent> {
-    return this.events$.pipe(
-      filter((e) => e.userId === userId),
-      map((e) => ({ data: e.data }) as MessageEvent),
-    )
+    return this.bus.streamForUser(userId)
   }
 
   async notifyPostStatus(
@@ -48,7 +42,7 @@ export class NotificationsService {
       message,
       postId,
     })
-    this.events$.next({ userId: authorId, data: notification })
+    this.bus.publish(authorId, notification)
   }
 
   async notifyRequestSuggestion(
@@ -68,7 +62,7 @@ export class NotificationsService {
       message: `${who} suggested a post to fulfill ${title}.`,
       requestId,
     })
-    this.events$.next({ userId: requestAuthorId, data: notification })
+    this.bus.publish(requestAuthorId, notification)
   }
 
   async notifyRequestFulfilled(
@@ -86,7 +80,7 @@ export class NotificationsService {
       message: `${title} was fulfilled using your suggested post!`,
       requestId,
     })
-    this.events$.next({ userId: suggesterUserId, data: notification })
+    this.bus.publish(suggesterUserId, notification)
   }
 
   async notifyComment(
@@ -108,7 +102,7 @@ export class NotificationsService {
       message: `${who} commented on ${title}.`,
       postId,
     })
-    this.events$.next({ userId: postAuthorId, data: notification })
+    this.bus.publish(postAuthorId, notification)
   }
 
   async notifyMentions(args: {
@@ -133,7 +127,7 @@ export class NotificationsService {
       })),
     )
     for (const notification of notifications) {
-      this.events$.next({ userId: notification.userId, data: notification })
+      this.bus.publish(notification.userId, notification)
     }
   }
 
@@ -153,7 +147,7 @@ export class NotificationsService {
           message: `${authorName} posted ${title}.`,
           postId,
         })
-        this.events$.next({ userId, data: notification })
+        this.bus.publish(userId, notification)
       }),
     )
   }
@@ -179,7 +173,7 @@ export class NotificationsService {
           message,
           chatRoomId,
         })
-        this.events$.next({ userId, data: notification })
+        this.bus.publish(userId, notification)
       }),
     )
   }
@@ -203,7 +197,7 @@ export class NotificationsService {
           message,
           examId,
         })
-        this.events$.next({ userId, data: notification })
+        this.bus.publish(userId, notification)
       }),
     )
   }
@@ -239,7 +233,7 @@ export class NotificationsService {
           message,
           examId,
         })
-        this.events$.next({ userId, data: notification })
+        this.bus.publish(userId, notification)
       }),
     )
   }
