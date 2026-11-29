@@ -84,6 +84,9 @@ export function usePostAiChat(postId: string) {
   const messagesRef = useRef<ChatMessage[]>([])
   const [isPending, setIsPending] = useState(false)
   const abortRef = useRef<AbortController | null>(null)
+  // The AI answered 503 last time: switched off, out of budget, or busy past its retries. Cleared
+  // by the next turn that works, so the notice only stays while the outage does.
+  const [unavailable, setUnavailable] = useState(false)
 
   const updateMessages = useCallback((updater: (prev: ChatMessage[]) => ChatMessage[]) => {
     setMessages((prev) => {
@@ -160,6 +163,7 @@ export function usePostAiChat(postId: string) {
           }
 
           if (event.type === 'done') {
+            setUnavailable(false)
             // The flag is the contract, but the literal sentinel is checked too: a server that
             // streamed `OFF_TOPIC` and then said `offTopic: false` would otherwise leave the
             // token on screen as the answer.
@@ -181,6 +185,7 @@ export function usePostAiChat(postId: string) {
         content = errorMessageFor(error)
         citations = []
         offTopic = false
+        setUnavailable(error instanceof ApiError && error.status === 503)
         paint()
       } finally {
         // Cleared before the flag drops, so a second send cannot race the first one's abort.
@@ -218,5 +223,5 @@ export function usePostAiChat(postId: string) {
     await sendMessage(question.content)
   }, [sendMessage])
 
-  return { messages, sendMessage, regenerate, isPending, reset }
+  return { messages, sendMessage, regenerate, isPending, reset, unavailable }
 }
