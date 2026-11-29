@@ -1,3 +1,10 @@
+# [0.43.0](https://github.com/unishare-oss/unishare/compare/v0.42.0...v0.43.0) (2026-11-29)
+
+### Features
+
+- **web:** lift buttons on hover and show pressable cues ([51978ec](https://github.com/unishare-oss/unishare/commit/51978ecc1b3477d9ac02e67e3ae98ff10de2ceeb))
+- **web:** show a not-found icon when the feed has no posts ([9530aa7](https://github.com/unishare-oss/unishare/commit/9530aa7c910a1239d8b035adea5ad733c1246ae1))
+
 # [0.42.0](https://github.com/unishare-oss/unishare/compare/v0.41.0...v0.42.0) (2026-11-29)
 
 ### Bug Fixes
