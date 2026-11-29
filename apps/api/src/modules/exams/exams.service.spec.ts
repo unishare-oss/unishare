@@ -21,9 +21,11 @@ describe('ExamsService', () => {
     bulkCreate: jest.Mock
     findByCourseAndStart: jest.Mock
     findDueForReminder: jest.Mock
-    markReminderSent: jest.Mock
+    claimReminder: jest.Mock
+    releaseReminder: jest.Mock
     findDueForFinalReminder: jest.Mock
-    markFinalReminderSent: jest.Mock
+    claimFinalReminder: jest.Mock
+    releaseFinalReminder: jest.Mock
   }
   let coursesService: { findOne: jest.Mock; findIdsInScope: jest.Mock }
   let notificationsService: { notifyExamReminder: jest.Mock; notifyExamFinalReminder: jest.Mock }
@@ -39,9 +41,11 @@ describe('ExamsService', () => {
       bulkCreate: jest.fn(),
       findByCourseAndStart: jest.fn(),
       findDueForReminder: jest.fn(),
-      markReminderSent: jest.fn(),
+      claimReminder: jest.fn().mockResolvedValue(true),
+      releaseReminder: jest.fn(),
       findDueForFinalReminder: jest.fn().mockResolvedValue([]),
-      markFinalReminderSent: jest.fn(),
+      claimFinalReminder: jest.fn().mockResolvedValue(true),
+      releaseFinalReminder: jest.fn(),
     }
     coursesService = { findOne: jest.fn(), findIdsInScope: jest.fn() }
     notificationsService = { notifyExamReminder: jest.fn(), notifyExamFinalReminder: jest.fn() }
@@ -372,7 +376,7 @@ describe('ExamsService', () => {
         expect.any(Date),
         ['added'],
       )
-      expect(repo.markReminderSent).toHaveBeenCalledWith('e1', now)
+      expect(repo.claimReminder).toHaveBeenCalledWith('e1', now)
     })
 
     it('uses the final-list recipients for a leveled course', async () => {
@@ -419,7 +423,7 @@ describe('ExamsService', () => {
         expect.any(Date),
         [],
       )
-      expect(repo.markReminderSent).toHaveBeenCalledWith('e3', now)
+      expect(repo.claimReminder).toHaveBeenCalledWith('e3', now)
     })
   })
 
@@ -444,7 +448,7 @@ describe('ExamsService', () => {
         course: { id: 'c1', code: 'CS101', departmentId: 'd1', yearLevel: null },
       }
       myCoursesService.findStudentIdsTaking.mockResolvedValue(['u1'])
-      repo.markReminderSent.mockResolvedValue(undefined)
+      repo.claimReminder.mockResolvedValue(true)
       notificationsService.notifyExamReminder.mockResolvedValue(undefined)
 
       await service.remindIfDue(exam as any, now)
@@ -458,7 +462,7 @@ describe('ExamsService', () => {
         exam.startsAt,
         ['u1'],
       )
-      expect(repo.markReminderSent).toHaveBeenCalledWith('e1', now)
+      expect(repo.claimReminder).toHaveBeenCalledWith('e1', now)
     })
   })
 
@@ -478,7 +482,7 @@ describe('ExamsService', () => {
       await service.remindIfDue(exam({ reminderSentAt: now }), now)
 
       expect(notificationsService.notifyExamReminder).not.toHaveBeenCalled()
-      expect(repo.markReminderSent).not.toHaveBeenCalled()
+      expect(repo.claimReminder).not.toHaveBeenCalled()
     })
 
     it('creates an exam in the reminder window and sends its reminder immediately', async () => {
@@ -486,7 +490,7 @@ describe('ExamsService', () => {
       repo.create.mockResolvedValue(created)
       coursesService.findOne.mockResolvedValue({ id: 'c1' })
       myCoursesService.findStudentIdsTaking.mockResolvedValue(['u1'])
-      repo.markReminderSent.mockResolvedValue(undefined)
+      repo.claimReminder.mockResolvedValue(true)
       notificationsService.notifyExamReminder.mockResolvedValue(undefined)
 
       await service.create(
@@ -496,7 +500,7 @@ describe('ExamsService', () => {
       )
 
       expect(notificationsService.notifyExamReminder).toHaveBeenCalledTimes(1)
-      expect(repo.markReminderSent).toHaveBeenCalledWith('e1', expect.any(Date))
+      expect(repo.claimReminder).toHaveBeenCalledWith('e1', expect.any(Date))
     })
 
     it('does not remind or stamp an exam at or beyond the 14-day boundary', async () => {
@@ -513,7 +517,7 @@ describe('ExamsService', () => {
       )
 
       expect(notificationsService.notifyExamReminder).not.toHaveBeenCalled()
-      expect(repo.markReminderSent).not.toHaveBeenCalled()
+      expect(repo.claimReminder).not.toHaveBeenCalled()
       expect(created.reminderSentAt).toBeNull()
     })
 
@@ -524,11 +528,11 @@ describe('ExamsService', () => {
       await service.remindIfDue(exam({ startsAt }), now)
 
       expect(notificationsService.notifyExamReminder).not.toHaveBeenCalled()
-      expect(repo.markReminderSent).not.toHaveBeenCalled()
+      expect(repo.claimReminder).not.toHaveBeenCalled()
     })
 
     it.each(['recipient lookup', 'notification delivery'])(
-      'returns the created exam unstamped when %s fails',
+      'returns the created exam and releases its reminder when %s fails',
       async (failurePoint) => {
         const created = exam({ startsAt: new Date(Date.now() + 3 * 86400000) })
         repo.create.mockResolvedValue(created)
@@ -548,7 +552,7 @@ describe('ExamsService', () => {
           ),
         ).resolves.toBe(created)
 
-        expect(repo.markReminderSent).not.toHaveBeenCalled()
+        expect(repo.releaseReminder).toHaveBeenCalledWith('e1', false)
       },
     )
 
@@ -556,14 +560,14 @@ describe('ExamsService', () => {
       const dueExam = exam()
       repo.findDueForReminder.mockResolvedValueOnce([dueExam]).mockResolvedValueOnce([])
       myCoursesService.findStudentIdsTaking.mockResolvedValue(['u1'])
-      repo.markReminderSent.mockResolvedValue(undefined)
+      repo.claimReminder.mockResolvedValue(true)
       notificationsService.notifyExamReminder.mockResolvedValue(undefined)
 
       await service.sendDueReminders(now)
       await service.sendDueReminders(now)
 
       expect(notificationsService.notifyExamReminder).toHaveBeenCalledTimes(1)
-      expect(repo.markReminderSent).toHaveBeenCalledTimes(1)
+      expect(repo.claimReminder).toHaveBeenCalledTimes(1)
     })
   })
 
@@ -605,7 +609,7 @@ describe('ExamsService', () => {
         new Date('2026-11-20T02:00:00.000Z'),
         ['u1'],
       )
-      expect(repo.markFinalReminderSent).toHaveBeenCalledWith('e1', now)
+      expect(repo.claimFinalReminder).toHaveBeenCalledWith('e1', now)
       expect(notificationsService.notifyExamReminder).not.toHaveBeenCalled()
     })
 
@@ -616,7 +620,7 @@ describe('ExamsService', () => {
       await service.sendDueReminders(now)
 
       expect(notificationsService.notifyExamReminder).toHaveBeenCalledTimes(1)
-      expect(repo.markReminderSent).toHaveBeenCalledWith('e1', now, true)
+      expect(repo.claimReminder).toHaveBeenCalledWith('e1', now, true)
     })
 
     it('stamps only the first reminder for an exam further out', async () => {
@@ -626,7 +630,59 @@ describe('ExamsService', () => {
 
       await service.sendDueReminders(now)
 
-      expect(repo.markReminderSent).toHaveBeenCalledWith('e1', now)
+      expect(repo.claimReminder).toHaveBeenCalledWith('e1', now)
+    })
+
+    it('sends nothing when another run already claimed the reminder', async () => {
+      repo.findDueForReminder.mockResolvedValue([
+        exam('2026-11-20T02:00:00.000Z', { reminderSentAt: null }),
+      ])
+      repo.claimReminder.mockResolvedValue(false)
+      repo.findDueForFinalReminder.mockResolvedValue([exam('2026-11-20T02:00:00.000Z')])
+      repo.claimFinalReminder.mockResolvedValue(false)
+
+      await service.sendDueReminders(now)
+
+      expect(notificationsService.notifyExamReminder).not.toHaveBeenCalled()
+      expect(notificationsService.notifyExamFinalReminder).not.toHaveBeenCalled()
+    })
+
+    it('keeps going past an exam whose reminder fails, and releases that one', async () => {
+      repo.findDueForReminder.mockResolvedValue([
+        exam('2026-11-30T02:00:00.000Z', { id: 'bad', reminderSentAt: null }),
+        exam('2026-11-30T02:00:00.000Z', { id: 'good', reminderSentAt: null }),
+      ])
+      repo.findDueForFinalReminder.mockResolvedValue([
+        exam('2026-11-20T02:00:00.000Z', { id: 'bad-final' }),
+        exam('2026-11-20T02:00:00.000Z', { id: 'good-final' }),
+      ])
+      notificationsService.notifyExamReminder.mockImplementation((id: string) =>
+        id === 'bad' ? Promise.reject(new Error('down')) : Promise.resolve(),
+      )
+      notificationsService.notifyExamFinalReminder.mockImplementation((id: string) =>
+        id === 'bad-final' ? Promise.reject(new Error('down')) : Promise.resolve(),
+      )
+
+      await expect(service.sendDueReminders(now)).resolves.toBeUndefined()
+
+      expect(notificationsService.notifyExamReminder).toHaveBeenCalledWith(
+        'good',
+        'CS101',
+        'Final',
+        expect.any(Date),
+        ['u1'],
+      )
+      expect(repo.releaseReminder).toHaveBeenCalledWith('bad', false)
+      expect(repo.releaseReminder).not.toHaveBeenCalledWith('good', expect.anything())
+      expect(notificationsService.notifyExamFinalReminder).toHaveBeenCalledWith(
+        'good-final',
+        'CS101',
+        'Final',
+        expect.any(Date),
+        ['u1'],
+      )
+      expect(repo.releaseFinalReminder).toHaveBeenCalledWith('bad-final')
+      expect(repo.releaseFinalReminder).toHaveBeenCalledTimes(1)
     })
 
     it('also stamps the final reminder when a new exam this close is reminded at once', async () => {
@@ -634,7 +690,7 @@ describe('ExamsService', () => {
 
       await service.remindIfDue(close as never, now)
 
-      expect(repo.markReminderSent).toHaveBeenCalledWith('e1', now, true)
+      expect(repo.claimReminder).toHaveBeenCalledWith('e1', now, true)
     })
   })
 })

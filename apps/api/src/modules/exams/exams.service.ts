@@ -159,9 +159,13 @@ export class ExamsService {
   async sendDueReminders(now = new Date()): Promise<void> {
     const until = this.reminderWindowEnd(now)
 
+    // One exam failing must not hold up the rest: an exam that starts before the next run would
+    // otherwise never be reminded. Its claim is released, so a later run retries it.
     const dueExams = await this.examsRepository.findDueForReminder(now, until)
     for (const exam of dueExams) {
-      await this.sendReminder(exam, now)
+      await this.sendReminder(exam, now).catch(() =>
+        this.logger.warn(`Exam reminder for ${exam.id} failed; next run will retry`),
+      )
     }
 
     // After the first pass, so an exam whose first reminder just went out, already this close, is
@@ -169,7 +173,9 @@ export class ExamsService {
     const finalUntil = this.finalReminderWindowEnd(now)
     const closeExams = await this.examsRepository.findDueForFinalReminder(now, finalUntil)
     for (const exam of closeExams) {
-      await this.sendFinalReminder(exam, now)
+      await this.sendFinalReminder(exam, now).catch(() =>
+        this.logger.warn(`Final exam reminder for ${exam.id} failed; next run will retry`),
+      )
     }
   }
 
@@ -200,35 +206,46 @@ export class ExamsService {
   }
 
   private async sendReminder(exam: ExamForReminder, now: Date): Promise<void> {
-    const recipientIds = await this.myCoursesService.findStudentIdsTaking(exam.course, now)
-
-    await this.notificationsService.notifyExamReminder(
-      exam.id,
-      exam.course.code,
-      exam.title,
-      exam.startsAt,
-      recipientIds,
-    )
     const alreadyClose = exam.startsAt < this.finalReminderWindowEnd(now)
-    if (alreadyClose) {
-      await this.examsRepository.markReminderSent(exam.id, now, true)
-    } else {
-      await this.examsRepository.markReminderSent(exam.id, now)
+    const claimed = alreadyClose
+      ? await this.examsRepository.claimReminder(exam.id, now, true)
+      : await this.examsRepository.claimReminder(exam.id, now)
+    if (!claimed) return
+
+    let recipientIds: string[]
+    try {
+      recipientIds = await this.myCoursesService.findStudentIdsTaking(exam.course, now)
+      await this.notificationsService.notifyExamReminder(
+        exam.id,
+        exam.course.code,
+        exam.title,
+        exam.startsAt,
+        recipientIds,
+      )
+    } catch (error) {
+      await this.examsRepository.releaseReminder(exam.id, alreadyClose)
+      throw error
     }
     this.logger.log(`Sent exam reminder for ${exam.id} to ${recipientIds.length} student(s)`)
   }
 
   private async sendFinalReminder(exam: ExamForReminder, now: Date): Promise<void> {
-    const recipientIds = await this.myCoursesService.findStudentIdsTaking(exam.course, now)
+    if (!(await this.examsRepository.claimFinalReminder(exam.id, now))) return
 
-    await this.notificationsService.notifyExamFinalReminder(
-      exam.id,
-      exam.course.code,
-      exam.title,
-      exam.startsAt,
-      recipientIds,
-    )
-    await this.examsRepository.markFinalReminderSent(exam.id, now)
+    let recipientIds: string[]
+    try {
+      recipientIds = await this.myCoursesService.findStudentIdsTaking(exam.course, now)
+      await this.notificationsService.notifyExamFinalReminder(
+        exam.id,
+        exam.course.code,
+        exam.title,
+        exam.startsAt,
+        recipientIds,
+      )
+    } catch (error) {
+      await this.examsRepository.releaseFinalReminder(exam.id)
+      throw error
+    }
     this.logger.log(`Sent final exam reminder for ${exam.id} to ${recipientIds.length} student(s)`)
   }
 }
