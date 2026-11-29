@@ -94,16 +94,45 @@ model Faculty {
 }
 
 model University {
-  id        String    @id @default(cuid())
-  name      String    @unique
+  id        String       @id @default(cuid())
+  name      String       @unique
   shortName String
   logoUrl   String?
   /// uniauth organization slug (memberships live in uniauth); the same in every environment
-  slug      String    @unique
+  slug      String       @unique
   users     User[]
   faculties Faculty[]
+  notices   SiteNotice[]
 
   @@map("university")
+}
+
+/// What a site notice is for: maintenance stays up until it ends, an announcement can be dismissed.
+enum SiteNoticeKind {
+  MAINTENANCE
+  ANNOUNCEMENT
+}
+
+/// A line of news shown at the top of the app, to everyone or to one university.
+model SiteNotice {
+  id           String         @id @default(cuid())
+  kind         SiteNoticeKind
+  message      String
+  linkUrl      String?
+  linkLabel    String?
+  /// Null shows it to every university.
+  universityId String?
+  university   University?    @relation(fields: [universityId], references: [id], onDelete: Cascade)
+  startsAt     DateTime       @default(now())
+  /// Null keeps it up until it is ended by hand.
+  endsAt       DateTime?
+  createdBy    String
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+
+  @@index([startsAt, endsAt])
+  @@index([universityId])
+  @@map("site_notice")
 }
 
 model Course {
