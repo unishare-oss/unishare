@@ -106,6 +106,13 @@ export class FilesService {
     void this.aiSummaryService.screenContent(postId)
   }
 
+  async getReadingDoc(postId: string, fileId: string, scope: UniversityScope) {
+    await this.postsService.assertPostInScope(postId, scope)
+    const readingDoc = await this.filesRepository.findReadingDoc(postId, fileId)
+    if (!readingDoc) throw new NotFoundException('Reading document not found')
+    return readingDoc
+  }
+
   async getDownloadUrl(postId: string, fileId: string, scope: UniversityScope) {
     await this.postsService.assertPostInScope(postId, scope)
     const file = await this.filesRepository.findById(fileId)

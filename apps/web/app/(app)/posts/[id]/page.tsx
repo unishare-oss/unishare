@@ -18,6 +18,7 @@ import { useUIStore } from '@/lib/store'
 import { useAuth } from '@/contexts/auth-context'
 import { PageRail } from '@/components/page-rail'
 import { ReadingBar } from '@/components/post-detail/reading-bar'
+import { readingPaperClassName } from '@/components/post-detail/reading-paper'
 import { PostBreadcrumb } from '@/components/post-detail/post-breadcrumb'
 import { PostHeader } from '@/components/post-detail/post-header'
 import { PostFiles } from '@/components/post-detail/post-files'
@@ -149,7 +150,7 @@ export default function PostDetailPage({ params }: { params: Promise<{ id: strin
           />
           <div
             data-note-paper
-            className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-[18px] rounded-[var(--r)] border border-line bg-surface p-[clamp(20px,4.2vw,48px)] font-read text-[17.5px] leading-[1.72] text-ink max-[560px]:text-[17px]"
+            className={`grid grid-cols-[minmax(0,1fr)] gap-[18px] ${readingPaperClassName}`}
           >
             <PostSummary post={post} />
             <PostFiles

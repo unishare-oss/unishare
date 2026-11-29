@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { format } from 'date-fns'
 import Prism from 'prismjs'
 import 'prismjs/components/prism-bash'
@@ -42,7 +42,7 @@ import {
   filesControllerGetDownloadUrl,
   filesControllerRecordDownload,
 } from '@/src/lib/api/generated/files/files'
-import { PdfViewer } from '@/components/shared/pdf-viewer/pdf-viewer'
+import { PdfFilePreview } from './pdf-file-preview'
 import { Markdown } from '@/components/shared/markdown'
 import { PostLinkPreview } from '@/components/posts/post-link-preview'
 import { firstLink } from '@/lib/posts/first-link'
@@ -225,6 +225,24 @@ export function PostFiles({ post, onRemoveCopy, isRemovingCopy }: PostFilesProps
   const incrementCount = (fileId: string) =>
     setDownloadCounts((prev) => ({ ...prev, [fileId]: (prev[fileId] ?? 0) + 1 }))
 
+  const loadBlobPreviewUrl = useCallback(
+    async (fileId: string, signal?: AbortSignal) => {
+      const cached = previewUrlCache.current[fileId]
+      if (cached) return cached
+
+      const { data } = await filesControllerGetDownloadUrl(post.id, fileId, { signal })
+      const response = await fetch(data.url, { signal })
+      if (!response.ok) throw new Error('Could not fetch file preview')
+      const blob = await response.blob()
+      signal?.throwIfAborted()
+
+      const objectUrl = URL.createObjectURL(blob)
+      previewUrlCache.current[fileId] = objectUrl
+      return objectUrl
+    },
+    [post.id],
+  )
+
   const handlePreview = async (file: {
     id: string
     mimeType: string
@@ -236,11 +254,13 @@ export function PostFiles({ post, onRemoveCopy, isRemovingCopy }: PostFilesProps
       return
     }
 
+    if (file.mimeType === 'application/pdf') {
+      setPreviewFile(file)
+      return
+    }
+
     const textPreviewable = isTextMimeType(file.mimeType)
-    const blobPreviewable =
-      file.mimeType === 'application/pdf' ||
-      file.mimeType.startsWith('image/') ||
-      file.mimeType.startsWith('video/')
+    const blobPreviewable = file.mimeType.startsWith('image/') || file.mimeType.startsWith('video/')
 
     if (textPreviewable) {
       if (previewTextCache.current[file.id]) {
@@ -284,15 +304,8 @@ export function PostFiles({ post, onRemoveCopy, isRemovingCopy }: PostFilesProps
     try {
       setLoadingPreviewId(file.id)
 
-      const res = await filesControllerGetDownloadUrl(post.id, file.id)
-      const signedUrl = res.data.url
-
-      const fileRes = await fetch(signedUrl)
-      const blob = await fileRes.blob()
-      const objectUrl = URL.createObjectURL(blob)
-
-      previewUrlCache.current[file.id] = objectUrl
-      setPreviewFile({ ...file, url: objectUrl })
+      const url = await loadBlobPreviewUrl(file.id)
+      setPreviewFile({ ...file, url })
     } catch (error) {
       console.error('Failed to get preview URL:', error)
     } finally {
@@ -309,6 +322,8 @@ export function PostFiles({ post, onRemoveCopy, isRemovingCopy }: PostFilesProps
     )
   }
 
+  const activeFile = files.find((file) => file.id === previewFile?.id)
+  const pdfPreview = activeFile?.mimeType === 'application/pdf'
   const descriptionLink = firstLink(post.description)
   const queuedLinkCopies = post.linkCopies?.some((copy) => copy.status === LinkCopyStatus.QUEUED)
   const failedLinkCopies =
@@ -368,7 +383,7 @@ export function PostFiles({ post, onRemoveCopy, isRemovingCopy }: PostFilesProps
         </div>
       ))}
 
-      {previewFile && files.some((file) => file.id === previewFile.id) && (
+      {previewFile && activeFile && (
         <section className="border-t border-line pt-[18px] font-body text-base leading-normal animate-in fade-in slide-in-from-top-4 duration-300">
           <div className="flex items-center justify-between mb-4">
             <h2 className="font-mono text-[11px] uppercase tracking-wider text-text-muted flex items-center gap-2">
@@ -387,9 +402,21 @@ export function PostFiles({ post, onRemoveCopy, isRemovingCopy }: PostFilesProps
             </Button>
           </div>
 
-          <div className="bg-card-dark rounded-lg overflow-hidden border border-border">
-            {previewFile.mimeType === 'application/pdf' && previewFile.url ? (
-              <PdfViewer key={previewFile.url} url={previewFile.url} storageKey={previewFile.id} />
+          <div
+            className={
+              pdfPreview
+                ? undefined
+                : 'bg-card-dark rounded-lg overflow-hidden border border-border'
+            }
+          >
+            {pdfPreview ? (
+              <PdfFilePreview
+                key={activeFile.id}
+                postId={post.id}
+                fileId={activeFile.id}
+                readingStatus={activeFile.readingStatus}
+                loadOriginal={loadBlobPreviewUrl}
+              />
             ) : previewFile.mimeType.startsWith('image/') && previewFile.url ? (
               <div
                 className="flex justify-center p-2 md:p-4 overflow-auto"

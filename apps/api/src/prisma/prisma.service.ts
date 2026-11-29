@@ -8,7 +8,8 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     const adapter = new PrismaPg({
       connectionString: process.env.DATABASE_URL as string,
     })
-    super({ adapter })
+    // Reading view payloads are opt-in, including reads inside transactions and relations.
+    super({ adapter, omit: { file: { readingDoc: true } } })
   }
 
   async onModuleInit() {

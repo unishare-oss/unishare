@@ -78,7 +78,11 @@ export const useFeedStore = create<FeedStore>()(
   ),
 )
 
+type DocumentView = 'original' | 'reading'
+
 interface UIStore {
+  documentView: DocumentView
+  setDocumentView: (view: DocumentView) => void
   readPostIds: string[]
   markRead: (id: string) => void
   savedPosts: ApiPost[]
@@ -90,6 +94,8 @@ interface UIStore {
 export const useUIStore = create<UIStore>()(
   persist(
     (set, get) => ({
+      documentView: 'original',
+      setDocumentView: (documentView) => set({ documentView }),
       readPostIds: [],
       markRead: (id) => {
         if (!get().readPostIds.includes(id)) {

@@ -1,5 +1,6 @@
 import {
   IngestStatus,
+  ReadingStatus,
   LinkCopyReason,
   LinkCopyStatus,
   PostStatus,
@@ -93,6 +94,9 @@ export class PostFileEntity {
 
   @ApiProperty({ enum: IngestStatus, enumName: 'IngestStatus' })
   ingestStatus: IngestStatus
+
+  @ApiProperty({ enum: ReadingStatus, enumName: 'ReadingStatus' })
+  readingStatus: ReadingStatus
 
   @ApiPropertyOptional({ nullable: true, type: Date })
   ingestedAt: Date | null

@@ -33,6 +33,7 @@ import { ReportsModule } from './modules/reports/reports.module'
 import { AuditModule } from './modules/audit/audit.module'
 import { ChatModule } from './modules/chat/chat.module'
 import { AiSummaryModule } from './modules/ai-summary/ai-summary.module'
+import { ReadingDocModule } from './modules/reading-doc/reading-doc.module'
 import { ReadingListsModule } from './modules/reading-lists/reading-lists.module'
 import { FeedbackModule } from './modules/feedback/feedback.module'
 import { QuizzesModule } from './modules/quizzes/quizzes.module'
@@ -118,6 +119,7 @@ import { BullMQOtel } from 'bullmq-otel'
     AuditModule,
     ChatModule,
     AiSummaryModule,
+    ReadingDocModule,
     ReadingListsModule,
     FeedbackModule,
     QuizzesModule,

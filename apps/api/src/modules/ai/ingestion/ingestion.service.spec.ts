@@ -3,6 +3,7 @@ import { PrismaService } from '@/prisma/prisma.service'
 import { IngestionService } from './ingestion.service'
 import { DocumentExtractorService } from '../extraction/document-extractor.service'
 import { EmbeddingService } from '../embedding/embedding.service'
+import { ReadingDocService } from '../../reading-doc/reading-doc.service'
 import { toVectorLiteral } from '../embedding/vector-literal'
 
 const PDF = 'application/pdf'
@@ -101,6 +102,7 @@ describe('IngestionService', () => {
   let prismaMock: any
   let extractorMock: any
   let embeddingMock: any
+  let readingDocsMock: { buildAndStore: jest.Mock }
 
   /** Ordered log of every side effect that touches the database, plus extraction. */
   let ops: string[]
@@ -180,6 +182,10 @@ describe('IngestionService', () => {
       }),
     }
 
+    extractorMock.download = jest.fn().mockResolvedValue(Buffer.from('a PDF'))
+    extractorMock.extractFromBuffer = extractorMock.extractFromKey
+    readingDocsMock = { buildAndStore: jest.fn().mockResolvedValue(undefined) }
+
     embeddingMock = {
       enabled: true,
       dimensions: 768,
@@ -192,6 +198,7 @@ describe('IngestionService', () => {
         { provide: PrismaService, useValue: prismaMock },
         { provide: DocumentExtractorService, useValue: extractorMock },
         { provide: EmbeddingService, useValue: embeddingMock },
+        { provide: ReadingDocService, useValue: readingDocsMock },
       ],
     }).compile()
 
@@ -404,14 +411,39 @@ describe('IngestionService', () => {
     expect(lastStatusData().ingestError).toContain('ollama down')
   })
 
-  it('does nothing when embeddings are disabled', async () => {
+  it('builds the PDF reading doc with embeddings disabled and leaves it pending for indexing', async () => {
     embeddingMock.enabled = false
+    const buffer = Buffer.from('a PDF')
+    extractorMock.download = jest.fn().mockResolvedValue(buffer)
+    extractorMock.extractFromBuffer = jest.fn().mockImplementation(extractorMock.extractFromKey)
 
     await service.ingestFile('f1')
 
-    expect(prismaMock.file.updateMany).not.toHaveBeenCalled()
-    expect(extractorMock.extractFromKey).not.toHaveBeenCalled()
+    expect(readingDocsMock.buildAndStore).toHaveBeenCalledWith('f1', buffer)
+    expect(ops).toEqual(['status:PROCESSING', 'extract', 'status:PENDING'])
     expect(prismaMock.postChunk.deleteMany).not.toHaveBeenCalled()
+    expect(embeddingMock.embedDocuments).not.toHaveBeenCalled()
+  })
+
+  it('keeps Reading view eligible for retry when the PDF download fails', async () => {
+    extractorMock.download.mockRejectedValueOnce(new Error('storage unavailable'))
+
+    await service.ingestFile('f1')
+
+    expect(readingDocsMock.buildAndStore).not.toHaveBeenCalled()
+    expect(lastStatusData()).toMatchObject({
+      ingestStatus: 'FAILED',
+      ingestError: 'storage unavailable',
+    })
+  })
+
+  it('indexes the original extracted text when the reading builder fails', async () => {
+    readingDocsMock.buildAndStore.mockRejectedValue(new Error('pdf.js failed'))
+
+    await service.ingestFile('f1')
+
+    expect(embeddingMock.embedDocuments.mock.calls[0][0]).toEqual(['alpha', 'bravo'])
+    expect(lastStatusData().ingestStatus).toBe('READY')
   })
 
   it('clears the previous run and marks READY without inserting when the document yields no chunks', async () => {

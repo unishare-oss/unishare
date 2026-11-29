@@ -30,6 +30,7 @@ describe('FilesService', () => {
       create: jest.fn().mockResolvedValue(createdFile),
       createWithPendingClaim: jest.fn().mockResolvedValue({ claimed: true, file: createdFile }),
       findById: jest.fn(),
+      findReadingDoc: jest.fn(),
       incrementDownloads: jest.fn(),
     }
     storageServiceMock = {
@@ -79,6 +80,35 @@ describe('FilesService', () => {
 
     await expect(service.remove('p1', 'f1', 'u1', UserRole.STUDENT)).resolves.toEqual(createdFile)
     expect(releaseFile).toHaveBeenCalledWith('f1')
+  })
+
+  describe('getReadingDoc', () => {
+    it('checks post scope before querying the file', async () => {
+      const scope = { kind: 'university', universityId: 'uni-1' } as const
+      postsServiceMock.assertPostInScope.mockRejectedValue(new NotFoundException('Post not found'))
+
+      await expect(service.getReadingDoc('p2', 'f1', scope)).rejects.toThrow(NotFoundException)
+      expect(postsServiceMock.assertPostInScope).toHaveBeenCalledWith('p2', scope)
+      expect(filesRepositoryMock.findReadingDoc).not.toHaveBeenCalled()
+    })
+
+    it('returns the ready reading doc for the requested post and file', async () => {
+      const doc = {
+        version: 1,
+        source: 'pdf',
+        blocks: [{ type: 'heading', level: 1, page: 1, text: 'Chapter one' }],
+      }
+      filesRepositoryMock.findReadingDoc.mockResolvedValue(doc)
+
+      await expect(service.getReadingDoc('p1', 'f1', ALL)).resolves.toEqual(doc)
+      expect(filesRepositoryMock.findReadingDoc).toHaveBeenCalledWith('p1', 'f1')
+    })
+
+    it('answers 404 when the post has no reading doc for that file', async () => {
+      filesRepositoryMock.findReadingDoc.mockResolvedValue(null)
+
+      await expect(service.getReadingDoc('p1', 'f2', ALL)).rejects.toThrow(NotFoundException)
+    })
   })
 
   describe('confirmUpload', () => {

@@ -4,7 +4,8 @@ import { readFileSync } from 'fs'
 import { join } from 'path'
 import mammoth from 'mammoth'
 import { PDFParse } from 'pdf-parse'
-import { DocumentExtractorService, stripUnstorableChars } from './document-extractor.service'
+import { stripUnstorableChars } from '@/common/utils/strip-unstorable-chars'
+import { DocumentExtractorService } from './document-extractor.service'
 
 const FIXTURES = join(__dirname, '../../../../test/fixtures')
 
@@ -23,6 +24,21 @@ describe('DocumentExtractorService', () => {
 
   describe('extractFromBuffer — pdf', () => {
     const buffer = () => readFileSync(join(FIXTURES, 'sample.pdf'))
+
+    it('destroys the PDF parser when text extraction fails', async () => {
+      const failure = new Error('invalid PDF')
+      const getText = jest.spyOn(PDFParse.prototype, 'getText').mockRejectedValueOnce(failure)
+      const destroy = jest.spyOn(PDFParse.prototype, 'destroy')
+      try {
+        await expect(service.extractFromBuffer(buffer(), 'application/pdf')).rejects.toThrow(
+          failure,
+        )
+        expect(destroy).toHaveBeenCalledTimes(1)
+      } finally {
+        getText.mockRestore()
+        destroy.mockRestore()
+      }
+    })
 
     it('returns one entry per page with 1-based numbering', async () => {
       const doc = await service.extractFromBuffer(buffer(), 'application/pdf')

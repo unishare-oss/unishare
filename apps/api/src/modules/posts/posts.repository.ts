@@ -43,6 +43,7 @@ const postInclude = (viewerId?: string, includeLinkCopies = false): Prisma.PostI
       // feed render, so it is served by GET /posts/:id/ai-index-status instead.
       ingestStatus: true,
       ingestedAt: true,
+      readingStatus: true,
       copiedFromUrl: true,
       copiedAt: true,
     },

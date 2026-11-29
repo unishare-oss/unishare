@@ -1,12 +1,23 @@
-import { describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { PostFiles } from '@/components/post-detail/post-files'
+
+import userEvent from '@testing-library/user-event'
+import { useUIStore } from '@/lib/store'
+import {
+  filesControllerGetDownloadUrl,
+  useFilesControllerGetReadingDoc,
+} from '@/src/lib/api/generated/files/files'
+import type { ReadingStatus } from '@/src/lib/api/generated/unishareAPI.schemas'
 
 vi.mock('@/src/lib/api/generated/files/files', () => ({
   filesControllerGetDownloadUrl: vi.fn(),
   filesControllerRecordDownload: vi.fn(),
+  useFilesControllerGetReadingDoc: vi.fn(),
 }))
-vi.mock('@/components/shared/pdf-viewer/pdf-viewer', () => ({ PdfViewer: () => null }))
+vi.mock('@/components/shared/pdf-viewer/pdf-viewer', () => ({
+  PdfViewer: () => <div>Original PDF viewer</div>,
+}))
 // A stand-in that is not a link, so the link counts below are about the description alone.
 vi.mock('@/components/posts/post-link-preview', () => ({
   PostLinkPreview: ({ url }: { url: string }) => <div data-testid="link-preview">{url}</div>,
@@ -184,5 +195,151 @@ describe('PostFiles attachments', () => {
 
     render(<PostFiles post={failedPost(true)} />)
     expect(screen.getByText(message)).toBeInTheDocument()
+  })
+})
+
+describe('PostFiles PDF document view', () => {
+  const withPdf = (readingStatus: ReadingStatus, mimeType = 'application/pdf') =>
+    ({
+      ...post(''),
+      files: [{ id: 'f1', name: 'a.pdf', mimeType, size: 10, downloads: 0, readingStatus }],
+    }) as Parameters<typeof PostFiles>[0]['post']
+
+  beforeEach(async () => {
+    useUIStore.getState().setDocumentView('original')
+    await useUIStore.persist.rehydrate()
+    vi.mocked(filesControllerGetDownloadUrl).mockResolvedValue({
+      status: 200,
+      headers: new Headers(),
+      data: { url: 'https://files.example/a.pdf' },
+    })
+    vi.mocked(useFilesControllerGetReadingDoc).mockReturnValue({ isPending: true } as never)
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(new Blob())),
+    )
+    vi.stubGlobal(
+      'URL',
+      class extends URL {
+        static createObjectURL = () => 'blob:original'
+        static revokeObjectURL = () => {}
+      },
+    )
+  })
+
+  afterEach(() => {
+    vi.clearAllMocks()
+    vi.unstubAllGlobals()
+    useUIStore.persist.clearStorage()
+  })
+
+  it('defaults to Original and reads the document only after the Reading view tab is chosen', async () => {
+    const user = userEvent.setup()
+    render(<PostFiles post={withPdf('READY')} />)
+    await user.click(screen.getByRole('button', { name: 'Preview a.pdf' }))
+
+    expect(await screen.findByText('Original PDF viewer')).toBeVisible()
+    expect(screen.getByRole('tab', { name: 'Original' })).toHaveAttribute('aria-selected', 'true')
+    expect(useFilesControllerGetReadingDoc).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole('tab', { name: 'Reading view' }))
+    expect(screen.getByRole('status')).toHaveTextContent('Loading Reading view')
+    expect(screen.queryByText('Original PDF viewer')).not.toBeInTheDocument()
+    expect(useFilesControllerGetReadingDoc).toHaveBeenCalledWith('p1', 'f1', {
+      query: { select: expect.any(Function) },
+    })
+    expect(useUIStore.getState().documentView).toBe('reading')
+
+    await user.click(screen.getByRole('tab', { name: 'Original' }))
+    expect(await screen.findByText('Original PDF viewer')).toBeVisible()
+    expect(filesControllerGetDownloadUrl).toHaveBeenCalledTimes(1)
+  })
+
+  it('opens a ready PDF directly in the remembered Reading view', async () => {
+    useUIStore.getState().setDocumentView('reading')
+    render(<PostFiles post={withPdf('READY')} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Preview a.pdf' }))
+
+    expect(screen.getByRole('tab', { name: 'Reading view' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    )
+    expect(screen.getByRole('status')).toHaveTextContent('Loading Reading view')
+    expect(filesControllerGetDownloadUrl).not.toHaveBeenCalled()
+  })
+
+  it('keeps Original selected until the persisted preference has hydrated', async () => {
+    useUIStore.getState().setDocumentView('reading')
+    const storage = useUIStore.persist.getOptions().storage!
+    let finishHydrating!: () => void
+    const waiting = new Promise<void>((resolve) => {
+      finishHydrating = resolve
+    })
+    useUIStore.persist.setOptions({
+      storage: {
+        ...storage,
+        getItem: async (name) => {
+          await waiting
+          return storage.getItem(name)
+        },
+      },
+    })
+
+    const hydration = useUIStore.persist.rehydrate()
+    try {
+      render(<PostFiles post={withPdf('READY')} />)
+      await userEvent.click(screen.getByRole('button', { name: 'Preview a.pdf' }))
+
+      expect(screen.getByRole('tab', { name: 'Original' })).toHaveAttribute('aria-selected', 'true')
+      expect(useFilesControllerGetReadingDoc).not.toHaveBeenCalled()
+
+      await act(async () => {
+        finishHydrating()
+        await hydration
+      })
+      expect(screen.getByRole('tab', { name: 'Reading view' })).toHaveAttribute(
+        'aria-selected',
+        'true',
+      )
+      expect(screen.getByRole('status')).toHaveTextContent('Loading Reading view')
+    } finally {
+      finishHydrating()
+      await hydration
+      useUIStore.persist.setOptions({ storage })
+    }
+  })
+
+  it.each([
+    ['SCANNED', 'No text to show in Reading view'],
+    ['TOO_LONG', 'Too long for Reading view'],
+  ] as const)(
+    'disables Reading view for %s PDFs even with a saved Reading view preference',
+    async (status, message) => {
+      useUIStore.getState().setDocumentView('reading')
+      render(<PostFiles post={withPdf(status)} />)
+      await userEvent.click(screen.getByRole('button', { name: 'Preview a.pdf' }))
+
+      expect(screen.getByRole('tab', { name: 'Reading view' })).toBeDisabled()
+      expect(screen.getByRole('tablist')).toHaveAccessibleDescription(message)
+      expect(screen.getByText(message, { exact: true })).toBeVisible()
+      expect(await screen.findByText('Original PDF viewer')).toBeVisible()
+      expect(useFilesControllerGetReadingDoc).not.toHaveBeenCalled()
+    },
+  )
+
+  it.each(['NOT_BUILT', 'FAILED'] as const)('hides the switch for %s PDFs', async (status) => {
+    render(<PostFiles post={withPdf(status)} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Preview a.pdf' }))
+
+    expect(await screen.findByText('Original PDF viewer')).toBeVisible()
+    expect(screen.queryByRole('tablist')).not.toBeInTheDocument()
+  })
+
+  it('hides the switch for non-PDF previews', async () => {
+    render(<PostFiles post={withPdf('READY', 'image/png')} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Preview a.pdf' }))
+
+    expect(await screen.findByRole('img', { name: 'a.pdf' })).toBeVisible()
+    expect(screen.queryByRole('tablist')).not.toBeInTheDocument()
   })
 })

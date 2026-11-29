@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common'
-import { Prisma } from '@/generated/prisma/client'
+import { Prisma, ReadingStatus } from '@/generated/prisma/client'
+import type { ReadingDoc } from '@/modules/reading-doc/reading-doc.types'
 import { PrismaService } from '@/prisma/prisma.service'
 import { ConfirmFileUploadDto } from './dto/confirm-file-upload.dto'
 import type { PendingUploadFile } from '@/modules/storage/pending-uploads.types'
@@ -33,8 +34,19 @@ export class FilesRepository {
     })
   }
 
+  async findReadingDoc(postId: string, id: string): Promise<ReadingDoc | null> {
+    const file = await this.prisma.file.findFirst({
+      where: { id, postId, readingStatus: ReadingStatus.READY },
+      select: { readingDoc: true },
+    })
+    return (file?.readingDoc as ReadingDoc | null | undefined) ?? null
+  }
+
   incrementDownloads(id: string) {
-    return this.prisma.file.update({ where: { id }, data: { downloads: { increment: 1 } } })
+    return this.prisma.file.update({
+      where: { id },
+      data: { downloads: { increment: 1 } },
+    })
   }
 
   release(

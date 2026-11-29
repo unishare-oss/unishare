@@ -271,27 +271,38 @@ model Reaction {
 }
 
 model File {
-  id              String       @id @default(cuid())
+  id              String        @id @default(cuid())
   key             String
   name            String
   size            Int
   mimeType        String
   postId          String
-  createdAt       DateTime     @default(now())
-  downloads       Int          @default(0)
+  createdAt       DateTime      @default(now())
+  downloads       Int           @default(0)
   copiedFromUrl   String?
   copiedAt        DateTime?
-  ingestStatus    IngestStatus @default(PENDING)
+  ingestStatus    IngestStatus  @default(PENDING)
   ingestError     String?
   ingestStartedAt DateTime?
   ingestedAt      DateTime?
-  post            Post         @relation(fields: [postId], references: [id], onDelete: Cascade)
+  readingDoc      Json?
+  readingStatus   ReadingStatus @default(NOT_BUILT)
+  readingVersion  Int?
+  post            Post          @relation(fields: [postId], references: [id], onDelete: Cascade)
   chunks          PostChunk[]
   linkCopies      LinkCopy[]
 
   @@index([postId])
   @@index([copiedFromUrl, copiedAt])
   @@map("file")
+}
+
+enum ReadingStatus {
+  NOT_BUILT
+  READY
+  SCANNED
+  TOO_LONG
+  FAILED
 }
 
 enum LinkCopyStatus {
