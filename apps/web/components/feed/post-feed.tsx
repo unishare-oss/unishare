@@ -1,5 +1,6 @@
 'use client'
 
+import type { LucideIcon } from 'lucide-react'
 import { PostCard } from '@/components/post-card'
 import { PostCardSkeletonList } from '@/components/feed/post-card-skeleton'
 import { EmptyState } from '@/components/shared/empty-state'
@@ -15,6 +16,7 @@ interface PostFeedProps {
   loading?: boolean
   emptyMessage?: string
   emptyDescription?: string
+  emptyIcon?: LucideIcon
 }
 
 export function PostFeed({
@@ -25,6 +27,7 @@ export function PostFeed({
   loading = false,
   emptyMessage = 'No posts found',
   emptyDescription,
+  emptyIcon,
 }: PostFeedProps) {
   function getPageWindows(): (number | '...')[] {
     if (totalPages <= 7) return Array.from({ length: totalPages }, (_, i) => i + 1)
@@ -43,7 +46,7 @@ export function PostFeed({
       {loading && posts.length === 0 ? (
         <PostCardSkeletonList count={3} />
       ) : posts.length === 0 ? (
-        <EmptyState message={emptyMessage} description={emptyDescription} />
+        <EmptyState message={emptyMessage} description={emptyDescription} icon={emptyIcon} />
       ) : (
         <div className="grid gap-3.5">
           {posts.map((post) => (

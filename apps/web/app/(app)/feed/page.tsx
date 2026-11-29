@@ -3,6 +3,7 @@
 import { Suspense, useEffect, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { SearchX } from 'lucide-react'
 import { usePostsControllerFindAll } from '@/src/lib/api/generated/posts/posts'
 import { useAuth } from '@/contexts/auth-context'
 import { FilterStrip, type SortType } from '@/components/feed/filter-strip'
@@ -266,6 +267,7 @@ function FeedContent() {
           page={page}
           totalPages={totalPages}
           onPageChange={handlePageChange}
+          emptyIcon={SearchX}
           emptyDescription={
             isTrendingActive
               ? 'No trending posts yet. Check back soon!'
