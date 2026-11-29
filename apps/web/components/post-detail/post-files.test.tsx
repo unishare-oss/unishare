@@ -7,6 +7,10 @@ vi.mock('@/src/lib/api/generated/files/files', () => ({
   filesControllerRecordDownload: vi.fn(),
 }))
 vi.mock('@/components/shared/pdf-viewer/pdf-viewer', () => ({ PdfViewer: () => null }))
+// A stand-in that is not a link, so the link counts below are about the description alone.
+vi.mock('@/components/posts/post-link-preview', () => ({
+  PostLinkPreview: ({ url }: { url: string }) => <div data-testid="link-preview">{url}</div>,
+}))
 
 const post = (description: string) =>
   ({ id: 'p1', description, externalUrl: null, files: [] }) as unknown as Parameters<
@@ -29,6 +33,19 @@ describe('PostFiles description', () => {
       'href',
       'https://example.com/docs',
     )
+  })
+
+  it('previews the first link only', () => {
+    render(<PostFiles post={post('First https://a.test/one then https://b.test/two')} />)
+
+    expect(screen.getAllByTestId('link-preview')).toHaveLength(1)
+    expect(screen.getByTestId('link-preview')).toHaveTextContent('https://a.test/one')
+  })
+
+  it('shows no preview for a description without a link', () => {
+    render(<PostFiles post={post('Just notes.')} />)
+
+    expect(screen.queryByTestId('link-preview')).toBeNull()
   })
 
   it('styles markdown headings like the demo paper headings', () => {

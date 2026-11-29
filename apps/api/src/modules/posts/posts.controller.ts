@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Delete,
+  ForbiddenException,
   Get,
   HttpException,
   Logger,
@@ -49,6 +50,8 @@ import { PracticeQuizDto } from './dto/practice-quiz.dto'
 import { AiIndexStatusDto } from './dto/ai-index-status.dto'
 import { PostDetailEntity } from './entities/post.entity'
 import { PaginatedPostEntity } from './entities/paginated-post.entity'
+import { LinkPreviewService } from '../link-preview/link-preview.service'
+import { LinkPreviewResponseDto } from '../link-preview/link-preview-response.dto'
 
 class TagPostDto {
   @ApiProperty({ type: [String] })
@@ -70,6 +73,7 @@ export class PostsController {
   constructor(
     private readonly postsService: PostsService,
     private readonly trendingService: TrendingService,
+    private readonly linkPreviewService: LinkPreviewService,
   ) {}
 
   @Post()
@@ -107,6 +111,22 @@ export class PostsController {
     @UniversityScopeParam() scope: UniversityScope,
   ) {
     return this.postsService.getSavedPosts(session.user.id, scope, query)
+  }
+
+  /**
+   * Title, description and image for a link in a post, for the preview card. The same fetch and
+   * address checks as chat's, with its own rate limit. Guests get no previews: each one is a
+   * server-side request, and every new guest would bring a fresh limit.
+   */
+  @Get('link-preview')
+  @UseGuards(UserThrottlerGuard)
+  @Throttle({ default: { limit: 30, ttl: 60000 } })
+  @ThrottleBucket('post-link-preview')
+  @ApiOkResponse({ type: LinkPreviewResponseDto, description: 'Link preview metadata' })
+  @ResponseMessage('Link preview fetched successfully')
+  getLinkPreview(@Query('url') url: string, @Session() session: UserSession) {
+    if (session.user.isAnonymous) throw new ForbiddenException('Sign in to see link previews')
+    return this.linkPreviewService.getLinkPreview(url)
   }
 
   @Get('s/:shortCode')

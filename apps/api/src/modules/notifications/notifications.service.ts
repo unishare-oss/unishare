@@ -208,6 +208,42 @@ export class NotificationsService {
     )
   }
 
+  /** The reminder close to the day, with the exact day and time so it reads right whenever it lands. */
+  async notifyExamFinalReminder(
+    examId: string,
+    courseCode: string,
+    examTitle: string,
+    startsAt: Date,
+    recipientIds: string[],
+  ) {
+    if (recipientIds.length === 0) return
+
+    const day = startsAt.toLocaleDateString('en-US', {
+      weekday: 'short',
+      month: 'short',
+      day: 'numeric',
+      timeZone: EXAM_REMINDER_TIMEZONE,
+    })
+    const time = startsAt.toLocaleTimeString('en-US', {
+      hour: 'numeric',
+      minute: '2-digit',
+      timeZone: EXAM_REMINDER_TIMEZONE,
+    })
+    const message = `${courseCode} ${examTitle} is on ${day} at ${time}. Good luck!`
+
+    await Promise.all(
+      recipientIds.map(async (userId) => {
+        const notification = await this.notificationsRepository.create({
+          userId,
+          type: NotificationType.EXAM_REMINDER,
+          message,
+          examId,
+        })
+        this.events$.next({ userId, data: notification })
+      }),
+    )
+  }
+
   findByUser(userId: string) {
     return this.notificationsRepository.findByUser(userId)
   }

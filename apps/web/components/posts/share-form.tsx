@@ -21,12 +21,7 @@ import { ModuleSelect } from '@/components/posts/module-select'
 import { ShareCourseField } from '@/components/posts/share-course-field'
 import { ShareFiles } from '@/components/posts/share-files'
 import { Chip, shareInputClass } from '@/components/posts/share-ui'
-import {
-  externalUrlSchema,
-  moduleNumberSchema,
-  semesterSchema,
-  yearSchema,
-} from '@/lib/posts/form-schema'
+import { moduleNumberSchema, semesterSchema, yearSchema } from '@/lib/posts/form-schema'
 import {
   POST_TYPES,
   POST_TYPE_LABELS,
@@ -47,22 +42,28 @@ import {
 } from '@/src/lib/api/generated/courses/courses'
 import type { CourseSuggestionEntity } from '@/src/lib/api/generated/unishareAPI.schemas'
 
-const shareSchema = z.object({
-  // Old exams are locked for now, so the form can never send them.
-  postType: z.enum(['NOTE', 'EXERCISE']),
-  selectedDept: z.string(),
-  selectedCourse: z.string().min(1),
-  title: z.string().trim().min(3, 'Give it a title of at least 3 letters.'),
-  description: z.string(),
-  isAnonymous: z.boolean(),
-  year: yearSchema,
-  semester: semesterSchema,
-  moduleNum: moduleNumberSchema,
-  examYear: z.string(),
-  externalUrl: externalUrlSchema,
-  files: z.array(z.instanceof(File)).min(1),
-  tags: z.array(z.string()),
-})
+const shareSchema = z
+  .object({
+    // Old exams are locked for now, so the form can never send them.
+    postType: z.enum(['NOTE', 'EXERCISE']),
+    selectedDept: z.string(),
+    selectedCourse: z.string().min(1),
+    title: z.string().trim().min(3, 'Give it a title of at least 3 letters.'),
+    description: z.string(),
+    isAnonymous: z.boolean(),
+    year: yearSchema,
+    semester: semesterSchema,
+    moduleNum: moduleNumberSchema,
+    examYear: z.string(),
+    files: z.array(z.instanceof(File)),
+    tags: z.array(z.string()),
+  })
+  .superRefine((values, ctx) => {
+    // A post needs something to share: a file, or a description holding the text or the links.
+    if (values.files.length === 0 && !values.description.trim()) {
+      ctx.addIssue({ code: 'custom', path: ['description'], message: 'Write something to share.' })
+    }
+  })
 
 export type ShareValues = z.input<typeof shareSchema>
 type TextField = 'selectedCourse' | 'moduleNum' | 'title'
@@ -70,13 +71,12 @@ type Guessable = TextField | 'postType'
 
 // What the "Still needed" line calls each field, in the order it lists them.
 const MISSING_LABELS: Partial<Record<keyof ShareValues, string>> = {
-  files: 'a file',
+  description: 'a file or a description',
   postType: 'a type',
   selectedCourse: 'a course',
   year: 'a year',
   moduleNum: 'a module',
   title: 'a title',
-  externalUrl: 'a valid https link',
 }
 
 const MAX_FILE_SIZE = 50 * 1024 * 1024
@@ -93,7 +93,6 @@ const defaultValues: ShareValues = {
   semester: String(deriveSemester(new Date())),
   moduleNum: '',
   examYear: '',
-  externalUrl: '',
   files: [],
   tags: [],
 }
@@ -144,6 +143,8 @@ export function ShareForm({
   const [showLockedNote, setShowLockedNote] = useState(false)
   const [dragging, setDragging] = useState(false)
   const [attachmentSetVersion, setAttachmentSetVersion] = useState(0)
+  // Sharing a link or text: the form opens without waiting for a file.
+  const [withoutFile, setWithoutFile] = useState(false)
   const [courseSuggestions, setCourseSuggestions] = useState<CourseSuggestionEntity[]>([])
   const [suggestionStatus, setSuggestionStatus] = useState<'idle' | 'matching' | 'unavailable'>(
     'idle',
@@ -337,7 +338,6 @@ export function ShareForm({
         title: data.title,
         description: data.description.trim(),
         isAnonymous: data.isAnonymous,
-        externalUrl: data.externalUrl?.trim() || undefined,
         tags: data.tags.length > 0 ? data.tags : undefined,
         year: Number(data.year),
         semester: Number(data.semester),
@@ -347,7 +347,7 @@ export function ShareForm({
       .then((res) => res.data)
       .catch(() => null)
     if (!post) {
-      toast.error('Could not share your note. Try again.')
+      toast.error('Could not share your post. Try again.')
       setSubmitting(false)
       return
     }
@@ -369,8 +369,22 @@ export function ShareForm({
   }
 
   const needsYear = !!course && !course.yearLevel && !me?.yearLevel
-  const linkInvalid = issueFields.has('externalUrl')
   const firstFile = values.files[0]
+  const showForm = !!firstFile || withoutFile
+  const descriptionField = (
+    <div className="grid gap-2.5">
+      <label htmlFor="sh-desc" className={labelClass}>
+        Description
+      </label>
+      <textarea
+        id="sh-desc"
+        maxLength={2000}
+        placeholder="What's in it, and what's it good for?"
+        className={cn(shareInputClass, 'min-h-[84px] resize-y text-sm')}
+        {...register('description')}
+      />
+    </div>
+  )
   const filled = Object.values(hints).filter((hint) => hint === FROM_FILE).length
   const semesterLabel = { '1': 'Semester 1', '2': 'Semester 2', '3': 'Summer' }[values.semester]
   return (
@@ -412,18 +426,33 @@ export function ShareForm({
         </p>
       )}
 
-      {firstFile && (
+      {!showForm && (
+        <p className="-mt-3 m-0 text-center text-[13.5px] text-muted-foreground">
+          No file?{' '}
+          <button
+            type="button"
+            className="p-0 font-semibold text-sky hover:underline"
+            onClick={() => setWithoutFile(true)}
+          >
+            Share a link or text instead
+          </button>
+        </p>
+      )}
+
+      {showForm && (
         <form onSubmit={form.handleSubmit(onSubmit)} noValidate className="grid gap-[22px]">
-          <p className="m-0 flex items-start gap-2.5 rounded-(--r-s) bg-sky-soft px-3 py-2.5 text-[13.5px]">
-            <span aria-hidden="true" className="mt-px size-[18px] text-sky">
-              ✦
-            </span>
-            <span>
-              {filled
-                ? `We filled in ${filled === 1 ? 'one thing' : `${filled} things`} from "${firstFile.name}". Check them, then share.`
-                : `We couldn't tell much from "${firstFile.name}", so pick the course and module below.`}
-            </span>
-          </p>
+          {firstFile && (
+            <p className="m-0 flex items-start gap-2.5 rounded-(--r-s) bg-sky-soft px-3 py-2.5 text-[13.5px]">
+              <span aria-hidden="true" className="mt-px size-[18px] text-sky">
+                ✦
+              </span>
+              <span>
+                {filled
+                  ? `We filled in ${filled === 1 ? 'one thing' : `${filled} things`} from "${firstFile.name}". Check them, then share.`
+                  : `We couldn't tell much from "${firstFile.name}", so pick the course and module below.`}
+              </span>
+            </p>
+          )}
 
           <fieldset className="m-0 grid min-w-0 gap-2.5 border-0 p-0">
             <legend className={cn(labelClass, 'p-0')}>
@@ -562,6 +591,28 @@ export function ShareForm({
             )}
           </div>
 
+          {!firstFile && (
+            <div className="grid min-w-0 gap-2.5">
+              <label htmlFor="sh-desc" className={labelClass}>
+                What are you sharing?
+              </label>
+              <textarea
+                id="sh-desc"
+                maxLength={2000}
+                placeholder="Paste a link, or write it here. Links get a preview on the post."
+                aria-invalid={!!errors.description}
+                aria-describedby="sh-desc-err"
+                className={cn(shareInputClass, 'min-h-[120px] resize-y text-sm')}
+                {...register('description')}
+              />
+              {errors.description && (
+                <p id="sh-desc-err" className="m-0 text-[12.5px] text-bad">
+                  {errors.description.message}
+                </p>
+              )}
+            </div>
+          )}
+
           <label className="flex cursor-pointer items-center gap-3">
             <input
               type="checkbox"
@@ -586,22 +637,11 @@ export function ShareForm({
               <ChevronRight className="size-4 transition-transform duration-200 group-open:rotate-90" />
               More details{' '}
               <span className="text-xs font-medium text-muted-foreground">
-                description, tags, link (all optional)
+                {firstFile ? 'description, tags (optional)' : 'tags (optional)'}
               </span>
             </summary>
             <div className="grid gap-4 pt-3.5">
-              <div className="grid gap-2.5">
-                <label htmlFor="sh-desc" className={labelClass}>
-                  Description
-                </label>
-                <textarea
-                  id="sh-desc"
-                  maxLength={2000}
-                  placeholder="What's in it, and what's it good for?"
-                  className={cn(shareInputClass, 'min-h-[84px] resize-y text-sm')}
-                  {...register('description')}
-                />
-              </div>
+              {firstFile && descriptionField}
               <div className="grid gap-2.5">
                 <span className={labelClass}>
                   Tags <span className="text-xs font-medium text-muted-foreground">up to 5</span>
@@ -611,23 +651,6 @@ export function ShareForm({
                   onChange={(tags) => form.setValue('tags', tags)}
                   maxTags={5}
                 />
-              </div>
-              <div className="grid gap-2.5">
-                <label htmlFor="sh-link" className={labelClass}>
-                  Link
-                </label>
-                <input
-                  id="sh-link"
-                  type="url"
-                  inputMode="url"
-                  placeholder="https://"
-                  aria-invalid={linkInvalid}
-                  className={shareInputClass}
-                  {...register('externalUrl')}
-                />
-                {linkInvalid && (
-                  <p className="m-0 text-[12.5px] text-bad">The link must start with https://</p>
-                )}
               </div>
             </div>
           </details>
