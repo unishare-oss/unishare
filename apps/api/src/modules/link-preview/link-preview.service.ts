@@ -46,7 +46,13 @@ export class LinkPreviewService {
         if (hop >= MAX_REDIRECTS) throw new BadRequestException('Too many redirects')
         const location = page.headers.location
         if (!location) throw new BadRequestException('Could not fetch link preview')
-        current = this.parse(new URL(location, current).href)
+        let next: string
+        try {
+          next = new URL(location, current).href
+        } catch {
+          throw new BadRequestException('Could not fetch link preview')
+        }
+        current = this.parse(next)
         continue
       }
 

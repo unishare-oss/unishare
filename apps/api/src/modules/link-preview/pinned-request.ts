@@ -48,6 +48,18 @@ export function fetchPinned(
   }
 
   return new Promise((resolve, reject) => {
+    let settled = false
+    // One way out for every failure: the request, the response and any decoder are all destroyed,
+    // so a broken or stalled body cannot keep a connection open after the preview has given up.
+    let teardown = () => request.destroy()
+    const fail = (err: Error) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      teardown()
+      reject(err)
+    }
+
     const request = client.request(
       url,
       {
@@ -61,15 +73,30 @@ export function fetchPinned(
           if (value !== undefined) headers[key] = Array.isArray(value) ? value.join(', ') : value
         }
 
-        let stream: NodeJS.ReadableStream = response
         const encoding = headers['content-encoding']
-        if (encoding === 'gzip') stream = response.pipe(zlib.createGunzip())
-        else if (encoding === 'deflate') stream = response.pipe(zlib.createInflate())
-        else if (encoding === 'br') stream = response.pipe(zlib.createBrotliDecompress())
+        const decoder =
+          encoding === 'gzip'
+            ? zlib.createGunzip()
+            : encoding === 'deflate'
+              ? zlib.createInflate()
+              : encoding === 'br'
+                ? zlib.createBrotliDecompress()
+                : null
+        const stream: NodeJS.ReadableStream = decoder ? response.pipe(decoder) : response
+        teardown = () => {
+          decoder?.destroy()
+          response.destroy()
+          request.destroy()
+        }
+        // A response that breaks off mid-body reports it here, not on the decoder, so both listen.
+        response.on('error', fail)
+        response.on('aborted', () => fail(new Error('response aborted')))
 
         const chunks: Buffer[] = []
         let size = 0
         const finish = () => {
+          if (settled) return
+          settled = true
           clearTimeout(timer)
           resolve({
             status: response.statusCode ?? 0,
@@ -85,25 +112,18 @@ export function fetchPinned(
           size += Math.min(chunk.length, room)
           if (size >= options.maxBytes) {
             finish()
-            request.destroy()
+            teardown()
           }
         })
         stream.on('end', finish)
-        stream.on('error', (err) => {
-          clearTimeout(timer)
-          reject(err)
-        })
+        stream.on('error', fail)
       },
     )
 
-    const timer = setTimeout(() => {
-      request.destroy(new Error('timed out'))
-    }, options.timeoutMs)
+    // Settles the promise itself rather than relying on the socket, which may already be closed.
+    const timer = setTimeout(() => fail(new Error('timed out')), options.timeoutMs)
 
-    request.on('error', (err) => {
-      clearTimeout(timer)
-      reject(err)
-    })
+    request.on('error', fail)
     request.end()
   })
 }

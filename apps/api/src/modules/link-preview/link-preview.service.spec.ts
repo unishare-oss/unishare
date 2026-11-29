@@ -138,6 +138,15 @@ describe('LinkPreviewService', () => {
     expect(fetch).toHaveBeenCalledTimes(4)
   })
 
+  it('treats a malformed redirect location as a bad request', async () => {
+    fetch.mockResolvedValueOnce(redirect('http://['))
+
+    await expect(service.getLinkPreview('https://example.com')).rejects.toBeInstanceOf(
+      BadRequestException,
+    )
+    expect(fetch).toHaveBeenCalledTimes(1)
+  })
+
   it('previews only HTML', async () => {
     fetch.mockResolvedValue(page({ headers: { 'content-type': 'application/pdf' } }))
 

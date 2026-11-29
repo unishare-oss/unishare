@@ -84,4 +84,45 @@ describe('fetchPinned', () => {
       fetchPinned(new URL(`http://site.invalid:${port}/`), target, { ...options, timeoutMs: 200 }),
     ).rejects.toThrow()
   })
+
+  it.each([
+    [
+      'a gzipped body',
+      { 'content-encoding': 'gzip' },
+      zlib.gzipSync('a'.repeat(5000)).subarray(0, 40),
+    ],
+    ['a plain body', {}, Buffer.from('a'.repeat(100))],
+  ])('fails instead of hanging when %s is cut off part way', async (_name, extra, partial) => {
+    handler = (_req, res) => {
+      res.writeHead(200, { 'content-type': 'text/html', 'content-length': '100000', ...extra })
+      res.write(partial)
+      // Ends the connection with the declared length unmet: the body breaks off part way.
+      setTimeout(() => res.socket?.destroy(), 20)
+    }
+
+    await expect(
+      // A cap above the body, so the cut-off is what ends it, not the size limit.
+      fetchPinned(new URL(`http://site.invalid:${port}/`), target, {
+        ...options,
+        maxBytes: 1_000_000,
+        timeoutMs: 2000,
+      }),
+    ).rejects.toThrow()
+  })
+
+  it('fails and closes the connection when the compressed bytes are bad', async () => {
+    let closed = false
+    handler = (req, res) => {
+      req.socket.on('close', () => (closed = true))
+      res.writeHead(200, { 'content-type': 'text/html', 'content-encoding': 'gzip' })
+      // Not gzip at all, and the response is left open.
+      res.write('this is not compressed')
+    }
+
+    await expect(
+      fetchPinned(new URL(`http://site.invalid:${port}/`), target, { ...options, timeoutMs: 2000 }),
+    ).rejects.toThrow()
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(closed).toBe(true)
+  })
 })
