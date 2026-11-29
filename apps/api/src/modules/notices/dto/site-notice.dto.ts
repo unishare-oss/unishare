@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional, PartialType } from '@nestjs/swagger'
-import { Type } from 'class-transformer'
+import { Transform, Type } from 'class-transformer'
 import {
   IsDate,
   IsEnum,
@@ -20,6 +20,8 @@ export class CreateSiteNoticeDto {
   kind: SiteNoticeKind
 
   @ApiProperty({ minLength: 3, maxLength: NOTICE_MESSAGE_MAX })
+  // Trimmed first, so a message of only spaces fails the length check.
+  @Transform(({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value))
   @IsString()
   @MinLength(3)
   @MaxLength(NOTICE_MESSAGE_MAX)
@@ -48,7 +50,8 @@ export class CreateSiteNoticeDto {
   universityId?: string | null
 
   @ApiPropertyOptional({ type: String, format: 'date-time', description: 'Defaults to now' })
-  @IsOptional()
+  // Leaving it out is fine; null is not, since every notice has a start.
+  @ValidateIf((_, value) => value !== undefined)
   @Type(() => Date)
   @IsDate()
   startsAt?: Date
@@ -65,4 +68,10 @@ export class CreateSiteNoticeDto {
   endsAt?: Date | null
 }
 
-export class UpdateSiteNoticeDto extends PartialType(CreateSiteNoticeDto) {}
+/**
+ * Every field optional. A null is still checked, so `{ "message": null }` is a 400 rather than a crash;
+ * the fields that may be null (link, university, end) allow it with their own `@IsOptional`.
+ */
+export class UpdateSiteNoticeDto extends PartialType(CreateSiteNoticeDto, {
+  skipNullProperties: false,
+}) {}
