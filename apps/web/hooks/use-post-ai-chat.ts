@@ -86,7 +86,13 @@ export function usePostAiChat(postId: string) {
   const abortRef = useRef<AbortController | null>(null)
   // The AI answered 503 last time: switched off, out of budget, or busy past its retries. Cleared
   // by the next turn that works, so the notice only stays while the outage does.
-  const [unavailable, setUnavailable] = useState(false)
+  const [unavailable, setUnavailableState] = useState(false)
+  // When the AI last answered either way, so a caller with two AI features can trust the latest.
+  const [aiCheckedAt, setAiCheckedAt] = useState(0)
+  const setUnavailable = useCallback((value: boolean) => {
+    setUnavailableState(value)
+    setAiCheckedAt(performance.now())
+  }, [])
 
   const updateMessages = useCallback((updater: (prev: ChatMessage[]) => ChatMessage[]) => {
     setMessages((prev) => {
@@ -193,7 +199,7 @@ export function usePostAiChat(postId: string) {
         setIsPending(false)
       }
     },
-    [postId, updateMessages],
+    [postId, updateMessages, setUnavailable],
   )
 
   const reset = useCallback(() => {
@@ -223,5 +229,5 @@ export function usePostAiChat(postId: string) {
     await sendMessage(question.content)
   }, [sendMessage])
 
-  return { messages, sendMessage, regenerate, isPending, reset, unavailable }
+  return { messages, sendMessage, regenerate, isPending, reset, unavailable, aiCheckedAt }
 }

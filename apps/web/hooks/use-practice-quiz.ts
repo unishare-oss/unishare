@@ -35,7 +35,13 @@ export function usePracticeQuiz(postId: string) {
   const [isLoading, setIsLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   // The last request answered 503, which means the AI as a whole is down, not just this quiz.
-  const [unavailable, setUnavailable] = useState(false)
+  const [unavailable, setUnavailableState] = useState(false)
+  // When the AI last answered either way, so a caller with two AI features can trust the latest.
+  const [aiCheckedAt, setAiCheckedAt] = useState(0)
+  const setUnavailable = useCallback((value: boolean) => {
+    setUnavailableState(value)
+    setAiCheckedAt(performance.now())
+  }, [])
   const abortRef = useRef<AbortController | null>(null)
 
   // A request in flight when the panel unmounts has nowhere to put its answer.
@@ -67,7 +73,7 @@ export function usePracticeQuiz(postId: string) {
         setIsLoading(false)
       }
     }
-  }, [postId])
+  }, [postId, setUnavailable])
 
-  return { quiz, round, isLoading, error, start, unavailable }
+  return { quiz, round, isLoading, error, start, unavailable, aiCheckedAt }
 }

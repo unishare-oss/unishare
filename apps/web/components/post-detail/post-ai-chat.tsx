@@ -181,6 +181,7 @@ export function PostAiChat({ post }: PostAiChatProps) {
     regenerate,
     isPending,
     unavailable: chatUnavailable,
+    aiCheckedAt: chatCheckedAt,
   } = usePostAiChat(post.id)
   const {
     quiz,
@@ -189,8 +190,10 @@ export function PostAiChat({ post }: PostAiChatProps) {
     error: quizError,
     start: startQuiz,
     unavailable: quizUnavailable,
+    aiCheckedAt: quizCheckedAt,
   } = usePracticeQuiz(post.id)
-  const aiUnavailable = chatUnavailable || quizUnavailable
+  // Both call the same model, so whichever heard from it last is right about it now.
+  const aiUnavailable = chatCheckedAt >= quizCheckedAt ? chatUnavailable : quizUnavailable
   // Questions written from this post when the server has them, generic openers until then.
   const contentSuggestions = useSuggestedQuestions(post.id, open && messages.length === 0)
   const suggestions = contentSuggestions.length > 0 ? contentSuggestions : SUGGESTED_PROMPTS
