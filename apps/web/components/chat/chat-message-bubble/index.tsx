@@ -26,6 +26,7 @@ import { SeenByPopover } from './seen-by-popover'
 import { ReplyQuote } from './reply-quote'
 import { LinkPreview } from './link-preview'
 import { useChatControllerGetLinkPreview } from '@/src/lib/api/generated/chat/chat'
+import { useFeatures } from '@/hooks/use-features'
 
 interface ChatMessageBubbleProps {
   message: ChatMessageEntity
@@ -66,9 +67,10 @@ export function ChatMessageBubble({
         ? (message.content.match(/https?:\/\/[^\s<>"{}|\\^`[\]]+/i)?.[0] ?? null)
         : null
 
+  const { linkPreviews } = useFeatures()
   const { data: previewData, isLoading: previewLoading } = useChatControllerGetLinkPreview(
     { url: firstUrl! },
-    { query: { enabled: !!firstUrl, staleTime: 1000 * 60 * 60, retry: false } },
+    { query: { enabled: !!firstUrl && linkPreviews, staleTime: 1000 * 60 * 60, retry: false } },
   )
   const preview = (previewData?.data as LinkPreviewResponseDto) ?? null
   const previewLoaded = !!preview?.title

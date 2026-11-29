@@ -2,7 +2,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import { YourStuff } from '@/components/profile/your-stuff'
 
-const mocks = vi.hoisted(() => ({ role: 'STUDENT' }))
+const mocks = vi.hoisted(() => ({
+  role: 'STUDENT',
+  features: { decks: true, deckWebSearch: true, aiChat: true, linkPreviews: true, mcp: false },
+}))
+
+vi.mock('@/hooks/use-features', () => ({ useFeatures: () => mocks.features }))
 
 vi.mock('@/contexts/auth-context', () => ({
   useAuth: () => ({ session: { user: { role: mocks.role } } }),
@@ -13,6 +18,13 @@ vi.mock('@/components/feedback/feedback-dialog', () => ({ FeedbackDialog: () => 
 describe('YourStuff', () => {
   beforeEach(() => {
     mocks.role = 'STUDENT'
+    mocks.features = {
+      decks: true,
+      deckWebSearch: true,
+      aiChat: true,
+      linkPreviews: true,
+      mcp: false,
+    }
   })
 
   it('lists Your stuff links', () => {
@@ -27,6 +39,14 @@ describe('YourStuff', () => {
     for (const [label, href] of Object.entries(expected)) {
       expect(screen.getByRole('link', { name: label })).toHaveAttribute('href', href)
     }
+  })
+
+  it('leaves out Decks when decks are off', () => {
+    mocks.features = { ...mocks.features, decks: false }
+    render(<YourStuff />)
+
+    expect(screen.queryByRole('link', { name: 'Decks' })).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Quizzes' })).toBeInTheDocument()
   })
 
   it('keeps what the old More drawer held on phones', () => {
