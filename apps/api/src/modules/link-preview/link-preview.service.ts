@@ -9,8 +9,9 @@ const MAX_URL_LENGTH = 2000
 // http to https and a short link are the usual chains; anything longer is not worth following.
 const MAX_REDIRECTS = 3
 const TIMEOUT_MS = 4000
-// A page's metadata is in its <head>, which fits well inside this.
-const MAX_BYTES = 512 * 1024
+// A page's metadata is in its <head>, but some heads are mostly inline script: Gemini's share
+// pages put their og: tags about 850 KB in. Still bounded, and the 4 s timeout caps slow ones.
+const MAX_BYTES = 1024 * 1024
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308])
 const USER_AGENT = 'Mozilla/5.0 (compatible; Unishare/1.0)'
 
