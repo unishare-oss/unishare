@@ -33,6 +33,9 @@ vi.mock('@/components/ReportDialog', () => ({
     open ? <div role="dialog">Report post</div> : <button aria-label="Report post" />,
 }))
 vi.mock('sonner', () => ({ toast: { success: mocks.toastSuccess, error: mocks.toastError } }))
+vi.mock('@/components/posts/post-link-preview', () => ({
+  PostLinkPreview: ({ url }: { url: string }) => <div data-testid="link-preview">{url}</div>,
+}))
 
 const post = {
   id: 'p1',
@@ -144,6 +147,40 @@ describe('PostCard right-click menu', () => {
 
     expect(screen.queryByRole('menuitem', { name: 'Report' })).toBeNull()
     expect(screen.getByRole('menuitem', { name: 'Copy link' })).toBeInTheDocument()
+  })
+})
+
+describe('PostCard without files', () => {
+  it('shows the link from the description where a file would go', () => {
+    render(
+      <PostCard post={{ ...post, description: 'Try https://visualgo.net/en/heap' } as ApiPost} />,
+    )
+
+    expect(screen.getByTestId('link-preview')).toHaveTextContent('https://visualgo.net/en/heap')
+  })
+
+  it('shows the start of the text when there is no link', () => {
+    render(<PostCard post={{ ...post, description: '**Heaps** are trees.' } as ApiPost} />)
+
+    expect(screen.getByText('Heaps are trees.')).toBeInTheDocument()
+    expect(screen.queryByTestId('link-preview')).toBeNull()
+  })
+
+  it('shows the file and no preview when there is a file', () => {
+    render(
+      <PostCard
+        post={
+          {
+            ...post,
+            description: 'See https://a.test',
+            files: [{ name: 'notes.pdf' }],
+          } as unknown as ApiPost
+        }
+      />,
+    )
+
+    expect(screen.getByText('notes.pdf')).toBeInTheDocument()
+    expect(screen.queryByTestId('link-preview')).toBeNull()
   })
 })
 

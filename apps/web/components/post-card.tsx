@@ -23,6 +23,8 @@ import { useAuth } from '@/contexts/auth-context'
 import { ReportDialog } from '@/components/ReportDialog'
 import type { ApiPost } from '@/lib/api-types'
 import { useToggleSavedPost } from '@/hooks/use-toggle-saved-post'
+import { PostLinkPreview } from '@/components/posts/post-link-preview'
+import { firstLink, plainExcerpt } from '@/lib/posts/first-link'
 import {
   ContextMenu,
   ContextMenuContent,
@@ -63,6 +65,9 @@ export function PostCard({ post }: { post: ApiPost }) {
   const [reportOpen, setReportOpen] = useState(false)
   const canReport = isAuthenticated && !post.isOwner
   const href = `/posts/${post.id}`
+  // A post without files shows its link, or failing that the start of its text, where a file goes.
+  const link = post.files?.length ? null : firstLink(post.description)
+  const excerpt = post.files?.length || link ? '' : plainExcerpt(post.description)
 
   function copyLink() {
     // The clipboard only exists on secure pages, and reading it can throw before any promise
@@ -150,12 +155,16 @@ export function PostCard({ post }: { post: ApiPost }) {
           {post.title}
         </Link>
       </h3>
-      {!!post.files?.length && (
+      {post.files?.length ? (
         <div className="flex items-center gap-2.5 rounded-(--r-s) bg-surface-2 px-3 py-2.5 text-[13px] text-muted-foreground">
           <FileText aria-hidden="true" className="size-5 shrink-0 text-brand-edge" />
           <span className="truncate">{post.files[0].name}</span>
           {post.files.length > 1 && <span className="shrink-0">+{post.files.length - 1} more</span>}
         </div>
+      ) : link ? (
+        <PostLinkPreview url={link} compact />
+      ) : (
+        excerpt && <p className="line-clamp-2 text-sm text-muted-foreground">{excerpt}</p>
       )}
       <div className="flex flex-wrap items-center gap-1">
         <Count icon={Heart} count={likes} noun="like" />

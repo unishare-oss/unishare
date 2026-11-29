@@ -3,6 +3,7 @@ import { Response } from 'express'
 import { PostsController } from './posts.controller'
 import { PostsService } from './posts.service'
 import { TrendingService } from '@/modules/trending/trending.service'
+import type { LinkPreviewService } from '../link-preview/link-preview.service'
 import { AiChatStreamEvent } from '../ai-summary/ai-summary.service'
 import { AiChatDto } from './dto/ai-chat.dto'
 
@@ -58,7 +59,11 @@ describe('PostsController AI chat stream', () => {
 
   beforeEach(() => {
     postsService = { chatWithPostStream: jest.fn() }
-    controller = new PostsController(postsService as unknown as PostsService, {} as TrendingService)
+    controller = new PostsController(
+      postsService as unknown as PostsService,
+      {} as TrendingService,
+      {} as LinkPreviewService,
+    )
     jest.spyOn(controller['logger'], 'warn').mockImplementation(() => undefined)
   })
 

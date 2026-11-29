@@ -12,6 +12,7 @@ import { PostsController } from './posts.controller'
 import { PostsRepository } from './posts.repository'
 import { PostsService } from './posts.service'
 import { UserThrottlerGuard } from '@/common/guards/user-throttler.guard'
+import { LinkPreviewModule } from '../link-preview/link-preview.module'
 
 @Module({
   imports: [
@@ -23,6 +24,7 @@ import { UserThrottlerGuard } from '@/common/guards/user-throttler.guard'
     // For EmbeddingService.enabled: getAiIndexStatus must report 'unsupported' rather than a
     // permanent 'preparing' when embedding is switched off.
     AiModule,
+    LinkPreviewModule,
   ],
   controllers: [PostsController, CommentsController],
   providers: [

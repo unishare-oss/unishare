@@ -378,3 +378,61 @@ describe('ShareForm', () => {
     expect(warning).toHaveBeenCalledWith("Shared. 1 file didn't upload. Add them from Edit.")
   })
 })
+
+describe('ShareForm without a file', () => {
+  async function fillCourseModuleAndTitle() {
+    await userEvent.click(screen.getByRole('button', { name: /^CSC213 / }))
+    await userEvent.click(screen.getByRole('combobox', { name: /module/i }))
+    await userEvent.click(await screen.findByRole('option', { name: 'Module 4' }))
+    await userEvent.click(screen.getByLabelText(/title/i))
+    await userEvent.paste('Useful heap visualiser')
+  }
+
+  it('opens the form without a file when the student asks to share a link or text', async () => {
+    render(<ShareForm />)
+    expect(screen.queryByLabelText(/title/i)).not.toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Share a link or text instead' }))
+
+    expect(screen.getByLabelText(/title/i)).toBeInTheDocument()
+    expect(screen.getByLabelText('What are you sharing?')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Share a link or text instead' })).toBeNull()
+  })
+
+  it('needs a description when there is no file', async () => {
+    render(<ShareForm />)
+    await userEvent.click(screen.getByRole('button', { name: 'Share a link or text instead' }))
+    await fillCourseModuleAndTitle()
+
+    expect(screen.getByRole('button', { name: 'Share' })).toBeDisabled()
+    expect(screen.getByText(/Still needed: a file or a description/)).toBeInTheDocument()
+  })
+
+  it('shares a link post with no upload, the link in the description', async () => {
+    const { uploadPostFile } = await import('@/lib/posts/upload-post-file')
+    render(<ShareForm />)
+    await userEvent.click(screen.getByRole('button', { name: 'Share a link or text instead' }))
+    await fillCourseModuleAndTitle()
+    await userEvent.click(screen.getByLabelText('What are you sharing?'))
+    await userEvent.paste('Try this: https://visualgo.net/en/heap')
+    await userEvent.click(screen.getByRole('button', { name: 'Share' }))
+
+    await waitFor(() => expect(push).toHaveBeenCalledWith('/posts/p1'))
+    expect(create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        title: 'Useful heap visualiser',
+        description: 'Try this: https://visualgo.net/en/heap',
+      }),
+    })
+    expect(create.mock.calls[0][0].data).not.toHaveProperty('externalUrl')
+    expect(uploadPostFile).not.toHaveBeenCalled()
+    expect(confirmUpload).not.toHaveBeenCalled()
+  })
+
+  it('has no separate link field any more', async () => {
+    render(<ShareForm />)
+    await chooseFile('notes.pdf')
+
+    expect(screen.queryByLabelText(/^link$/i)).toBeNull()
+  })
+})

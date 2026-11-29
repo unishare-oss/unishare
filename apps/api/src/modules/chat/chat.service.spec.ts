@@ -4,6 +4,8 @@ import { ChatRepository } from './chat.repository'
 import { EventEmitter2 } from '@nestjs/event-emitter'
 import { ForbiddenException, NotFoundException } from '@nestjs/common'
 import { ChatRoomType } from '@/generated/prisma/client'
+import { StorageService } from '../storage/storage.service'
+import { NotificationsService } from '../notifications/notifications.service'
 
 describe('ChatService', () => {
   let service: ChatService
@@ -39,6 +41,18 @@ describe('ChatService', () => {
           provide: EventEmitter2,
           useValue: eventEmitterMock,
         },
+        // Added to ChatService after these tests were written, so the module could no longer build
+        // it and every test failed. Stored media resolves to itself here: these tests are about rooms
+        // and messages, not about presigning.
+        {
+          provide: StorageService,
+          useValue: {
+            resolveDownloadUrl: jest.fn(async (url: string | null | undefined) => url ?? null),
+            extractKeyFromUrl: jest.fn((url: string) => url),
+            deleteFile: jest.fn().mockResolvedValue(undefined),
+          },
+        },
+        { provide: NotificationsService, useValue: {} },
       ],
     }).compile()
 
@@ -90,9 +104,12 @@ describe('ChatService', () => {
 
       await service.createRoom(creatorId, participantIds, ChatRoomType.DM)
 
+      // A new DM has no name, image or encrypted room keys yet.
       expect(repository.createRoom).toHaveBeenCalledWith(
         ChatRoomType.DM,
         expect.arrayContaining(['user1', 'user2']),
+        undefined,
+        undefined,
         undefined,
       )
     })
@@ -347,7 +364,8 @@ describe('ChatService', () => {
         messageId,
         participants: mockRoom.participants,
       })
-      expect(result).toEqual({ success: true })
+      // The id of the deleted message, as DeleteMessageResponseDto declares.
+      expect(result).toEqual({ id: messageId })
     })
   })
 })
