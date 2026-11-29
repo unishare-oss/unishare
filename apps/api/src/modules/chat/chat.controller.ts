@@ -1,3 +1,4 @@
+import { RequireFeature } from '@/config/require-feature.decorator'
 import {
   Body,
   Controller,
@@ -161,6 +162,7 @@ export class ChatController {
   }
 
   @Get('link-preview')
+  @RequireFeature('linkPreviews')
   @UseGuards(UserThrottlerGuard)
   @Throttle({ default: { limit: 10, ttl: 60000 } })
   @ApiOkResponse({ type: LinkPreviewResponseDto, description: 'Link preview metadata' })

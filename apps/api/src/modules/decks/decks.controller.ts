@@ -1,3 +1,4 @@
+import { RequireFeature } from '@/config/require-feature.decorator'
 import {
   Body,
   Controller,
@@ -38,6 +39,7 @@ import { DecksFrameAuthService } from './decks.frame-auth.service'
 
 @ApiTags('decks')
 @GuestReadOnly()
+@RequireFeature('decks')
 @Controller('decks')
 export class DecksController {
   constructor(

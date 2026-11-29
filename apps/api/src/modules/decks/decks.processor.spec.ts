@@ -1,3 +1,4 @@
+import { FeaturesService } from '@/config/features.service'
 import { Test, TestingModule } from '@nestjs/testing'
 import type { Job } from 'bullmq'
 import { DecksProcessor, type DeckJobData } from './decks.processor'
@@ -5,6 +6,9 @@ import { DecksService } from './decks.service'
 import { DeckArtifactsService } from './deck-artifacts.service'
 import { DECK_GENERATOR } from './deck-generator.port'
 import { MAX_ATTEMPTS } from './decks.constants'
+
+/** Shared so a test can switch a flag off. */
+const features = { isEnabled: jest.fn() }
 
 /**
  * Covers the retry boundary specifically.
@@ -72,6 +76,14 @@ describe('DecksProcessor — retry boundary', () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         DecksProcessor,
+        {
+          provide: FeaturesService,
+          // Every flag on for each test; a test switches one off with features.isEnabled.
+          useFactory: () => {
+            features.isEnabled.mockReset().mockReturnValue(true)
+            return features
+          },
+        },
         { provide: DecksService, useValue: decks },
         { provide: DeckArtifactsService, useValue: artifacts },
         { provide: DECK_GENERATOR, useValue: generator },
@@ -125,6 +137,28 @@ describe('DecksProcessor — retry boundary', () => {
       expect.any(Function),
     )
   })
+
+  it.each([
+    [true, true],
+    [false, false],
+  ])(
+    'asks for web search on a deck queued with it only while it is on (on: %s)',
+    async (on, sent) => {
+      features.isEnabled.mockImplementation((flag: string) => flag !== 'deckWebSearch' || on)
+      decks.findForJob.mockResolvedValue({ ...deck, webSearch: true })
+      generator.generate.mockResolvedValue({
+        externalId: 'ext-1',
+        pptx: { buffer: Buffer.from('x'), mimeType: 'application/x-pptx' },
+        pdf: null,
+        filename: 'deck.pptx',
+      })
+      await processor.process(job(0))
+      expect(generator.generate).toHaveBeenCalledWith(
+        expect.objectContaining({ webSearch: sent }),
+        expect.any(Function),
+      )
+    },
+  )
 
   it('cleans up its own output when the deck is deleted mid-generation', async () => {
     // findForJob only catches a delete that happened BEFORE the job started. Generation runs

@@ -51,10 +51,12 @@ import { DecksModule } from './modules/decks/decks.module'
 import { BullMQOtel } from 'bullmq-otel'
 import { validateEnv } from './config/env.schema'
 import { redisUrl } from './config/redis-url'
+import { AppConfigModule } from './config/app-config.module'
 
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true, validate: validateEnv }),
+    AppConfigModule,
     BullModule.forRootAsync({
       inject: [ConfigService],
       useFactory: (config: ConfigService) => {
