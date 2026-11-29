@@ -1,3 +1,41 @@
+# [0.40.0](https://github.com/unishare-oss/unishare/compare/v0.39.0...v0.40.0) (2026-11-29)
+
+### Bug Fixes
+
+- **api:** claim exam reminders before sending and keep going past a failure ([a1805fc](https://github.com/unishare-oss/unishare/commit/a1805fc3309fa593a65998481e188c6599bf253f))
+- **api:** close and fail link-preview requests cleanly on broken bodies and bad redirects ([511e3ea](https://github.com/unishare-oss/unishare/commit/511e3ea6537bfc9e79d2afd270e19eacf8fba1c7))
+- **api:** let admins publish imported exam timetables ([ec28abb](https://github.com/unishare-oss/unishare/commit/ec28abbc08a7d865201d7cd869b04f7032d27cf8))
+- **api:** pin link-preview fetches to checked public addresses and follow redirects safely ([d8aaa5b](https://github.com/unishare-oss/unishare/commit/d8aaa5bddc4c560aa9d5f924dca394e189e4357f))
+- **api:** trim notice messages before validating and reject null required fields ([c042558](https://github.com/unishare-oss/unishare/commit/c0425586b5c374f3eef441f04106b389f3d8e9c5))
+- **api:** type the link-preview teardown as returning nothing ([a53b6c9](https://github.com/unishare-oss/unishare/commit/a53b6c97fe9d0e7467762fca14194d67331b1162))
+- **web:** allow one saved-post change at a time ([de513e2](https://github.com/unishare-oss/unishare/commit/de513e25b13192e6483b8d6ae07e8db7075df563))
+- **web:** clear the AI busy notice when either AI feature works again ([a4c8f2e](https://github.com/unishare-oss/unishare/commit/a4c8f2e5629f4027a4b49b99c487b0cee24fd90e))
+- **web:** guard the clipboard in Copy link and settle a pressed card under keyboard focus ([fd257a7](https://github.com/unishare-oss/unishare/commit/fd257a7184630fce7c48c79d75deab80295ffe5d))
+- **web:** keep a confirmed save showing when the refetch after it fails ([806c434](https://github.com/unishare-oss/unishare/commit/806c4347ff45609a9e07665549f7433a23cdbbd4))
+- **web:** keep other readers' notice dismissals and refresh on guest pick ([b28d8a2](https://github.com/unishare-oss/unishare/commit/b28d8a283e6955fd138726652591e1f63a4d2402))
+- **web:** keep parentheses inside links found in post descriptions ([2c0a72b](https://github.com/unishare-oss/unishare/commit/2c0a72b30d45ed26f9c9102fb17165759ed77594))
+- **web:** re-read the clock in the exam countdown chip ([9890ce4](https://github.com/unishare-oss/unishare/commit/9890ce4b63f77cc4e8558b99ba86f8a7ef6ef2ff))
+- **web:** restore the shown saved state when a later change fails ([e80e784](https://github.com/unishare-oss/unishare/commit/e80e7845329d4433b864dddced7a28dd17536115))
+- **web:** show loading and load errors on the notices admin page ([138ccfe](https://github.com/unishare-oss/unishare/commit/138ccfe9142229e00f48ca53df8696d90a9ffba2))
+
+### Features
+
+- **api:** add site notices for maintenance and announcements, global or per university ([a9ea189](https://github.com/unishare-oss/unishare/commit/a9ea1895173163aa593e12e10851ef6fa54f3f34))
+- **api:** send a second exam reminder within two days of the exam ([ecfbe30](https://github.com/unishare-oss/unishare/commit/ecfbe3067a186e92a192b87ef3ad7407ca79458c))
+- **api:** serve link previews for posts to signed-in users ([61266a5](https://github.com/unishare-oss/unishare/commit/61266a52a9a73f43f3f3f4940e5e80a72eb65e69))
+- **web:** add a link preview card for posts ([c1a23bd](https://github.com/unishare-oss/unishare/commit/c1a23bd098e06a81a4b50e4cbc8073d998135094))
+- **web:** add a right-click menu to feed cards and lift them on hover ([f58268f](https://github.com/unishare-oss/unishare/commit/f58268feef8e9570e5e4fdf85f98aa31bb829d8e))
+- **web:** add a saved-post toggle hook and let ReportDialog open from outside ([09fe0f6](https://github.com/unishare-oss/unishare/commit/09fe0f62b3031c5ba64dbfd6887f910772257ec1))
+- **web:** add a shared notice component ([d3ad0c9](https://github.com/unishare-oss/unishare/commit/d3ad0c910f8ef773a038f9c3ce2766f8c7c0fcb9))
+- **web:** add an admin page to publish, end and delete site notices ([f80763b](https://github.com/unishare-oss/unishare/commit/f80763bf8726330c93c9be702ef8ad77b961c3f5))
+- **web:** add an exam countdown chip for exams within three days ([1c7fc8c](https://github.com/unishare-oss/unishare/commit/1c7fc8c65f75675a2fd349194e8cda66d2df0c13))
+- **web:** open the mentioned person's profile from a comment mention ([b79886f](https://github.com/unishare-oss/unishare/commit/b79886f5ff720d74eb8cdfa37d1127b71aaa1b6c))
+- **web:** share a post with only a link or text ([4207efc](https://github.com/unishare-oss/unishare/commit/4207efce015d43f243a11d68e59e84ea4282104c))
+- **web:** show a link preview or text excerpt for posts without files ([81bfdb3](https://github.com/unishare-oss/unishare/commit/81bfdb371e6035f96ec3a7bce380f007c7dc9df2))
+- **web:** show site notices at the top of every page ([867478e](https://github.com/unishare-oss/unishare/commit/867478e41d2ec972c27086517cb248b9bb2cb2b6))
+- **web:** show the exam countdown in the sidebar and phone top bar ([17f59c2](https://github.com/unishare-oss/unishare/commit/17f59c20cb2319df8d67a3278772ec299c84d15a))
+- **web:** tell students when the AI is busy or switched off ([478e06d](https://github.com/unishare-oss/unishare/commit/478e06d706367192f3b6f97e229f2581b422a0f8))
+
 # [0.39.0](https://github.com/unishare-oss/unishare/compare/v0.38.0...v0.39.0) (2026-11-28)
 
 ### Bug Fixes
