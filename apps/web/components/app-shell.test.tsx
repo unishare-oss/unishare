@@ -36,6 +36,9 @@ vi.mock('@/components/guest-university-picker', () => ({
   GuestUniversityPicker: () => <p>Guest picker</p>,
 }))
 vi.mock('@/components/shared/loading-spinner', () => ({ LoadingSpinner: () => <span /> }))
+vi.mock('@/components/notices/site-notices', () => ({
+  SiteNotices: () => <div data-testid="site-notices" />,
+}))
 
 describe('AppShell navigation layout', () => {
   beforeEach(() => {
@@ -84,6 +87,17 @@ describe('AppShell navigation layout', () => {
     act(() => vi.advanceTimersByTime(1000))
     expect(screen.getByRole('main')).toHaveClass('h-screen', 'overflow-hidden', 'md:pb-0')
     expect(screen.queryByTestId('mobile-nav')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('site-notices')).not.toBeInTheDocument()
+  })
+
+  it('shows the site notices above the page outside chat rooms', () => {
+    render(
+      <AppShell>
+        <p>Content</p>
+      </AppShell>,
+    )
+    act(() => vi.advanceTimersByTime(1000))
+    expect(screen.getByRole('main').firstElementChild).toBe(screen.getByTestId('site-notices'))
   })
 
   it('keeps 22px under the last block on desktop pages, level with the sidebar', () => {
