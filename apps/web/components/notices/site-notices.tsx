@@ -8,6 +8,9 @@ import type { SiteNoticeEntity } from '@/src/lib/api/generated/unishareAPI.schem
 const DISMISSED_KEY = 'unishare-dismissed-notices'
 // New and ended notices show up within this long without a reload.
 const REFRESH_MS = 5 * 60 * 1000
+// Only the newest dismissals are kept, so the list stays small. Ids are not dropped for being
+// missing from the current list: another reader of this browser may see other notices.
+const DISMISSED_MAX = 50
 
 function readDismissed(): string[] {
   try {
@@ -48,9 +51,7 @@ export function SiteNotices() {
   if (visible.length === 0) return null
 
   function dismiss(notice: SiteNoticeEntity) {
-    // Only ids of notices still live are kept, so the list does not grow without end.
-    const live = new Set((notices ?? []).map((n) => n.id))
-    const next = [...dismissed.filter((id) => live.has(id)), notice.id]
+    const next = [...dismissed.filter((id) => id !== notice.id), notice.id].slice(-DISMISSED_MAX)
     setDismissed(next)
     writeDismissed(next)
   }

@@ -72,6 +72,31 @@ describe('SiteNotices', () => {
     expect(screen.getByText('Exam timetables are out')).toBeInTheDocument()
   })
 
+  it('keeps dismissals of notices this reader does not see', async () => {
+    window.localStorage.setItem('unishare-dismissed-notices', JSON.stringify(['n-other-school']))
+    mocks.notices = [announcement]
+    render(<SiteNotices />)
+    await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+
+    expect(JSON.parse(window.localStorage.getItem('unishare-dismissed-notices')!)).toEqual([
+      'n-other-school',
+      'n-news',
+    ])
+  })
+
+  it('keeps only the newest 50 dismissals', async () => {
+    const old = Array.from({ length: 50 }, (_, i) => 'n-' + i)
+    window.localStorage.setItem('unishare-dismissed-notices', JSON.stringify(old))
+    mocks.notices = [announcement]
+    render(<SiteNotices />)
+    await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+
+    const stored = JSON.parse(window.localStorage.getItem('unishare-dismissed-notices')!)
+    expect(stored).toHaveLength(50)
+    expect(stored[0]).toBe('n-1')
+    expect(stored.at(-1)).toBe('n-news')
+  })
+
   it('ignores a corrupt dismissal store', () => {
     window.localStorage.setItem('unishare-dismissed-notices', '{not json')
     mocks.notices = [announcement]

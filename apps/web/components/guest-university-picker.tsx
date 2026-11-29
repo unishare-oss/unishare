@@ -9,6 +9,7 @@ import {
   getUsersControllerGetMeQueryKey,
   useUsersControllerSetGuestUniversity,
 } from '@/src/lib/api/generated/users/users'
+import { getNoticesControllerFindActiveQueryKey } from '@/src/lib/api/generated/notices/notices'
 
 /** Shown instead of page content to a guest who hasn't picked the university it browses. */
 export function GuestUniversityPicker() {
@@ -19,7 +20,11 @@ export function GuestUniversityPicker() {
   const { mutate, isPending, variables } = useUsersControllerSetGuestUniversity({
     mutation: {
       onSuccess: () =>
-        queryClient.invalidateQueries({ queryKey: getUsersControllerGetMeQueryKey() }),
+        Promise.all([
+          queryClient.invalidateQueries({ queryKey: getUsersControllerGetMeQueryKey() }),
+          // The picked university's own notices show now, not at the next refresh.
+          queryClient.invalidateQueries({ queryKey: getNoticesControllerFindActiveQueryKey() }),
+        ]),
       onError: () => {
         toast.error('Could not pick that university. Please try again.')
         // A 409 means it was already picked (another tab): reload the profile to move on.
