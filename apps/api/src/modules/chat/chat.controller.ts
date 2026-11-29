@@ -28,7 +28,8 @@ import { ListMessagesQueryDto } from './dto/list-messages-query.dto'
 import { UpgradeEncryptionDto } from './dto/upgrade-encryption.dto'
 import { DeleteMessageResponseDto } from './dto/delete-message-response.dto'
 import { PresenceStatusDto } from './dto/presence-status.dto'
-import { LinkPreviewResponseDto } from './dto/link-preview-response.dto'
+import { LinkPreviewResponseDto } from '../link-preview/link-preview-response.dto'
+import { LinkPreviewService } from '../link-preview/link-preview.service'
 import { ChatRoomEntity } from './entities/chat-room.entity'
 import { ChatMessageEntity, PaginatedMessagesEntity } from './entities/chat-message.entity'
 import { ChatMemberGuard } from './guards/chat-member.guard'
@@ -40,6 +41,7 @@ export class ChatController {
   constructor(
     private readonly chatService: ChatService,
     private readonly presenceService: PresenceService,
+    private readonly linkPreviewService: LinkPreviewService,
   ) {}
 
   @Get('presence')
@@ -166,7 +168,7 @@ export class ChatController {
   getLinkPreview(@Query('url') url: string, @Session() session: UserSession) {
     // A server-side fetch for chat; guests have no chat, and each new guest gets a fresh rate limit
     if (session.user.isAnonymous) throw new ForbiddenException("Guests can't chat")
-    return this.chatService.getLinkPreview(url)
+    return this.linkPreviewService.getLinkPreview(url)
   }
 
   @Patch('rooms/:id')

@@ -11,9 +11,10 @@ import { StorageModule } from '../storage/storage.module'
 import { NotificationsModule } from '../notifications/notifications.module'
 import { UserThrottlerGuard } from '@/common/guards/user-throttler.guard'
 import { CronLockModule } from '@/common/cron-lock.module'
+import { LinkPreviewModule } from '../link-preview/link-preview.module'
 
 @Module({
-  imports: [StorageModule, ConfigModule, NotificationsModule, CronLockModule],
+  imports: [StorageModule, ConfigModule, NotificationsModule, CronLockModule, LinkPreviewModule],
   controllers: [ChatController],
   providers: [
     {
