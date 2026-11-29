@@ -71,6 +71,15 @@ describe('PostLinkPreview', () => {
     expect(screen.getByRole('link')).toHaveTextContent('visualgo.net')
   })
 
+  it('shows the plain link, not a cached preview, when link previews are off', () => {
+    mocks.features = { ...mocks.features, linkPreviews: false }
+    mocks.query.data = { title: 'Visualising data structures', url: URL_ }
+    render(<PostLinkPreview url={URL_} />)
+
+    expect(screen.getByRole('link')).toHaveTextContent('visualgo.net')
+    expect(screen.queryByText('Visualising data structures')).not.toBeInTheDocument()
+  })
+
   it('falls back to the plain link when the page has no preview', () => {
     mocks.query.data = undefined
     render(<PostLinkPreview url={URL_} />)

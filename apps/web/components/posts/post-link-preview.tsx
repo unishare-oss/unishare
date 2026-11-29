@@ -24,7 +24,7 @@ export function PostLinkPreview({ url, compact = false }: { url: string; compact
   const { linkPreviews } = useFeatures()
   // Switched off, a link stays a plain link, the same as for a guest.
   const canPreview = isAuthenticated && linkPreviews
-  const { data: preview, isLoading } = usePostsControllerGetLinkPreview(
+  const { data: fetched, isLoading } = usePostsControllerGetLinkPreview(
     { url },
     {
       query: {
@@ -37,6 +37,8 @@ export function PostLinkPreview({ url, compact = false }: { url: string; compact
     },
   )
 
+  // A disabled query still returns what it cached while the flag was assumed on.
+  const preview = canPreview ? fetched : undefined
   const host = linkHost(url)
   const image = preview?.images?.[0] ?? preview?.image ?? null
   const title = preview?.title?.trim()
