@@ -40,14 +40,14 @@ export function MyCoursesCard() {
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
         <button
           type="button"
-          className="py-1 text-[13px] font-semibold text-brand-edge"
+          className="py-1 text-[13px] font-semibold text-brand-edge [@media(hover:hover)_and_(pointer:fine)]:hover:underline"
           onClick={() => setDialogOpen(true)}
         >
           Change courses
         </button>
         <Link
           href={coursesHref(department.id)}
-          className="inline-flex py-1 text-[13px] font-semibold text-brand-edge"
+          className="inline-flex py-1 text-[13px] font-semibold text-brand-edge [@media(hover:hover)_and_(pointer:fine)]:hover:underline"
         >
           All department courses
         </Link>

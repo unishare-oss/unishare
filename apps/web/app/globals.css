@@ -310,6 +310,11 @@
   body {
     @apply bg-background text-foreground;
   }
+  /* Tailwind 4 leaves buttons on the default cursor; a pointer says they are pressable. */
+  button:not(:disabled),
+  [role='button']:not(:disabled) {
+    cursor: pointer;
+  }
 }
 
 @keyframes shake {
@@ -705,6 +710,52 @@ html {
       scale: 0.97;
       box-shadow: none;
     }
+  }
+
+  /* Hover lift: a hovered solid button rises 2px on a deeper edge, so it reads as pressable, and
+     a press pushes it all the way down. Only where hover is real: on touch screens a tap leaves
+     :hover stuck. Calm pages keep their flat buttons still. */
+  @media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+    [data-slot='button'][data-solid]:hover:not(:active, :disabled, [aria-disabled='true']) {
+      translate: 0 -2px;
+      box-shadow: 0 6px 0 var(--line);
+    }
+    [data-slot='button'][data-variant='brand']:hover:not(
+        :active,
+        :disabled,
+        [aria-disabled='true']
+      ) {
+      box-shadow: 0 6px 0 var(--brand-edge);
+    }
+    [data-slot='button'][data-variant='sky']:hover:not(:active, :disabled, [aria-disabled='true']) {
+      box-shadow: 0 6px 0 var(--sky-edge);
+    }
+    [data-slot='button'][data-variant='ok']:hover:not(:active, :disabled, [aria-disabled='true']) {
+      box-shadow: 0 6px 0 var(--ok-edge);
+    }
+    [data-slot='button'][data-variant='destructive']:hover:not(
+        :active,
+        :disabled,
+        [aria-disabled='true']
+      ) {
+      box-shadow: 0 6px 0 var(--bad-edge);
+    }
+    .calm
+      [data-slot='button']:not(
+        [data-variant='brand'],
+        [data-variant='link'],
+        [data-variant='ghost']
+      ):hover {
+      translate: none;
+      box-shadow: none;
+    }
+  }
+}
+
+/* Outside the layers, so it beats the variant's border-line utility. */
+@media (hover: hover) and (pointer: fine) {
+  [data-slot='button'][data-variant='quiet']:hover:not(:disabled, [aria-disabled='true']) {
+    border-color: var(--edge);
   }
 }
 
