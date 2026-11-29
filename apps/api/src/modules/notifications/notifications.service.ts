@@ -189,17 +189,7 @@ export class NotificationsService {
 
     const message = `${courseCode} ${examTitle} is coming up on ${startsAt.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: EXAM_REMINDER_TIMEZONE })}.`
 
-    await Promise.all(
-      recipientIds.map(async (userId) => {
-        const notification = await this.notificationsRepository.create({
-          userId,
-          type: NotificationType.EXAM_REMINDER,
-          message,
-          examId,
-        })
-        this.bus.publish(userId, notification)
-      }),
-    )
+    await this.notifyExamStudents(examId, message, recipientIds)
   }
 
   /** The reminder close to the day, with the exact day and time so it reads right whenever it lands. */
@@ -225,17 +215,25 @@ export class NotificationsService {
     })
     const message = `${courseCode} ${examTitle} is on ${day} at ${time}. Good luck!`
 
-    await Promise.all(
-      recipientIds.map(async (userId) => {
-        const notification = await this.notificationsRepository.create({
-          userId,
-          type: NotificationType.EXAM_REMINDER,
-          message,
-          examId,
-        })
-        this.bus.publish(userId, notification)
-      }),
+    await this.notifyExamStudents(examId, message, recipientIds)
+  }
+
+  /**
+   * One insert per batch rather than one per student: a large course would otherwise open
+   * hundreds of database writes at once.
+   */
+  private async notifyExamStudents(examId: string, message: string, recipientIds: string[]) {
+    const notifications = await this.notificationsRepository.createMany(
+      recipientIds.map((userId) => ({
+        userId,
+        type: NotificationType.EXAM_REMINDER,
+        message,
+        examId,
+      })),
     )
+    for (const notification of notifications) {
+      this.bus.publish(notification.userId, notification)
+    }
   }
 
   findByUser(userId: string) {
