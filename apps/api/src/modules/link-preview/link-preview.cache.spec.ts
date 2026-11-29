@@ -27,11 +27,16 @@ describe('LinkPreviewCache', () => {
     redis.set.mockResolvedValue('OK')
   })
 
-  it('fails fast while Redis is down instead of queueing', () => {
+  it('fails fast while Redis is down or silent', () => {
     started()
     expect(RedisCtor).toHaveBeenCalledWith(
       'redis://localhost:6379',
-      expect.objectContaining({ enableOfflineQueue: false, maxRetriesPerRequest: 1 }),
+      expect.objectContaining({
+        enableOfflineQueue: false,
+        maxRetriesPerRequest: 1,
+        commandTimeout: 250,
+        socketTimeout: 5000,
+      }),
     )
   })
 
@@ -61,6 +66,10 @@ describe('LinkPreviewCache', () => {
     ['Redis is down', () => redis.get.mockRejectedValue(new Error('Connection is closed'))],
     ['the entry is not JSON', () => redis.get.mockResolvedValue('{oops')],
     ['the entry has the wrong shape', () => redis.get.mockResolvedValue('{"title":"A"}')],
+    ['a hit has no preview', () => redis.get.mockResolvedValue('{"ok":true}')],
+    ['a hit has a null preview', () => redis.get.mockResolvedValue('{"ok":true,"preview":null}')],
+    ['a hit has an array preview', () => redis.get.mockResolvedValue('{"ok":true,"preview":[]}')],
+    ['a failure has no message', () => redis.get.mockResolvedValue('{"ok":false}')],
   ])('misses when %s', async (_case, arrange) => {
     const cache = started()
     arrange()
