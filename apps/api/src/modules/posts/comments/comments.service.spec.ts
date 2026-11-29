@@ -2,6 +2,7 @@ import { Logger, NotFoundException } from '@nestjs/common'
 import { UniversityScope } from '@/common/university-scope'
 import { CommentsService } from './comments.service'
 import { NotificationsService } from '../../notifications/notifications.service'
+import { NotificationsBus } from '../../notifications/notifications.bus'
 
 const U1: UniversityScope = { kind: 'university', universityId: 'uni-1' }
 
@@ -43,7 +44,10 @@ describe('CommentsService mentions', () => {
     service = new CommentsService(
       repo,
       posts,
-      new NotificationsService(notificationsRepo as any),
+      new NotificationsService(
+        notificationsRepo as any,
+        new NotificationsBus({ get: () => undefined } as any),
+      ),
       { record: jest.fn() } as any,
       follows as any,
     )

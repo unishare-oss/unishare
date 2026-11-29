@@ -1,5 +1,8 @@
 import { firstValueFrom } from 'rxjs'
+import { NotificationsBus } from './notifications.bus'
 import { NotificationsService } from './notifications.service'
+
+const localBus = () => new NotificationsBus({ get: () => undefined } as any)
 
 describe('NotificationsService mentions', () => {
   let repo: { create: jest.Mock; createMentions: jest.Mock }
@@ -14,7 +17,7 @@ describe('NotificationsService mentions', () => {
           Promise.resolve(rows.map((row, i) => ({ id: `n${i}`, ...row }))),
         ),
     }
-    service = new NotificationsService(repo as any)
+    service = new NotificationsService(repo as any, localBus())
   })
 
   it('saves one MENTION row per recipient and streams each to its recipient', async () => {
@@ -84,21 +87,28 @@ describe('NotificationsService mentions', () => {
 })
 
 describe('NotificationsService exam reminders', () => {
+  const savedRows = () =>
+    jest
+      .fn()
+      .mockImplementation((rows: { userId: string }[]) =>
+        Promise.resolve(rows.map((row, i) => ({ id: `n${i}`, ...row }))),
+      )
+
   it('formats the exam date in Bangkok time', async () => {
-    const repo = { create: jest.fn().mockResolvedValue({ id: 'n1' }) }
-    const service = new NotificationsService(repo as any)
+    const repo = { createMany: savedRows() }
+    const service = new NotificationsService(repo as any, localBus())
     await service.notifyExamReminder('e1', 'CS101', 'Final', new Date('2026-11-24T23:00:00.000Z'), [
       'u1',
     ])
 
-    expect(repo.create).toHaveBeenCalledWith(
+    expect(repo.createMany).toHaveBeenCalledWith([
       expect.objectContaining({ message: 'CS101 Final is coming up on Nov 25.' }),
-    )
+    ])
   })
 
   it('gives the closer reminder the day and time in Bangkok time', async () => {
-    const repo = { create: jest.fn().mockResolvedValue({ id: 'n1' }) }
-    const service = new NotificationsService(repo as any)
+    const repo = { createMany: savedRows() }
+    const service = new NotificationsService(repo as any, localBus())
     await service.notifyExamFinalReminder(
       'e1',
       'CS101',
@@ -107,23 +117,31 @@ describe('NotificationsService exam reminders', () => {
       ['u1', 'u2'],
     )
 
-    expect(repo.create).toHaveBeenCalledTimes(2)
-    expect(repo.create).toHaveBeenCalledWith(
-      expect.objectContaining({
-        userId: 'u1',
-        type: 'EXAM_REMINDER',
-        examId: 'e1',
-        message: 'CS101 Final is on Wed, Nov 25 at 6:00 AM. Good luck!',
-      }),
-    )
+    const message = 'CS101 Final is on Wed, Nov 25 at 6:00 AM. Good luck!'
+    expect(repo.createMany).toHaveBeenCalledTimes(1)
+    expect(repo.createMany).toHaveBeenCalledWith([
+      { userId: 'u1', type: 'EXAM_REMINDER', examId: 'e1', message },
+      { userId: 'u2', type: 'EXAM_REMINDER', examId: 'e1', message },
+    ])
   })
 
   it('sends no closer reminder when no one is taking the course', async () => {
-    const repo = { create: jest.fn() }
-    const service = new NotificationsService(repo as any)
+    const repo = { createMany: jest.fn() }
+    const service = new NotificationsService(repo as any, localBus())
 
     await service.notifyExamFinalReminder('e1', 'CS101', 'Final', new Date(), [])
 
-    expect(repo.create).not.toHaveBeenCalled()
+    expect(repo.createMany).not.toHaveBeenCalled()
+  })
+
+  it('streams each saved reminder to its own student', async () => {
+    const service = new NotificationsService({ createMany: savedRows() } as any, localBus())
+    const u1 = firstValueFrom(service.streamForUser('u1'))
+    const u2 = firstValueFrom(service.streamForUser('u2'))
+
+    await service.notifyExamReminder('e1', 'CS101', 'Final', new Date(), ['u1', 'u2'])
+
+    expect(await u1).toEqual({ data: expect.objectContaining({ userId: 'u1', examId: 'e1' }) })
+    expect(await u2).toEqual({ data: expect.objectContaining({ userId: 'u2', examId: 'e1' }) })
   })
 })

@@ -2,6 +2,8 @@ import { Injectable } from '@nestjs/common'
 import { NotificationType } from '@/generated/prisma/client'
 import { PrismaService } from '@/prisma/prisma.service'
 
+const CREATE_BATCH_SIZE = 1000
+
 @Injectable()
 export class NotificationsRepository {
   constructor(private readonly prisma: PrismaService) {}
@@ -16,6 +18,29 @@ export class NotificationsRepository {
     examId?: string
   }) {
     return this.prisma.notification.create({ data })
+  }
+
+  /**
+   * Saves many notifications and returns them. Split into batches so one insert stays well under
+   * Postgres's limit of 65535 bound parameters.
+   */
+  async createMany(
+    rows: {
+      userId: string
+      type: NotificationType
+      message: string
+      examId?: string
+    }[],
+  ) {
+    const saved = []
+    for (let i = 0; i < rows.length; i += CREATE_BATCH_SIZE) {
+      saved.push(
+        ...(await this.prisma.notification.createManyAndReturn({
+          data: rows.slice(i, i + CREATE_BATCH_SIZE),
+        })),
+      )
+    }
+    return saved
   }
 
   createMentions(
