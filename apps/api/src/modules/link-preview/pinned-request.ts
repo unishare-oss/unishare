@@ -51,7 +51,7 @@ export function fetchPinned(
     let settled = false
     // One way out for every failure: the request, the response and any decoder are all destroyed,
     // so a broken or stalled body cannot keep a connection open after the preview has given up.
-    let teardown = () => request.destroy()
+    let teardown: () => void = () => request.destroy()
     const fail = (err: Error) => {
       if (settled) return
       settled = true
