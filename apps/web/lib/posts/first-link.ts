@@ -1,6 +1,7 @@
-// http or https up to the next space or bracket. Markdown link syntax is covered too, because the
-// target sits inside the parentheses that end the match.
-const URL_IN_TEXT = /https?:\/\/[^\s<>()[\]]+/i
+// http or https up to the next space or angle bracket. A pair of parentheses inside the address,
+// as in Wikipedia's Heap_(data_structure), is kept; an unmatched ")" ends it, which is what closes
+// a Markdown link around the address.
+const URL_IN_TEXT = /https?:\/\/(?:[^\s<>()[\]]|\([^\s<>()[\]]*\))+/i
 // Punctuation that ends a sentence rather than the address, as in "see https://a.test/x."
 const TRAILING_PUNCTUATION = /[.,;:!?'"]+$/
 

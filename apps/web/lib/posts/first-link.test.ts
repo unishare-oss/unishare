@@ -7,6 +7,17 @@ describe('firstLink', () => {
     ['the first of two', 'https://a.test/1 and https://b.test/2', 'https://a.test/1'],
     ['a link ending a sentence', 'See https://a.test/notes.', 'https://a.test/notes'],
     ['a markdown link', 'Read [the notes](https://a.test/n) first', 'https://a.test/n'],
+    [
+      'a link with parentheses in its path',
+      'See https://en.wikipedia.org/wiki/Heap_(data_structure) for more',
+      'https://en.wikipedia.org/wiki/Heap_(data_structure)',
+    ],
+    [
+      'a markdown link to a path with parentheses',
+      'Read [heaps](https://en.wikipedia.org/wiki/Heap_(data_structure)) first',
+      'https://en.wikipedia.org/wiki/Heap_(data_structure)',
+    ],
+    ['a link inside parentheses', 'Notes (see https://a.test/n) here', 'https://a.test/n'],
     ['a link in angle brackets', 'Here <https://a.test/x>', 'https://a.test/x'],
     ['plain http', 'old site http://a.test', 'http://a.test/'],
   ])('finds %s', (_name, text, expected) => {
