@@ -37,6 +37,8 @@ import {
 } from '@/src/lib/api/generated/files/files'
 import { PdfViewer } from '@/components/shared/pdf-viewer/pdf-viewer'
 import { Markdown } from '@/components/shared/markdown'
+import { PostLinkPreview } from '@/components/posts/post-link-preview'
+import { firstLink } from '@/lib/posts/first-link'
 import { Button } from '@/components/ui/button'
 
 // Bare URLs become CommonMark autolinks (<url>); links and angle-bracketed URLs are left alone.
@@ -285,6 +287,8 @@ export function PostFiles({ post }: PostFilesProps) {
     )
   }
 
+  const descriptionLink = firstLink(post.description)
+
   return (
     <>
       {(post.description?.trim() || post.externalUrl) && (
@@ -293,6 +297,12 @@ export function PostFiles({ post }: PostFilesProps) {
             <Markdown className="[&_:is(h1,h2,h3)]:mt-2.5 [&_:is(h1,h2,h3)]:font-body [&_:is(h1,h2,h3)]:text-xl [&_:is(h1,h2,h3)]:leading-[1.3] [&_:is(h1,h2,h3)]:font-semibold [&_:is(h1,h2,h3)]:tracking-[-0.01em] [&_:is(h1,h2,h3)]:text-ink [&_li]:text-[1em] [&_li]:leading-[inherit] [&_p]:text-[1em] [&_p]:leading-[inherit]">
               {linkifyBareUrls(post.description)}
             </Markdown>
+          )}
+          {/* One preview, for the first link only: the rest stay as links in the text. */}
+          {descriptionLink && (
+            <div className="mt-3 max-w-[420px]">
+              <PostLinkPreview url={descriptionLink} />
+            </div>
           )}
           {post.externalUrl && (
             <a
