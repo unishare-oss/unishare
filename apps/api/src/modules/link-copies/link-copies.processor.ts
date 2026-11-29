@@ -10,6 +10,7 @@ import {
   LINK_COPY_CONCURRENCY,
   LINK_COPY_MAX_BYTES,
   LINK_COPY_QUEUE,
+  LINK_COPY_REUSE_WINDOW_MS,
 } from './link-copies.constants'
 import { LinkCopiesRepository } from './link-copies.repository'
 import { resolveLinkFileType } from './resolve-link-file-type'
@@ -38,58 +39,18 @@ export class LinkCopiesProcessor extends WorkerHost {
 
   async process(job: Job<{ linkCopyId: string }>): Promise<void> {
     const id = job.data.linkCopyId
-    let objectKey: string | undefined
     let attached: Awaited<ReturnType<LinkCopiesRepository['attach']>>
     try {
       const copy = await this.repository.findForJob(id)
       if (!copy || copy.status !== LinkCopyStatus.QUEUED) return
       if (!(await this.repository.markStarted(id)).count) return
 
-      const response = await safeFetch(copy.url, {
-        maxBytes: LINK_COPY_MAX_BYTES,
-        timeoutMs: 30_000,
-      })
-      const chunks: Buffer[] = []
-      for await (const part of response.body) chunks.push(Buffer.from(part))
-      const buffer = Buffer.concat(chunks)
-      const type = resolveLinkFileType(buffer, response.finalUrl, response.headers)
-      if (!type) {
-        const prefix = buffer.subarray(0, 512).toString('utf8').trimStart().toLowerCase()
-        const isHtml =
-          (response.headers['content-type'] ?? '').toLowerCase().includes('text/html') ||
-          prefix.startsWith('<!doctype html') ||
-          prefix.startsWith('<html')
-        if (isHtml) {
-          let host = ''
-          try {
-            host = new URL(response.finalUrl).hostname.toLowerCase()
-          } catch {
-            /* not a sign-in URL */
-          }
-          throw new LinkFetchError(
-            SIGN_IN_HOSTS.has(host) ? LinkCopyReason.needs_sign_in : LinkCopyReason.not_a_file,
-          )
-        }
-        throw new LinkFetchError(LinkCopyReason.not_a_file)
-      }
-
-      const filename = resolveFilename(response.headers, response.finalUrl, copy.id, type.extension)
-      objectKey = `posts/${copy.requestedById}/link-${copy.id}.${type.extension}`
-      await this.storage.putObject(objectKey, buffer, type.mimeType)
-      attached = await this.repository.attach(copy.id, {
-        key: objectKey,
-        name: filename,
-        size: buffer.length,
-        mimeType: type.mimeType,
-        copiedFromUrl: copy.url,
-      })
-      if (!attached) {
-        await this.removeUnattachedObject(objectKey)
-        return
-      }
-      objectKey = undefined
+      const reused = await this.tryReuse(copy)
+      if (reused === 'ended') return
+      const result = reused ?? (await this.fetchAndAttach(copy))
+      if (!result) return
+      attached = result
     } catch (error) {
-      if (objectKey) await this.removeUnattachedObject(objectKey)
       const reason = error instanceof LinkFetchError ? error.reason : LinkCopyReason.unreachable
       const retryable =
         !(error instanceof LinkFetchError) ||
@@ -108,6 +69,67 @@ export class LinkCopiesProcessor extends WorkerHost {
         `After-attach processing failed for link copy ${id}: ${(error as Error).message}`,
       )
     }
+  }
+
+  private async fetchAndAttach(copy: { id: string; requestedById: string; url: string }) {
+    const response = await safeFetch(copy.url, {
+      maxBytes: LINK_COPY_MAX_BYTES,
+      timeoutMs: 30_000,
+    })
+    const chunks: Buffer[] = []
+    for await (const part of response.body) chunks.push(Buffer.from(part))
+    const buffer = Buffer.concat(chunks)
+    const type = resolveLinkFileType(buffer, response.finalUrl, response.headers)
+    if (!type) {
+      const prefix = buffer.subarray(0, 512).toString('utf8').trimStart().toLowerCase()
+      const isHtml =
+        (response.headers['content-type'] ?? '').toLowerCase().includes('text/html') ||
+        prefix.startsWith('<!doctype html') ||
+        prefix.startsWith('<html')
+      if (isHtml) {
+        let host = ''
+        try {
+          host = new URL(response.finalUrl).hostname.toLowerCase()
+        } catch {
+          /* not a sign-in URL */
+        }
+        throw new LinkFetchError(
+          SIGN_IN_HOSTS.has(host) ? LinkCopyReason.needs_sign_in : LinkCopyReason.not_a_file,
+        )
+      }
+      throw new LinkFetchError(LinkCopyReason.not_a_file)
+    }
+
+    const filename = resolveFilename(response.headers, response.finalUrl, copy.id, type.extension)
+    const objectKey = `posts/${copy.requestedById}/link-${copy.id}.${type.extension}`
+    try {
+      await this.storage.putObject(objectKey, buffer, type.mimeType)
+      const attached = await this.repository.attach(copy.id, {
+        key: objectKey,
+        name: filename,
+        size: buffer.length,
+        mimeType: type.mimeType,
+        copiedFromUrl: copy.url,
+      })
+      if (!attached) await this.removeUnattachedObject(objectKey)
+      return attached
+    } catch (error) {
+      await this.removeUnattachedObject(objectKey)
+      throw error
+    }
+  }
+
+  // Returns the attached result, 'ended' when the copy was closed during attach, or null to fetch.
+  private async tryReuse(copy: { id: string; url: string }) {
+    // One retry: a source that vanished is excluded from the next lookup, which may find another.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const since = new Date(Date.now() - LINK_COPY_REUSE_WINDOW_MS)
+      const source = await this.repository.findReusableFile(copy.url, since)
+      if (!source) return null
+      const result = await this.repository.attachReused(copy.id, source.id)
+      if (result !== 'vanished') return result ?? ('ended' as const)
+    }
+    return null
   }
 
   private async removeUnattachedObject(key: string) {

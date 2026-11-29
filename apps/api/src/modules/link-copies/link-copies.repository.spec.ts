@@ -75,3 +75,76 @@ describe('LinkCopiesRepository.attach', () => {
     expect(tx.file.create).not.toHaveBeenCalled()
   })
 })
+
+describe('LinkCopiesRepository.attachReused', () => {
+  const url = 'https://example.com/notes.pdf'
+  const source = {
+    id: 'source',
+    key: 'posts/user-1/link-copy-1.pdf',
+    name: 'notes.pdf',
+    size: 20,
+    mimeType: 'application/pdf',
+    copiedFromUrl: 'https://example.com/Notes.pdf#old',
+    copiedAt: new Date('2026-11-01T00:00:00Z'),
+  }
+  const post = { id: 'post-2', status: 'APPROVED', externalUrl: url, description: null }
+  let tx: any
+  let prisma: any
+  let repository: LinkCopiesRepository
+
+  beforeEach(() => {
+    tx = {
+      $queryRaw: jest.fn().mockResolvedValue([]),
+      linkCopy: {
+        findUnique: jest
+          .fn()
+          .mockResolvedValue({ postId: 'post-2', url, status: LinkCopyStatus.QUEUED }),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      },
+      post: { findFirst: jest.fn().mockResolvedValue(post) },
+      file: {
+        findUnique: jest.fn().mockResolvedValue(source),
+        findFirst: jest.fn().mockResolvedValue({ id: 'source' }),
+        create: jest.fn().mockResolvedValue({ id: 'file-2' }),
+      },
+    }
+    prisma = { $transaction: jest.fn((run) => run(tx)) }
+    repository = new LinkCopiesRepository(prisma as unknown as PrismaService)
+  })
+
+  it('locks the key, creates a File on the same key and records zero bytes', async () => {
+    await repository.attachReused('copy-2', 'source')
+    expect(prisma.$transaction).toHaveBeenCalledWith(expect.any(Function), { timeout: 35_000 })
+    expect(tx.$queryRaw).toHaveBeenCalledTimes(1)
+    expect(tx.file.create).toHaveBeenCalledWith({
+      data: {
+        postId: 'post-2',
+        key: source.key,
+        name: source.name,
+        size: source.size,
+        mimeType: source.mimeType,
+        copiedFromUrl: url,
+        copiedAt: source.copiedAt,
+      },
+    })
+    expect(tx.linkCopy.updateMany).toHaveBeenCalledWith({
+      where: { id: 'copy-2', status: LinkCopyStatus.QUEUED },
+      data: { status: LinkCopyStatus.COPIED, bytes: 0, fileId: 'file-2' },
+    })
+  })
+
+  it('reports vanished when the source is gone after the lock', async () => {
+    tx.file.findFirst.mockResolvedValue(null)
+    await expect(repository.attachReused('copy-2', 'source')).resolves.toBe('vanished')
+    expect(tx.file.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: 'source', post: { deletedAt: null } } }),
+    )
+    expect(tx.file.create).not.toHaveBeenCalled()
+  })
+
+  it('returns null and creates nothing when the post is gone', async () => {
+    tx.post.findFirst.mockResolvedValue(null)
+    await expect(repository.attachReused('copy-2', 'source')).resolves.toBeNull()
+    expect(tx.file.create).not.toHaveBeenCalled()
+  })
+})

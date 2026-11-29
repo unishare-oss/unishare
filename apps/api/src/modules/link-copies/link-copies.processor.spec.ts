@@ -43,6 +43,8 @@ describe('LinkCopiesProcessor', () => {
       findForJob: jest.fn().mockResolvedValue(copy),
       markStarted: jest.fn().mockResolvedValue({ count: 1 }),
       attach: jest.fn().mockResolvedValue(attached),
+      findReusableFile: jest.fn().mockResolvedValue(null),
+      attachReused: jest.fn(),
       failQueued: jest.fn().mockResolvedValue({ count: 1 }),
     }
     storage = {
@@ -71,6 +73,52 @@ describe('LinkCopiesProcessor', () => {
       }),
     )
     expect(files.afterAttach).toHaveBeenCalledWith(attached.file, attached.post)
+  })
+
+  it('reuses a recent file for the same URL without fetching or uploading', async () => {
+    repository.findReusableFile.mockResolvedValue({ id: 'source' })
+    repository.attachReused.mockResolvedValue(attached)
+    await processor.process(job())
+    expect(repository.findReusableFile).toHaveBeenCalledWith(copy.url, expect.any(Date))
+    expect(repository.attachReused).toHaveBeenCalledWith('copy-1', 'source')
+    expect(safeFetchModule.safeFetch).not.toHaveBeenCalled()
+    expect(storage.putObject).not.toHaveBeenCalled()
+    expect(files.afterAttach).toHaveBeenCalledWith(attached.file, attached.post)
+  })
+
+  it('fetches normally when the reusable file vanished before the lock', async () => {
+    repository.findReusableFile.mockResolvedValue({ id: 'source' })
+    repository.attachReused.mockResolvedValue('vanished')
+    await processor.process(job())
+    expect(safeFetchModule.safeFetch).toHaveBeenCalled()
+    expect(repository.attach).toHaveBeenCalled()
+  })
+
+  it('retries the lookup once when the first source vanished, then reuses another', async () => {
+    repository.findReusableFile
+      .mockResolvedValueOnce({ id: 'gone' })
+      .mockResolvedValueOnce({ id: 'other' })
+    repository.attachReused.mockResolvedValueOnce('vanished').mockResolvedValueOnce(attached)
+    await processor.process(job())
+    expect(repository.attachReused).toHaveBeenNthCalledWith(2, 'copy-1', 'other')
+    expect(safeFetchModule.safeFetch).not.toHaveBeenCalled()
+  })
+
+  it('looks only 30 days back', async () => {
+    const now = Date.now()
+    jest.spyOn(Date, 'now').mockReturnValue(now)
+    await processor.process(job())
+    const since = repository.findReusableFile.mock.calls[0][1] as Date
+    expect(now - since.getTime()).toBe(30 * 24 * 60 * 60 * 1000)
+  })
+
+  it('stops quietly when the copy ended during a reuse attach', async () => {
+    repository.findReusableFile.mockResolvedValue({ id: 'source' })
+    repository.attachReused.mockResolvedValue(null)
+    await processor.process(job())
+    expect(safeFetchModule.safeFetch).not.toHaveBeenCalled()
+    expect(files.afterAttach).not.toHaveBeenCalled()
+    expect(repository.failQueued).not.toHaveBeenCalled()
   })
 
   it('keeps the committed copy and object when afterAttach throws', async () => {

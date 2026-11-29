@@ -36,7 +36,10 @@ describe('LinkCopiesProcessor over HTTP', () => {
         deleteMany: jest.fn().mockResolvedValue({ count: 1 }),
       },
       post: { findFirst: jest.fn() },
-      file: { create: jest.fn().mockResolvedValue({ id: 'file-1', postId: 'post-1' }) },
+      file: {
+        create: jest.fn().mockResolvedValue({ id: 'file-1', postId: 'post-1' }),
+        findFirst: jest.fn().mockResolvedValue(null),
+      },
     }
   }
   let db: ReturnType<typeof delegates>

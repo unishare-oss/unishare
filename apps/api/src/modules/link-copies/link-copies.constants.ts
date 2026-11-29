@@ -10,3 +10,4 @@ export const LINK_COPY_DAILY_MAX_BYTES = 1024 ** 3
 export const LINK_COPY_MAX_WAITING = 100
 export const POST_CREATED_LINK_COPY_EVENT = 'posts.created.link-copy'
 export const POST_UPDATED_LINK_COPY_EVENT = 'posts.updated.link-copy'
+export const LINK_COPY_REUSE_WINDOW_MS = 30 * 24 * 60 * 60 * 1000

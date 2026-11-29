@@ -6,6 +6,17 @@ import { PrismaService } from '@/prisma/prisma.service'
 import { extractUrlsFromText, normalizeLinkUrl } from './link-candidate-url'
 import type { LinkCopyRequest } from './link-copy-request'
 
+// Longer than the 30 s release transaction, whose lock a reuse may have to wait out.
+const REUSE_TRANSACTION_TIMEOUT_MS = 35_000
+
+type AttachFileData = {
+  key: string
+  name: string
+  size: number
+  mimeType: string
+  copiedFromUrl: string
+}
+
 @Injectable()
 export class LinkCopiesRepository {
   constructor(private readonly prisma: PrismaService) {}
@@ -132,48 +143,104 @@ export class LinkCopiesRepository {
     })
   }
 
-  async attach(
-    id: string,
-    fileData: {
-      key: string
-      name: string
-      size: number
-      mimeType: string
-      copiedFromUrl: string
-    },
-  ) {
-    return this.prisma.$transaction(async (tx) => {
-      const copy = await tx.linkCopy.findUnique({ where: { id } })
-      if (!copy || copy.status !== LinkCopyStatus.QUEUED) return null
-      const post = await tx.post.findFirst({
-        where: { id: copy.postId, deletedAt: null },
-        select: { id: true, status: true, externalUrl: true, description: true },
-      })
-      const liveUrls = [post?.externalUrl ?? '', ...extractUrlsFromText(post?.description)]
-      if (!post || !liveUrls.some((url) => normalizeLinkUrl(url) === normalizeLinkUrl(copy.url))) {
-        // The worker already started, so keep the row for quota and end it now instead of leaving
-        // it QUEUED until the reaper. `unreachable` is the closest reason; the owner never sees it
-        // because post detail hides copies whose URL is gone.
-        await tx.linkCopy.updateMany({
-          where: { id, status: LinkCopyStatus.QUEUED },
-          data: { status: LinkCopyStatus.FAILED, reason: LinkCopyReason.unreachable },
-        })
-        return null
-      }
-      const file = await tx.file.create({
-        data: {
-          postId: post.id,
-          ...fileData,
-          copiedAt: new Date(),
-        },
-      })
-      const changed = await tx.linkCopy.updateMany({
-        where: { id, status: LinkCopyStatus.QUEUED },
-        data: { status: LinkCopyStatus.COPIED, bytes: fileData.size, fileId: file.id },
-      })
-      if (!changed.count) throw new Error('Link copy was no longer queued')
-      return { file, post }
+  // A live File (post not deleted) copied from this URL recently. Deliberately not tied to
+  // LinkCopy.fileId, which is nulled when a File is deleted while another File may survive.
+  findReusableFile(url: string, since: Date) {
+    const normalized = normalizeLinkUrl(url) ?? url
+    return this.prisma.file.findFirst({
+      where: {
+        copiedFromUrl: { in: [...new Set([url, normalized])] },
+        copiedAt: { gte: since },
+        post: { deletedAt: null },
+      },
+      orderBy: { copiedAt: 'desc' },
+      select: { id: true },
     })
+  }
+
+  async attach(id: string, fileData: AttachFileData) {
+    return this.prisma.$transaction((tx) =>
+      this.attachInTransaction(tx, id, fileData, fileData.size),
+    )
+  }
+
+  /**
+   * Attaches a new File on the source File's stored object without downloading. Takes the same
+   * per-key lock as FilesRepository.release, so a release cannot delete the object between the
+   * re-check and the insert. Returns `vanished` when the source File is gone (caller fetches).
+   * Records 0 bytes: reuse counts toward the link limit but not the byte budgets, which sum
+   * LinkCopy.bytes.
+   */
+  async attachReused(id: string, sourceFileId: string) {
+    return this.prisma.$transaction(
+      async (tx) => {
+        const source = await tx.file.findUnique({ where: { id: sourceFileId } })
+        if (!source?.copiedAt) return 'vanished' as const
+        // Waits for a release holding this key; the timeout below covers that wait.
+        await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtext(${source.key}))`
+        const live = await tx.file.findFirst({
+          where: { id: sourceFileId, post: { deletedAt: null } },
+          select: { id: true },
+        })
+        if (!live) return 'vanished' as const
+        const copy = await tx.linkCopy.findUnique({ where: { id }, select: { url: true } })
+        if (!copy) return null
+        return this.attachInTransaction(
+          tx,
+          id,
+          {
+            key: source.key,
+            name: source.name,
+            size: source.size,
+            mimeType: source.mimeType,
+            copiedFromUrl: copy.url,
+          },
+          0,
+          // Inherit the original fetch time so chained reuse cannot extend the 30-day window.
+          source.copiedAt,
+        )
+      },
+      { timeout: REUSE_TRANSACTION_TIMEOUT_MS },
+    )
+  }
+
+  private async attachInTransaction(
+    tx: Prisma.TransactionClient,
+    id: string,
+    fileData: AttachFileData,
+    bytes: number,
+    copiedAt = new Date(),
+  ) {
+    const copy = await tx.linkCopy.findUnique({ where: { id } })
+    if (!copy || copy.status !== LinkCopyStatus.QUEUED) return null
+    const post = await tx.post.findFirst({
+      where: { id: copy.postId, deletedAt: null },
+      select: { id: true, status: true, externalUrl: true, description: true },
+    })
+    const liveUrls = [post?.externalUrl ?? '', ...extractUrlsFromText(post?.description)]
+    if (!post || !liveUrls.some((url) => normalizeLinkUrl(url) === normalizeLinkUrl(copy.url))) {
+      // The worker already started, so keep the row for quota and end it now instead of leaving
+      // it QUEUED until the reaper. `unreachable` is the closest reason; the owner never sees it
+      // because post detail hides copies whose URL is gone.
+      await tx.linkCopy.updateMany({
+        where: { id, status: LinkCopyStatus.QUEUED },
+        data: { status: LinkCopyStatus.FAILED, reason: LinkCopyReason.unreachable },
+      })
+      return null
+    }
+    const file = await tx.file.create({
+      data: {
+        postId: post.id,
+        ...fileData,
+        copiedAt,
+      },
+    })
+    const changed = await tx.linkCopy.updateMany({
+      where: { id, status: LinkCopyStatus.QUEUED },
+      data: { status: LinkCopyStatus.COPIED, bytes, fileId: file.id },
+    })
+    if (!changed.count) throw new Error('Link copy was no longer queued')
+    return { file, post }
   }
 
   failQueued(id: string, reason: LinkCopyReason) {
