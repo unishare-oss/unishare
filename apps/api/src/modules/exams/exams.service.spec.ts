@@ -22,9 +22,11 @@ describe('ExamsService', () => {
     findByCourseAndStart: jest.Mock
     findDueForReminder: jest.Mock
     markReminderSent: jest.Mock
+    findDueForFinalReminder: jest.Mock
+    markFinalReminderSent: jest.Mock
   }
   let coursesService: { findOne: jest.Mock; findIdsInScope: jest.Mock }
-  let notificationsService: { notifyExamReminder: jest.Mock }
+  let notificationsService: { notifyExamReminder: jest.Mock; notifyExamFinalReminder: jest.Mock }
   let myCoursesService: { findStudentIdsTaking: jest.Mock; getForStudent: jest.Mock }
 
   beforeEach(async () => {
@@ -38,9 +40,11 @@ describe('ExamsService', () => {
       findByCourseAndStart: jest.fn(),
       findDueForReminder: jest.fn(),
       markReminderSent: jest.fn(),
+      findDueForFinalReminder: jest.fn().mockResolvedValue([]),
+      markFinalReminderSent: jest.fn(),
     }
     coursesService = { findOne: jest.fn(), findIdsInScope: jest.fn() }
-    notificationsService = { notifyExamReminder: jest.fn() }
+    notificationsService = { notifyExamReminder: jest.fn(), notifyExamFinalReminder: jest.fn() }
     myCoursesService = { findStudentIdsTaking: jest.fn(), getForStudent: jest.fn() }
 
     const module: TestingModule = await Test.createTestingModule({
@@ -560,6 +564,77 @@ describe('ExamsService', () => {
 
       expect(notificationsService.notifyExamReminder).toHaveBeenCalledTimes(1)
       expect(repo.markReminderSent).toHaveBeenCalledTimes(1)
+    })
+  })
+
+  describe('final reminder', () => {
+    const now = new Date('2026-11-19T00:00:00.000Z')
+    const course = { id: 'c1', code: 'CS101', departmentId: 'd1', yearLevel: null }
+    const exam = (startsAt: string, overrides: Record<string, unknown> = {}) => ({
+      id: 'e1',
+      title: 'Final',
+      startsAt: new Date(startsAt),
+      reminderSentAt: new Date('2026-11-06T00:00:00.000Z'),
+      course,
+      ...overrides,
+    })
+
+    beforeEach(() => {
+      repo.findDueForReminder.mockResolvedValue([])
+      myCoursesService.findStudentIdsTaking.mockResolvedValue(['u1'])
+    })
+
+    it('looks for exams in the next two days', async () => {
+      await service.sendDueReminders(now)
+
+      expect(repo.findDueForFinalReminder).toHaveBeenCalledWith(
+        now,
+        new Date('2026-11-21T00:00:00.000Z'),
+      )
+    })
+
+    it('sends the closer reminder to the students taking the course, once', async () => {
+      repo.findDueForFinalReminder.mockResolvedValue([exam('2026-11-20T02:00:00.000Z')])
+
+      await service.sendDueReminders(now)
+
+      expect(notificationsService.notifyExamFinalReminder).toHaveBeenCalledWith(
+        'e1',
+        'CS101',
+        'Final',
+        new Date('2026-11-20T02:00:00.000Z'),
+        ['u1'],
+      )
+      expect(repo.markFinalReminderSent).toHaveBeenCalledWith('e1', now)
+      expect(notificationsService.notifyExamReminder).not.toHaveBeenCalled()
+    })
+
+    it('stamps both reminders when the first one goes out already this close', async () => {
+      const close = exam('2026-11-20T02:00:00.000Z', { reminderSentAt: null })
+      repo.findDueForReminder.mockResolvedValue([close])
+
+      await service.sendDueReminders(now)
+
+      expect(notificationsService.notifyExamReminder).toHaveBeenCalledTimes(1)
+      expect(repo.markReminderSent).toHaveBeenCalledWith('e1', now, true)
+    })
+
+    it('stamps only the first reminder for an exam further out', async () => {
+      repo.findDueForReminder.mockResolvedValue([
+        exam('2026-11-30T02:00:00.000Z', { reminderSentAt: null }),
+      ])
+
+      await service.sendDueReminders(now)
+
+      expect(repo.markReminderSent).toHaveBeenCalledWith('e1', now)
+    })
+
+    it('also stamps the final reminder when a new exam this close is reminded at once', async () => {
+      const close = exam('2026-11-20T02:00:00.000Z', { reminderSentAt: null })
+
+      await service.remindIfDue(close as never, now)
+
+      expect(repo.markReminderSent).toHaveBeenCalledWith('e1', now, true)
     })
   })
 })

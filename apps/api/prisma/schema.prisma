@@ -171,20 +171,22 @@ model CourseModuleOutline {
 }
 
 model Exam {
-  id             String         @id @default(cuid())
-  courseId       String
-  title          String
-  examRoom       String?
-  notes          String?
-  startsAt       DateTime
-  endsAt         DateTime?
-  createdBy      String
-  reminderSentAt DateTime?
-  createdAt      DateTime       @default(now())
-  updatedAt      DateTime       @updatedAt
-  course         Course         @relation(fields: [courseId], references: [id], onDelete: Cascade)
-  createdByUser  User           @relation("ExamsCreated", fields: [createdBy], references: [id])
-  notifications  Notification[]
+  id                  String         @id @default(cuid())
+  courseId            String
+  title               String
+  examRoom            String?
+  notes               String?
+  startsAt            DateTime
+  endsAt              DateTime?
+  createdBy           String
+  reminderSentAt      DateTime?
+  /// The second, closer reminder, sent once the exam is within two days.
+  finalReminderSentAt DateTime?
+  createdAt           DateTime       @default(now())
+  updatedAt           DateTime       @updatedAt
+  course              Course         @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  createdByUser       User           @relation("ExamsCreated", fields: [createdBy], references: [id])
+  notifications       Notification[]
 
   @@index([courseId])
   @@index([startsAt])

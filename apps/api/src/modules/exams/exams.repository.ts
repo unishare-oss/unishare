@@ -123,7 +123,24 @@ export class ExamsRepository {
     })
   }
 
-  markReminderSent(id: string, sentAt: Date) {
-    return this.prisma.exam.update({ where: { id }, data: { reminderSentAt: sentAt } })
+  /** Also stamps the final reminder when the exam is already that close, so it is not sent twice. */
+  markReminderSent(id: string, sentAt: Date, alsoFinal = false) {
+    return this.prisma.exam.update({
+      where: { id },
+      data: alsoFinal
+        ? { reminderSentAt: sentAt, finalReminderSentAt: sentAt }
+        : { reminderSentAt: sentAt },
+    })
+  }
+
+  findDueForFinalReminder(now: Date, until: Date) {
+    return this.prisma.exam.findMany({
+      where: { startsAt: { gte: now, lt: until }, finalReminderSentAt: null },
+      include: EXAM_INCLUDE,
+    })
+  }
+
+  markFinalReminderSent(id: string, sentAt: Date) {
+    return this.prisma.exam.update({ where: { id }, data: { finalReminderSentAt: sentAt } })
   }
 }
