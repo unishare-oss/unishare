@@ -20,6 +20,7 @@ import {
 import { useTheme } from '@unishare-oss/unitheme/react'
 import { isDarkTheme } from '@unishare-oss/unitheme'
 import { cn } from '@/lib/utils'
+import { ExamCountdownChip } from '@/components/exams/exam-countdown-chip'
 import { useUIStore } from '@/lib/store'
 import { UserAvatar } from '@/components/shared/user-avatar'
 import { signOut } from '@/src/lib/auth/sign-out'
@@ -230,6 +231,13 @@ export function AppRail() {
             {collapsed ? <ChevronRight className="size-4" /> : <ChevronLeft className="size-4" />}
           </button>
         </div>
+
+        {/* The full pill in a wide rail; the narrow one (collapsed, or under 1180px) gets the short form. */}
+        {!collapsed && <ExamCountdownChip className="mx-0.5 max-[1180px]:hidden" />}
+        <ExamCountdownChip
+          compact
+          className={cn('mx-auto', !collapsed && 'hidden max-[1180px]:inline-flex')}
+        />
 
         {isAuthenticated && (
           <Button

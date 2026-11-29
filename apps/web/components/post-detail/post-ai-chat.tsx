@@ -13,6 +13,7 @@ import { PracticeQuiz } from '@/components/post-detail/practice-quiz'
 import { AiMessage, AiThinking } from '@/components/ai/ai-message'
 import { AiSuggestedPrompts } from '@/components/ai/ai-suggested-prompts'
 import { AiComposer } from '@/components/ai/ai-composer'
+import { Notice } from '@/components/shared/notice'
 import type { PostDetailEntity } from '@/src/lib/api/generated/unishareAPI.schemas'
 
 // Mirrors SUPPORTED_MIME_TYPES in apps/api/src/modules/ai/extraction/document-extractor.service.ts,
@@ -174,14 +175,25 @@ export function PostAiChat({ post }: PostAiChatProps) {
   const supportedFiles = post.files?.filter((f) => SUPPORTED_MIME_TYPES.includes(f.mimeType)) ?? []
   const hasSupportedFiles = supportedFiles.length > 0
 
-  const { messages, sendMessage, regenerate, isPending } = usePostAiChat(post.id)
+  const {
+    messages,
+    sendMessage,
+    regenerate,
+    isPending,
+    unavailable: chatUnavailable,
+    aiCheckedAt: chatCheckedAt,
+  } = usePostAiChat(post.id)
   const {
     quiz,
     round: quizRound,
     isLoading: isQuizLoading,
     error: quizError,
     start: startQuiz,
+    unavailable: quizUnavailable,
+    aiCheckedAt: quizCheckedAt,
   } = usePracticeQuiz(post.id)
+  // Both call the same model, so whichever heard from it last is right about it now.
+  const aiUnavailable = chatCheckedAt >= quizCheckedAt ? chatUnavailable : quizUnavailable
   // Questions written from this post when the server has them, generic openers until then.
   const contentSuggestions = useSuggestedQuestions(post.id, open && messages.length === 0)
   const suggestions = contentSuggestions.length > 0 ? contentSuggestions : SUGGESTED_PROMPTS
@@ -288,6 +300,14 @@ export function PostAiChat({ post }: PostAiChatProps) {
                     {isPending && messages[messages.length - 1]?.role === 'user' && <AiThinking />}
                     <div ref={bottomRef} />
                   </div>
+                )}
+
+                {/* Under the conversation and above the input, where the student looks after a reply fails. */}
+                {aiUnavailable && (
+                  <Notice tone="warning">
+                    The AI is busy or switched off right now. It usually comes back within a few
+                    minutes. Your conversation stays here.
+                  </Notice>
                 )}
 
                 {isPreparing && (

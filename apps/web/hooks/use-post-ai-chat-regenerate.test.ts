@@ -61,6 +61,33 @@ describe('usePostAiChat regenerate', () => {
     expect(result.current.messages[0]).toEqual({ role: 'user', content: 'What is a norm?' })
   })
 
+  it('flags the AI as unavailable on a 503 and clears it once a turn works', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({ ok: false, status: 503, json: async () => ({ message: 'off' }) })),
+    )
+    const { result } = renderHook(() => usePostAiChat('p1'))
+    await act(async () => result.current.sendMessage('Hi'))
+    await waitFor(() => expect(result.current.unavailable).toBe(true))
+
+    streams(reply('Back again.'))
+    await act(async () => result.current.sendMessage('Hi again'))
+
+    await waitFor(() => expect(result.current.unavailable).toBe(false))
+  })
+
+  it('does not flag the AI as unavailable for other failures', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({ ok: false, status: 500, json: async () => ({ message: 'boom' }) })),
+    )
+    const { result } = renderHook(() => usePostAiChat('p1'))
+    await act(async () => result.current.sendMessage('Hi'))
+
+    await waitFor(() => expect(result.current.messages).toHaveLength(2))
+    expect(result.current.unavailable).toBe(false)
+  })
+
   it('keeps the earlier turns and sends them with the repeated question', async () => {
     streams(reply('Answer one.'))
     const { result } = renderHook(() => usePostAiChat('p1'))

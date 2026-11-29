@@ -95,4 +95,35 @@ describe('NotificationsService exam reminders', () => {
       expect.objectContaining({ message: 'CS101 Final is coming up on Nov 25.' }),
     )
   })
+
+  it('gives the closer reminder the day and time in Bangkok time', async () => {
+    const repo = { create: jest.fn().mockResolvedValue({ id: 'n1' }) }
+    const service = new NotificationsService(repo as any)
+    await service.notifyExamFinalReminder(
+      'e1',
+      'CS101',
+      'Final',
+      new Date('2026-11-24T23:00:00.000Z'),
+      ['u1', 'u2'],
+    )
+
+    expect(repo.create).toHaveBeenCalledTimes(2)
+    expect(repo.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userId: 'u1',
+        type: 'EXAM_REMINDER',
+        examId: 'e1',
+        message: 'CS101 Final is on Wed, Nov 25 at 6:00 AM. Good luck!',
+      }),
+    )
+  })
+
+  it('sends no closer reminder when no one is taking the course', async () => {
+    const repo = { create: jest.fn() }
+    const service = new NotificationsService(repo as any)
+
+    await service.notifyExamFinalReminder('e1', 'CS101', 'Final', new Date(), [])
+
+    expect(repo.create).not.toHaveBeenCalled()
+  })
 })

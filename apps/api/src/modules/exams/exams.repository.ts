@@ -123,7 +123,48 @@ export class ExamsRepository {
     })
   }
 
-  markReminderSent(id: string, sentAt: Date) {
-    return this.prisma.exam.update({ where: { id }, data: { reminderSentAt: sentAt } })
+  /**
+   * Stamps the first reminder before it is sent, only if no one else has, so two runs at once (the
+   * nightly job and a new exam's immediate reminder) cannot both send it. False when another run got
+   * there first. Also stamps the final reminder when the exam is already that close.
+   */
+  async claimReminder(id: string, sentAt: Date, alsoFinal = false): Promise<boolean> {
+    const { count } = await this.prisma.exam.updateMany({
+      where: { id, reminderSentAt: null },
+      data: alsoFinal
+        ? { reminderSentAt: sentAt, finalReminderSentAt: sentAt }
+        : { reminderSentAt: sentAt },
+    })
+    return count > 0
+  }
+
+  /** Undoes a claim whose send failed, so the next nightly run tries again. */
+  releaseReminder(id: string, alsoFinal = false) {
+    return this.prisma.exam.updateMany({
+      where: { id },
+      data: alsoFinal
+        ? { reminderSentAt: null, finalReminderSentAt: null }
+        : { reminderSentAt: null },
+    })
+  }
+
+  findDueForFinalReminder(now: Date, until: Date) {
+    return this.prisma.exam.findMany({
+      where: { startsAt: { gte: now, lt: until }, finalReminderSentAt: null },
+      include: EXAM_INCLUDE,
+    })
+  }
+
+  /** As `claimReminder`, for the closer reminder. */
+  async claimFinalReminder(id: string, sentAt: Date): Promise<boolean> {
+    const { count } = await this.prisma.exam.updateMany({
+      where: { id, finalReminderSentAt: null },
+      data: { finalReminderSentAt: sentAt },
+    })
+    return count > 0
+  }
+
+  releaseFinalReminder(id: string) {
+    return this.prisma.exam.updateMany({ where: { id }, data: { finalReminderSentAt: null } })
   }
 }
