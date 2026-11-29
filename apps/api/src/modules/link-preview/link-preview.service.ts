@@ -1,8 +1,9 @@
-import { BadRequestException, Injectable } from '@nestjs/common'
+import { BadRequestException, Injectable, Optional } from '@nestjs/common'
 import { getPreviewFromContent } from 'link-preview-js'
 import * as dns from 'dns'
 import { isIP } from 'net'
 import { isPublicAddress } from './address-policy'
+import { LinkPreviewCache } from './link-preview.cache'
 import { fetchPinned, type PinnedTarget } from './pinned-request'
 
 const MAX_URL_LENGTH = 2000
@@ -27,11 +28,36 @@ const USER_AGENT = 'Mozilla/5.0 (compatible; Unishare/1.0)'
  *   answer, so the name cannot be switched to an internal address between check and fetch.
  *
  * Only HTML is previewed, and only so much of it is read.
+ *
+ * Results are cached, failures too for a shorter time (see `LinkPreviewCache`). A hit makes no
+ * request at all, so the address checks only matter on a miss, when the page is actually fetched.
  */
 @Injectable()
 export class LinkPreviewService {
+  constructor(@Optional() private readonly cache?: LinkPreviewCache) {}
+
   async getLinkPreview(url: string) {
-    let current = this.parse(url)
+    const start = this.parse(url)
+    const key = start.href
+
+    const cached = await this.cache?.get(key)
+    if (cached?.ok) return cached.preview as Awaited<ReturnType<typeof getPreviewFromContent>>
+    if (cached) throw new BadRequestException(cached.message)
+
+    try {
+      const preview = await this.fetchPreview(start)
+      await this.cache?.set(key, { ok: true, preview })
+      return preview
+    } catch (err) {
+      if (err instanceof BadRequestException) {
+        await this.cache?.set(key, { ok: false, message: err.message })
+      }
+      throw err
+    }
+  }
+
+  private async fetchPreview(start: URL) {
+    let current = start
 
     for (let hop = 0; ; hop++) {
       const target = await this.checkedTarget(current)
