@@ -1,3 +1,4 @@
+import { readFeature } from '@/config/features'
 import { betterAuth, type BetterAuthPlugin } from 'better-auth'
 import { APIError, createAuthMiddleware } from 'better-auth/api'
 import { prismaAdapter } from 'better-auth/adapters/prisma'
@@ -42,7 +43,8 @@ const refuseClientIdTokens = {
   },
 } satisfies BetterAuthPlugin
 
-export const isMcpEnabled = process.env.MCP_ENABLED === 'true'
+// Read at import, before the config module, so it parses the variable the same way the flags do.
+export const isMcpEnabled = readFeature(process.env, 'mcp')
 
 if (isProduction) {
   const required = ['DATABASE_URL', 'BETTER_AUTH_SECRET', 'BETTER_AUTH_URL', 'FRONTEND_URL']

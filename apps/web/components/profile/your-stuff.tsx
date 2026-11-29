@@ -12,6 +12,7 @@ import {
 } from '@/components/navigation/navigation-config'
 import { signOut } from '@/src/lib/auth/sign-out'
 import { FeedbackDialog } from '@/components/feedback/feedback-dialog'
+import { useFeatures } from '@/hooks/use-features'
 
 const rowClass =
   'flex items-center gap-3 rounded-(--r-s) bg-surface px-4 py-3 text-sm font-semibold text-ink shadow-[inset_0_0_0_2px_var(--line)] outline-none transition-colors hover:bg-surface-2 focus-visible:ring-[3px] focus-visible:ring-ring/50'
@@ -36,6 +37,8 @@ export function YourStuff() {
   const { session } = useAuth()
   const [feedbackOpen, setFeedbackOpen] = useState(false)
   const moderation = moderationItems(session?.user.role)
+  const features = useFeatures()
+  const stuff = yourStuffNavigation.filter((item) => item.href !== '/decks' || features.decks)
 
   return (
     <section aria-labelledby="your-stuff" className="mb-8 grid gap-3">
@@ -43,7 +46,7 @@ export function YourStuff() {
         Your stuff
       </h2>
       <div className="grid gap-2 sm:grid-cols-2">
-        {yourStuffNavigation.map((item) => (
+        {stuff.map((item) => (
           <StuffLink key={item.href} item={item} />
         ))}
       </div>

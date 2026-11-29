@@ -1,3 +1,4 @@
+import { redisUrl } from '@/config/redis-url'
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common'
 import { ConfigService } from '@nestjs/config'
 import { ThrottlerStorage } from '@nestjs/throttler'
@@ -26,7 +27,7 @@ export class RedisThrottlerStorageService
   constructor(private readonly config: ConfigService) {}
 
   onModuleInit() {
-    this.redis = new Redis(this.config.get<string>('REDIS_URL', 'redis://localhost:6379'))
+    this.redis = new Redis(redisUrl(this.config))
     this.redis.on('error', (err: Error) => this.logger.error('Redis throttler error', err))
   }
 

@@ -49,16 +49,20 @@ import { MetricsModule } from './metrics/metrics.module'
 import { McpModule } from './modules/mcp/mcp.module'
 import { DecksModule } from './modules/decks/decks.module'
 import { BullMQOtel } from 'bullmq-otel'
+import { CONFIG_MODULE_OPTIONS } from './config/env.schema'
+import { redisUrl } from './config/redis-url'
+import { AppConfigModule } from './config/app-config.module'
 
 @Module({
   imports: [
-    ConfigModule.forRoot({ isGlobal: true }),
+    ConfigModule.forRoot(CONFIG_MODULE_OPTIONS),
+    AppConfigModule,
     BullModule.forRootAsync({
       inject: [ConfigService],
       useFactory: (config: ConfigService) => {
         // Parsed rather than passed through: ioredis takes a URL in its constructor, but
         // BullMQ's `connection` is an options object, so the URL has to be unpacked.
-        const url = new URL(config.get<string>('REDIS_URL', 'redis://localhost:6379'))
+        const url = new URL(redisUrl(config))
         return {
           telemetry: new BullMQOtel({ tracerName: 'unishare-queues' }),
           connection: {
@@ -86,7 +90,7 @@ import { BullMQOtel } from 'bullmq-otel'
       isGlobal: true,
       inject: [ConfigService],
       useFactory: (config: ConfigService) => ({
-        stores: [new KeyvRedis(config.get<string>('REDIS_URL', 'redis://localhost:6379'))],
+        stores: [new KeyvRedis(redisUrl(config))],
       }),
     }),
     PrometheusModule.register({

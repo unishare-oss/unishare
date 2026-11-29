@@ -18,6 +18,7 @@ import { CommentSection } from '@/components/post-detail/comment-section'
 import { RelatedPosts } from '@/components/post-detail/related-posts'
 import { PostSummary } from '@/components/post-detail/post-summary'
 import { PostAiChat } from '@/components/post-detail/post-ai-chat'
+import { useFeatures } from '@/hooks/use-features'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useFilesControllerRemove } from '@/src/lib/api/generated/files/files'
 
@@ -25,6 +26,7 @@ export default function PostDetailPage({ params }: { params: Promise<{ id: strin
   const { id } = use(params)
   const router = useRouter()
   const { isAuthenticated } = useAuth()
+  const features = useFeatures()
   const { data: post } = usePostsControllerFindOne(id, { query: { select: (r) => r.data } })
   const markRead = useUIStore((s) => s.markRead)
   const [isDeleting, setIsDeleting] = useState(false)
@@ -114,7 +116,7 @@ export default function PostDetailPage({ params }: { params: Promise<{ id: strin
           </div>
         </article>
         {/* Members only: guests are read-only and the API refuses them. */}
-        {isAuthenticated && <PostAiChat post={post} />}
+        {isAuthenticated && features.aiChat && <PostAiChat post={post} />}
         <div id="comments" className="scroll-mt-20">
           <CommentSection postId={post.id} postAuthorId={post.author?.id ?? null} />
         </div>

@@ -1,3 +1,4 @@
+import { FeaturesService } from '@/config/features.service'
 import { Inject, Logger } from '@nestjs/common'
 import { Processor, WorkerHost } from '@nestjs/bullmq'
 import type { Job } from 'bullmq'
@@ -22,6 +23,7 @@ export class DecksProcessor extends WorkerHost {
     private readonly decks: DecksService,
     private readonly artifacts: DeckArtifactsService,
     @Inject(DECK_GENERATOR) private readonly generator: DeckGenerator,
+    private readonly features: FeaturesService,
   ) {
     super()
   }
@@ -67,7 +69,7 @@ export class DecksProcessor extends WorkerHost {
           instructions: deck.instructions,
           includeTitleSlide: deck.includeTitleSlide,
           includeTableOfContents: deck.includeTableOfContents,
-          webSearch: deck.webSearch,
+          webSearch: deck.webSearch && this.features.isEnabled('deckWebSearch'),
         },
         (progress) => void this.publishProgress(deckId, progress),
       )

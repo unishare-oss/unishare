@@ -1,3 +1,4 @@
+import { FeaturesService } from '@/config/features.service'
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common'
 import { CoursesService } from '@/modules/courses/courses.service'
 import { NotificationsService } from '@/modules/notifications/notifications.service'
@@ -43,6 +44,7 @@ export class ExamsService {
     private readonly coursesService: CoursesService,
     private readonly notificationsService: NotificationsService,
     private readonly myCoursesService: MyCoursesService,
+    private readonly features: FeaturesService,
   ) {}
 
   // Another university's course is a 404, so staff can't add exams to it.
@@ -157,6 +159,7 @@ export class ExamsService {
 
   /** Sends the one reminder for each unreminded exam in the next 14 days. */
   async sendDueReminders(now = new Date()): Promise<void> {
+    if (!this.features.isEnabled('examReminders')) return
     const until = this.reminderWindowEnd(now)
 
     // One exam failing must not hold up the rest: an exam that starts before the next run would
@@ -181,6 +184,7 @@ export class ExamsService {
 
   async remindIfDue(exam: ExamForReminder, now: Date): Promise<void> {
     if (
+      !this.features.isEnabled('examReminders') ||
       exam.reminderSentAt ||
       exam.startsAt < now ||
       exam.startsAt >= this.reminderWindowEnd(now)

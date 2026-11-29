@@ -1,5 +1,6 @@
 import type { Metadata } from 'next'
 import type { ReactNode } from 'react'
+import { DecksGate } from '@/components/decks/decks-gate'
 
 export const metadata: Metadata = {
   title: 'Decks',
@@ -7,5 +8,5 @@ export const metadata: Metadata = {
 }
 
 export default function Layout({ children }: { children: ReactNode }) {
-  return children
+  return <DecksGate>{children}</DecksGate>
 }

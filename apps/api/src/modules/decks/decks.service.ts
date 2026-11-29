@@ -1,3 +1,4 @@
+import { FeaturesService } from '@/config/features.service'
 import {
   BadRequestException,
   ForbiddenException,
@@ -44,6 +45,7 @@ export class DecksService {
     // wait behind a multi-minute generation. See DECK_RENDER_QUEUE.
     @InjectQueue(DECK_RENDER_QUEUE) private readonly renderQueue: Queue,
     @Inject(DECK_EDITOR) private readonly editor: DeckEditor,
+    private readonly features: FeaturesService,
   ) {}
 
   async createDeck(userId: string, dto: CreateDeckDto, role?: UserRole): Promise<DeckEntity> {
@@ -71,7 +73,7 @@ export class DecksService {
         instructions: dto.instructions ?? null,
         includeTitleSlide: dto.includeTitleSlide ?? true,
         includeTableOfContents: dto.includeTableOfContents ?? false,
-        webSearch: dto.webSearch ?? false,
+        webSearch: (dto.webSearch ?? false) && this.features.isEnabled('deckWebSearch'),
         status: DeckStatus.QUEUED,
         scheduledFor,
       },
