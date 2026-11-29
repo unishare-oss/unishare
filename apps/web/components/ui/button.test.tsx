@@ -83,4 +83,17 @@ describe('Button', () => {
     )
     expect(motion).not.toBeNull()
   })
+
+  it('solid buttons lift on hover, only with a real pointer', () => {
+    const css = readFileSync(join(__dirname, '../../app/globals.css'), 'utf8').replace(/\s+/g, ' ')
+    const lift = css.match(
+      /@media \(hover: hover\) and \(pointer: fine\) and \(prefers-reduced-motion: no-preference\) \{ \[data-slot='button'\]\[data-solid\]:hover:not\(([^)]*)\) \{([^}]*)\}/,
+    )
+    expect(lift).not.toBeNull()
+    const [, excluded, body] = lift!
+    // A press drops the lift, so the press-down still shows.
+    for (const state of [':active', ':disabled']) expect(excluded).toContain(state)
+    expect(body).toMatch(/translate:\s*0 -2px/)
+    expect(body).toMatch(/box-shadow:\s*0 6px 0/)
+  })
 })

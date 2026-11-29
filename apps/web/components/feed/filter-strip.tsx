@@ -86,7 +86,7 @@ export function FilterStrip({
             type="button"
             aria-pressed={activeFilter === filter.value}
             onClick={() => onFilterChange(filter.value)}
-            className="rounded-full border-[1.5px] border-line bg-surface px-3 py-[5px] text-[13.5px] font-medium text-muted-foreground outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 active:scale-[0.97] aria-pressed:border-ink aria-pressed:bg-ink aria-pressed:text-background motion-safe:transition-[background-color,color,border-color,transform] motion-safe:duration-150 [@media(hover:hover)_and_(pointer:fine)]:hover:not-aria-pressed:border-muted-foreground [@media(hover:hover)_and_(pointer:fine)]:hover:not-aria-pressed:text-ink"
+            className="rounded-full border-[1.5px] border-line bg-surface px-3 py-[5px] text-[13.5px] font-medium text-muted-foreground outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 active:scale-[0.97] aria-pressed:border-ink aria-pressed:bg-ink aria-pressed:text-background motion-safe:transition-[background-color,color,border-color,scale] motion-safe:duration-150 [@media(hover:hover)_and_(pointer:fine)]:hover:not-aria-pressed:border-muted-foreground [@media(hover:hover)_and_(pointer:fine)]:hover:not-aria-pressed:text-ink"
           >
             {filter.label}
           </button>
