@@ -6,6 +6,7 @@ import { StorageService, sanitizeFilename } from '@/modules/storage/storage.serv
 import { FilesService } from '@/modules/files/files.service'
 import { safeFetch } from '@/modules/link-preview/safe-fetch'
 import { LinkCopyReason, LinkFetchError } from '@/modules/link-preview/link-fetch-error'
+import { getGoogleExport } from './google-export-url'
 import {
   LINK_COPY_CONCURRENCY,
   LINK_COPY_MAX_BYTES,
@@ -72,14 +73,38 @@ export class LinkCopiesProcessor extends WorkerHost {
   }
 
   private async fetchAndAttach(copy: { id: string; requestedById: string; url: string }) {
-    const response = await safeFetch(copy.url, {
+    const googleExport = getGoogleExport(copy.url)
+    const response = await safeFetch(googleExport?.url ?? copy.url, {
       maxBytes: LINK_COPY_MAX_BYTES,
       timeoutMs: 30_000,
     })
+    if (googleExport) {
+      if (response.status >= 500 && response.status < 600) {
+        response.body.destroy()
+        throw new LinkFetchError(LinkCopyReason.unreachable)
+      }
+      if (
+        [...response.hops, response.finalUrl].some(
+          (url) => new URL(url).hostname === 'accounts.google.com',
+        )
+      ) {
+        response.body.destroy()
+        throw new LinkFetchError(LinkCopyReason.needs_sign_in)
+      }
+      if (response.status >= 400 && response.status < 500) {
+        response.body.destroy()
+        throw new LinkFetchError(LinkCopyReason.couldnt_export)
+      }
+    }
     const chunks: Buffer[] = []
     for await (const part of response.body) chunks.push(Buffer.from(part))
     const buffer = Buffer.concat(chunks)
-    const type = resolveLinkFileType(buffer, response.finalUrl, response.headers)
+    const type = resolveLinkFileType(
+      buffer,
+      response.finalUrl,
+      response.headers,
+      googleExport?.extension,
+    )
     if (!type) {
       const prefix = buffer.subarray(0, 512).toString('utf8').trimStart().toLowerCase()
       const isHtml =
@@ -87,6 +112,7 @@ export class LinkCopiesProcessor extends WorkerHost {
         prefix.startsWith('<!doctype html') ||
         prefix.startsWith('<html')
       if (isHtml) {
+        if (googleExport) throw new LinkFetchError(LinkCopyReason.couldnt_export)
         let host = ''
         try {
           host = new URL(response.finalUrl).hostname.toLowerCase()

@@ -37,4 +37,41 @@ describe('extractFileCandidates', () => {
       ),
     ).toEqual([])
   })
+
+  it('keeps normalized Google share URLs and skips invalid or unrelated Google links', () => {
+    expect(
+      extractFileCandidates(
+        {
+          externalUrl: 'https://drive.google.com/open?id=A_b-3&utm_source=share',
+          description: [
+            'https://drive.google.com/open?id=A_b-3',
+            'https://docs.google.com/document/d/not%2Fvalid/edit',
+            'https://docs.google.com/other?url=docs.google.com/document/d/abc/edit',
+            'https://docs.google.com/document/d/AbC_1/edit?usp=sharing#heading',
+          ].join(' '),
+        },
+        { appHosts: [], storageHosts: [] },
+      ),
+    ).toEqual([
+      'https://drive.google.com/open?id=A_b-3',
+      'https://docs.google.com/document/d/AbC_1/edit?usp=sharing',
+    ])
+  })
+
+  it('skips published Google pages and keeps the original account-scoped share URL', () => {
+    const shareUrl = 'https://docs.google.com/document/u/0/d/Doc_1/edit?usp=sharing'
+    expect(
+      extractFileCandidates(
+        {
+          description: [
+            'https://docs.google.com/document/d/e/Published_1/pub',
+            'https://docs.google.com/presentation/d/e/Published_2/pub',
+            'https://docs.google.com/spreadsheets/d/e/Published_3/pubhtml',
+            shareUrl,
+          ].join(' '),
+        },
+        { appHosts: [], storageHosts: [] },
+      ),
+    ).toEqual([shareUrl])
+  })
 })

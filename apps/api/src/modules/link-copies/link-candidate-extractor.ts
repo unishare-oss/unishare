@@ -1,3 +1,4 @@
+import { googleExportUrl } from './google-export-url'
 import { extractUrlsFromText, normalizeHost, normalizeLinkUrl } from './link-candidate-url'
 import { LINK_COPY_MAX_CANDIDATES } from './link-copies.constants'
 import type { LinkCopySource } from './link-copy-request'
@@ -41,12 +42,7 @@ export function extractFileCandidates(
     const url = new URL(normalized)
     if (ignoredHosts.has(url.hostname)) continue
     if (url.hostname.endsWith('.google.com')) {
-      // US-108 owns Google export handling; retaining this seam avoids treating Google links as articles.
-      if (
-        !/docs\.google\.com\/(document|presentation|spreadsheets)\/d\//i.test(url.href) &&
-        !/drive\.google\.com\/file\/d\//i.test(url.href)
-      )
-        continue
+      if (!googleExportUrl(normalized)) continue
     } else if (!FILE_EXTENSIONS.has(url.pathname.split('.').pop()?.toLowerCase() ?? '')) continue
     if (seen.has(normalized)) continue
     seen.add(normalized)

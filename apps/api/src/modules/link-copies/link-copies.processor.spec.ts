@@ -33,6 +33,8 @@ describe('LinkCopiesProcessor', () => {
       opts: { attempts },
     }) as any
   const response = (bytes = Buffer.from('%PDF-1.7\nfile bytes'), finalUrl = copy.url) => ({
+    status: 200,
+    hops: [],
     headers: { 'content-type': 'application/octet-stream' },
     finalUrl,
     body: Readable.from([bytes]),
@@ -74,6 +76,82 @@ describe('LinkCopiesProcessor', () => {
     )
     expect(files.afterAttach).toHaveBeenCalledWith(attached.file, attached.post)
   })
+
+  it('fetches a Google export while reusing and attributing by share URL', async () => {
+    const url = 'https://docs.google.com/document/d/Notes_1/edit?usp=sharing'
+    const exportUrl = 'https://docs.google.com/document/d/Notes_1/export?format=pdf'
+    repository.findForJob.mockResolvedValue({ ...copy, url })
+    jest.mocked(safeFetchModule.safeFetch).mockResolvedValue({
+      ...response(undefined, exportUrl),
+      headers: {
+        'content-type': 'application/octet-stream',
+        'content-disposition': 'attachment; filename="Lecture notes.pdf"',
+      },
+    })
+
+    await processor.process(job())
+
+    expect(safeFetchModule.safeFetch).toHaveBeenCalledWith(exportUrl, expect.any(Object))
+    expect(repository.findReusableFile).toHaveBeenCalledWith(url, expect.any(Date))
+    expect(repository.attach).toHaveBeenCalledWith(
+      copy.id,
+      expect.objectContaining({
+        name: 'Lecture notes.pdf',
+        mimeType: 'application/pdf',
+        copiedFromUrl: url,
+      }),
+    )
+  })
+
+  it.each([
+    [200, '<!DOCTYPE html><html>Export unavailable</html>', [], LinkCopyReason.couldnt_export],
+    [403, 'Forbidden', [], LinkCopyReason.couldnt_export],
+    [404, '%PDF-1.7\nerror body', [], LinkCopyReason.couldnt_export],
+    [403, 'Forbidden', ['https://accounts.google.com/signin'], LinkCopyReason.needs_sign_in],
+  ])(
+    'classifies Google export status %i with body %s and hops %j',
+    async (status, body, hops, reason) => {
+      const url = 'https://docs.google.com/document/d/Notes_1/edit'
+      repository.findForJob.mockResolvedValue({ ...copy, url })
+      jest.mocked(safeFetchModule.safeFetch).mockResolvedValue({
+        ...response(Buffer.from(body), 'https://docs.google.com/download'),
+        status,
+        hops,
+      })
+
+      await processor.process(job())
+
+      expect(repository.failQueued).toHaveBeenCalledWith(copy.id, reason)
+      expect(storage.putObject).not.toHaveBeenCalled()
+    },
+  )
+
+  it.each([
+    [500, '%PDF-1.7\nerror body', 'application/pdf'],
+    [503, '<html>Service unavailable</html>', 'text/html'],
+  ])(
+    'retries a Google export HTTP %i and fails only on the last attempt',
+    async (status, body, type) => {
+      const url = 'https://docs.google.com/document/d/Notes_1/edit'
+      const exportUrl = 'https://docs.google.com/document/d/Notes_1/export?format=pdf'
+      repository.findForJob.mockResolvedValue({ ...copy, url })
+      jest.mocked(safeFetchModule.safeFetch).mockImplementation(async () => ({
+        ...response(Buffer.from(body), exportUrl),
+        status,
+        headers: { 'content-type': type },
+      }))
+
+      await expect(processor.process(job(0, 3))).rejects.toMatchObject({
+        reason: LinkCopyReason.unreachable,
+      })
+      expect(repository.failQueued).not.toHaveBeenCalled()
+
+      await expect(processor.process(job(2, 3))).resolves.toBeUndefined()
+      expect(repository.failQueued).toHaveBeenCalledWith(copy.id, LinkCopyReason.unreachable)
+      expect(repository.attach).not.toHaveBeenCalled()
+      expect(storage.putObject).not.toHaveBeenCalled()
+    },
+  )
 
   it('reuses a recent file for the same URL without fetching or uploading', async () => {
     repository.findReusableFile.mockResolvedValue({ id: 'source' })

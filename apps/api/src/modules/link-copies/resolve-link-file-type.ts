@@ -35,6 +35,7 @@ export function resolveLinkFileType(
   buffer: Buffer,
   url: string,
   headers: Record<string, string>,
+  extensionHint?: string,
 ): ResolvedFileType | null {
   if (buffer.subarray(0, 4).toString() === '%PDF') return LINK_FILE_TYPES.pdf
   if (buffer.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])))
@@ -65,12 +66,13 @@ export function resolveLinkFileType(
     const contentTypesEntry = entries.find((entry) => entry.name === '[Content_Types].xml')
     if (contentTypesEntry) {
       const contentTypes = readZipEntry(buffer, contentTypesEntry, 64 * 1024).toString()
+      const isXlsx = contentTypes.includes('spreadsheetml') && names.has('xl/workbook.xml')
+      if (extensionHint === 'xlsx' && isXlsx) return LINK_FILE_TYPES.xlsx
       if (contentTypes.includes('wordprocessingml') && names.has('word/document.xml'))
         return LINK_FILE_TYPES.docx
       if (contentTypes.includes('presentationml') && names.has('ppt/presentation.xml'))
         return LINK_FILE_TYPES.pptx
-      if (contentTypes.includes('spreadsheetml') && names.has('xl/workbook.xml'))
-        return LINK_FILE_TYPES.xlsx
+      if (isXlsx) return LINK_FILE_TYPES.xlsx
     }
   } catch {
     return null

@@ -7,9 +7,11 @@ import { LinkCopyStatus } from '@/generated/prisma/enums'
 import type { PrismaService } from '@/prisma/prisma.service'
 import * as addressPolicy from '@/modules/link-preview/address-policy'
 import { LinkCopyReason } from '@/modules/link-preview/link-fetch-error'
+import * as pinnedRequest from '@/modules/link-preview/pinned-request'
 import { LINK_COPY_MAX_BYTES } from './link-copies.constants'
 import { LinkCopiesProcessor } from './link-copies.processor'
 import { LinkCopiesRepository } from './link-copies.repository'
+import { storedZip } from '../../../test/fixtures/stored-zip'
 
 jest.mock('@nestjs/bullmq', () => ({
   Processor: () => () => undefined,
@@ -20,6 +22,11 @@ describe('LinkCopiesProcessor over HTTP', () => {
   const pdf = Buffer.from('%PDF-1.7\nfile bytes')
   const docx = readFileSync(join(__dirname, '../../../test/fixtures/sample.docx'))
   const docxMime = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+  const xlsx = storedZip({
+    '[Content_Types].xml': '<Types>spreadsheetml</Types>',
+    'xl/workbook.xml': '<workbook/>',
+  })
+  const xlsxMime = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
   const key = 'posts/user-1/link-copy-1.pdf'
   const job = {
     data: { linkCopyId: 'copy-1' },
@@ -35,7 +42,7 @@ describe('LinkCopiesProcessor over HTTP', () => {
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
         deleteMany: jest.fn().mockResolvedValue({ count: 1 }),
       },
-      post: { findFirst: jest.fn() },
+      post: { findFirst: jest.fn(), update: jest.fn(), updateMany: jest.fn() },
       file: {
         create: jest.fn().mockResolvedValue({ id: 'file-1', postId: 'post-1' }),
         findFirst: jest.fn().mockResolvedValue(null),
@@ -73,6 +80,26 @@ describe('LinkCopiesProcessor over HTTP', () => {
           })
           .end(docx)
         break
+      case '/spreadsheets/d/Grades_1/export?format=xlsx':
+        res
+          .writeHead(200, {
+            'content-type': 'application/octet-stream',
+            'content-disposition': "attachment; filename*=UTF-8''Class%20grades.xlsx",
+          })
+          .end(xlsx)
+        break
+      case '/document/d/SignIn/export?format=pdf':
+        res.writeHead(302, { location: `http://accounts.google.com:${port}/auth-required` }).end()
+        break
+      case '/auth-required':
+        res.writeHead(401).end('Sign in')
+        break
+      case '/document/d/Forbidden/export?format=pdf':
+        res.writeHead(403).end('Forbidden')
+        break
+      case '/document/d/Unavailable/export?format=pdf':
+        res.writeHead(200, { 'content-type': 'text/html' }).end('<html>Export unavailable</html>')
+        break
       default:
         res.writeHead(200, { 'content-type': 'application/pdf' }).end(pdf)
     }
@@ -80,18 +107,28 @@ describe('LinkCopiesProcessor over HTTP', () => {
 
   beforeAll(async () => {
     // Keep safeFetch and its pinned transport real. Only the fixture address is allowed here,
-    // and the sign-in hostname resolves to the fixture server without external DNS.
+    // and the Google hostnames resolve to the fixture server without external DNS.
     jest.spyOn(addressPolicy, 'isPublicAddress').mockImplementation((ip) => ip === '127.0.0.1')
     jest.spyOn(dns.promises, 'lookup').mockImplementation((async (host: string) => {
-      if (host !== 'accounts.google.com') throw new Error(`Unexpected DNS lookup: ${host}`)
+      if (host !== 'accounts.google.com' && host !== 'docs.google.com') {
+        throw new Error(`Unexpected DNS lookup: ${host}`)
+      }
       return [{ address: '127.0.0.1', family: 4 }]
-    }) as typeof dns.promises.lookup)
+    }) as unknown as typeof dns.promises.lookup)
     await new Promise<void>((resolve, reject) => {
       server.once('error', reject)
       server.listen(0, '127.0.0.1', resolve)
     })
     port = (server.address() as AddressInfo).port
     origin = `http://127.0.0.1:${port}`
+
+    // Route canonical Google export requests to the fixture server at the transport boundary.
+    const fetchPinned = pinnedRequest.fetchPinned
+    jest.spyOn(pinnedRequest, 'fetchPinned').mockImplementation((url, target, options) => {
+      const fixtureUrl =
+        url.origin === 'https://docs.google.com' ? new URL(url.pathname + url.search, origin) : url
+      return fetchPinned(fixtureUrl, target, options)
+    })
   })
 
   afterAll(async () => {
@@ -113,8 +150,8 @@ describe('LinkCopiesProcessor over HTTP', () => {
     processor = new LinkCopiesProcessor(repository, storage as any, files as any)
   })
 
-  function givenLink(path: string) {
-    const url = origin + path
+  function givenLink(path: string, linkOrigin = origin) {
+    const url = linkOrigin + path
     db.linkCopy.findUnique.mockResolvedValue({
       id: 'copy-1',
       postId: 'post-1',
@@ -159,6 +196,39 @@ describe('LinkCopiesProcessor over HTTP', () => {
       data: expect.objectContaining({ name: 'Seminar notes.docx', mimeType: docxMime }),
     })
   })
+
+  it('copies an octet-stream Google Sheets export with its download name and share URL', async () => {
+    const url = givenLink('/spreadsheets/d/Grades_1/edit?usp=sharing', 'https://docs.google.com')
+    await processor.process(job)
+    expect(storage.putObject).toHaveBeenCalledWith('posts/user-1/link-copy-1.xlsx', xlsx, xlsxMime)
+    expect(db.file.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        name: 'Class grades.xlsx',
+        mimeType: xlsxMime,
+        copiedFromUrl: url,
+      }),
+    })
+  })
+
+  it.each([
+    ['SignIn', LinkCopyReason.needs_sign_in],
+    ['Forbidden', LinkCopyReason.couldnt_export],
+    ['Unavailable', LinkCopyReason.couldnt_export],
+  ])(
+    'leaves the plain link in place when Google Docs export %s fails with %s',
+    async (id, reason) => {
+      givenLink(`/document/d/${id}/edit`, 'https://docs.google.com')
+      await processor.process(job)
+      expect(db.linkCopy.updateMany).toHaveBeenLastCalledWith({
+        where: { id: 'copy-1', status: LinkCopyStatus.QUEUED },
+        data: { status: LinkCopyStatus.FAILED, reason },
+      })
+      expect(storage.putObject).not.toHaveBeenCalled()
+      expect(db.file.create).not.toHaveBeenCalled()
+      expect(db.post.update).not.toHaveBeenCalled()
+      expect(db.post.updateMany).not.toHaveBeenCalled()
+    },
+  )
 
   it.each([
     ['/redirect.pdf', LinkCopyReason.needs_sign_in],
