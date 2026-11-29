@@ -4,3 +4,5 @@ export interface LinkCopyRequest {
   externalUrl?: string | null
   description?: string | null
 }
+
+export type LinkCopySource = Pick<LinkCopyRequest, 'externalUrl' | 'description'>

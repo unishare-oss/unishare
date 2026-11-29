@@ -1,15 +1,19 @@
 import { Suspense } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import PostDetailPage from './page'
 
 let post: Record<string, unknown> | undefined
 let auth = { isAuthenticated: true, user: { id: 'u1', name: 'Me', image: null } }
 let postQueryOptions: { query: { refetchInterval?: (query: any) => number | false } } | undefined
+const { removeFile, invalidateQueries } = vi.hoisted(() => ({
+  removeFile: vi.fn(),
+  invalidateQueries: vi.fn(),
+}))
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }))
 vi.mock('@tanstack/react-query', () => ({
-  useQueryClient: () => ({ invalidateQueries: vi.fn(), setQueryData: vi.fn() }),
+  useQueryClient: () => ({ invalidateQueries, setQueryData: vi.fn() }),
 }))
 vi.mock('@/src/lib/api/generated/posts/posts', () => ({
   usePostsControllerFindOne: (
@@ -26,9 +30,13 @@ vi.mock('@/src/lib/api/generated/posts/posts', () => ({
   usePostsControllerReact: () => ({ mutate: vi.fn() }),
   usePostsControllerFindAll: () => ({ data: undefined }),
   getPostsControllerFindOneQueryKey: (id: string) => ['post', id],
+  getPostsControllerFindByShortCodeQueryKey: (shortCode: string) => ['short', shortCode],
+  getPostsControllerGetAiIndexStatusQueryKey: (id: string) => ['ai-index', id],
+  getPostsControllerFindAllQueryKey: () => ['posts'],
+  getPostsControllerGetSavedPostsQueryKey: () => ['saved'],
 }))
 vi.mock('@/src/lib/api/generated/files/files', () => ({
-  useFilesControllerRemove: () => ({ mutateAsync: vi.fn() }),
+  useFilesControllerRemove: () => ({ mutateAsync: removeFile }),
 }))
 vi.mock('@/contexts/auth-context', () => ({ useAuth: () => auth }))
 vi.mock('@/hooks/use-academic-year', () => ({ useAcademicYear: () => null }))
@@ -39,7 +47,14 @@ vi.mock('@/components/ReportDialog', () => ({
   ReportDialog: () => <button type="button">Report post</button>,
 }))
 vi.mock('@/components/post-detail/post-files', () => ({
-  PostFiles: () => <p>Note text and files</p>,
+  PostFiles: ({ onRemoveCopy }: { onRemoveCopy: (id: string) => void }) => (
+    <>
+      <p>Note text and files</p>
+      <button type="button" onClick={() => onRemoveCopy('f1')}>
+        Remove copy
+      </button>
+    </>
+  ),
 }))
 vi.mock('@/components/post-detail/post-ai-chat', () => ({
   PostAiChat: () => <p>AI chat</p>,
@@ -89,12 +104,42 @@ async function renderPage() {
 }
 
 beforeEach(() => {
+  removeFile.mockReset()
+  invalidateQueries.mockReset()
   post = basePost()
   postQueryOptions = undefined
   auth = { isAuthenticated: true, user: { id: 'u1', name: 'Me', image: null } }
 })
 
 describe('PostDetailPage', () => {
+  it('confirms removal before deleting the copy and invalidates related post queries', async () => {
+    post = basePost({ isOwner: true })
+    await renderPage()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove copy' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Remove link copy?' })
+    expect(removeFile).not.toHaveBeenCalled()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    expect(removeFile).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove copy' }))
+    const confirmation = await screen.findByRole('dialog', { name: 'Remove link copy?' })
+    fireEvent.click(within(confirmation).getByRole('button', { name: 'Remove copy' }))
+
+    expect(removeFile).toHaveBeenCalledWith({ postId: 'p1', fileId: 'f1' })
+    await waitFor(() => {
+      for (const queryKey of [
+        ['post', 'p1'],
+        ['short', 'abc'],
+        ['ai-index', 'p1'],
+        ['posts'],
+        ['saved'],
+      ]) {
+        expect(invalidateQueries).toHaveBeenCalledWith({ queryKey })
+      }
+    })
+  })
+
   it('polls post detail every five seconds only while a link copy is queued', async () => {
     post = basePost({
       linkCopies: [{ id: 'c1', url: 'https://files.example/a.pdf', status: 'QUEUED' }],

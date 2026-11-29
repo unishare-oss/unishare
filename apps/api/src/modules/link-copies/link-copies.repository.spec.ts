@@ -24,9 +24,12 @@ describe('LinkCopiesRepository.attach', () => {
   function transaction() {
     return {
       linkCopy: {
-        findUnique: jest
-          .fn()
-          .mockResolvedValue({ postId: post.id, url, status: LinkCopyStatus.QUEUED }),
+        findUnique: jest.fn().mockResolvedValue({
+          postId: post.id,
+          url,
+          status: LinkCopyStatus.QUEUED,
+          startedAt: null,
+        }),
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
         deleteMany: jest.fn().mockResolvedValue({ count: 1 }),
       },
@@ -56,7 +59,7 @@ describe('LinkCopiesRepository.attach', () => {
   it.each([
     ['the post is gone', null],
     ['the URL was edited out', { ...post, description: 'Updated without the link' }],
-  ])('deletes the queued row when %s', async (_label, livePost) => {
+  ])('ends the started copy as failed right away when %s', async (_label, livePost) => {
     tx.post.findFirst.mockResolvedValue(livePost)
     await expect(repository.attach('copy-1', fileData)).resolves.toBeNull()
     expect(tx.post.findFirst).toHaveBeenCalledWith(
@@ -64,10 +67,11 @@ describe('LinkCopiesRepository.attach', () => {
         where: { id: post.id, deletedAt: null },
       }),
     )
-    expect(tx.linkCopy.deleteMany).toHaveBeenCalledWith({
+    expect(tx.linkCopy.updateMany).toHaveBeenCalledWith({
       where: { id: 'copy-1', status: LinkCopyStatus.QUEUED },
+      data: { status: LinkCopyStatus.FAILED, reason: 'unreachable' },
     })
+    expect(tx.linkCopy.deleteMany).not.toHaveBeenCalled()
     expect(tx.file.create).not.toHaveBeenCalled()
-    expect(tx.linkCopy.updateMany).not.toHaveBeenCalled()
   })
 })

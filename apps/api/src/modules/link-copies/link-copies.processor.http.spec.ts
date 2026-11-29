@@ -176,19 +176,24 @@ describe('LinkCopiesProcessor over HTTP', () => {
   it.each([
     ['the post was soft deleted', null],
     ['the URL was edited out', { id: 'post-1', externalUrl: null, description: 'Updated post' }],
-  ])('deletes the row and uploaded object when %s', async (_label, livePost) => {
-    givenLink('/notes.pdf')
-    db.post.findFirst.mockResolvedValue(livePost)
-    await processor.process(job)
-    expect(storage.putObject).toHaveBeenCalledWith(key, pdf, 'application/pdf')
-    expect(db.post.findFirst).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { id: 'post-1', deletedAt: null } }),
-    )
-    expect(db.linkCopy.deleteMany).toHaveBeenCalledWith({
-      where: { id: 'copy-1', status: LinkCopyStatus.QUEUED },
-    })
-    expect(storage.deleteFile).toHaveBeenCalledWith(key)
-    expect(db.file.create).not.toHaveBeenCalled()
-    expect(files.afterAttach).not.toHaveBeenCalled()
-  })
+  ])(
+    'ends the copy as failed and deletes the uploaded object when %s',
+    async (_label, livePost) => {
+      givenLink('/notes.pdf')
+      db.post.findFirst.mockResolvedValue(livePost)
+      await processor.process(job)
+      expect(storage.putObject).toHaveBeenCalledWith(key, pdf, 'application/pdf')
+      expect(db.post.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { id: 'post-1', deletedAt: null } }),
+      )
+      expect(db.linkCopy.updateMany).toHaveBeenLastCalledWith({
+        where: { id: 'copy-1', status: LinkCopyStatus.QUEUED },
+        data: { status: LinkCopyStatus.FAILED, reason: 'unreachable' },
+      })
+      expect(db.linkCopy.deleteMany).not.toHaveBeenCalled()
+      expect(storage.deleteFile).toHaveBeenCalledWith(key)
+      expect(db.file.create).not.toHaveBeenCalled()
+      expect(files.afterAttach).not.toHaveBeenCalled()
+    },
+  )
 })

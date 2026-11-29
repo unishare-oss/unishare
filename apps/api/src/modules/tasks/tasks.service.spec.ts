@@ -2,7 +2,7 @@ import { Test, TestingModule } from '@nestjs/testing'
 import { TasksService, TASK_LOCK_TTL_MS, TaskLockName, ANONYMOUS_GRACE_MS } from './tasks.service'
 import { PrismaService } from '@/prisma/prisma.service'
 import { CronLockService } from '@/common/cron-lock.service'
-import { StorageService } from '@/modules/storage/storage.service'
+import { FileReleaseService } from '@/modules/files/file-release.service'
 
 describe('TasksService', () => {
   let service: TasksService
@@ -14,7 +14,7 @@ describe('TasksService', () => {
     post: { findMany: jest.Mock; deleteMany: jest.Mock }
     [key: string]: any
   }
-  let storage: { deleteFile: jest.Mock }
+  let releaseFile: jest.Mock
   let cronLock: { acquire: jest.Mock; release: jest.Mock; renew: jest.Mock }
 
   beforeEach(async () => {
@@ -28,7 +28,7 @@ describe('TasksService', () => {
         deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
       },
     }
-    storage = { deleteFile: jest.fn() }
+    releaseFile = jest.fn()
     // Defaults to "this replica won the race", so every pre-existing body assertion below
     // still exercises the body exactly as it did before the lock was introduced.
     cronLock = {
@@ -41,12 +41,31 @@ describe('TasksService', () => {
       providers: [
         TasksService,
         { provide: PrismaService, useValue: prisma },
-        { provide: StorageService, useValue: storage },
+        { provide: FileReleaseService, useValue: { releaseFile } },
         { provide: CronLockService, useValue: cronLock },
       ],
     }).compile()
 
     service = module.get<TasksService>(TasksService)
+  })
+
+  it('keeps an expired post when one of its file releases fails', async () => {
+    prisma.comment.deleteMany.mockResolvedValue({ count: 0 })
+    prisma.post.findMany.mockResolvedValue([
+      { id: 'retry', files: [{ id: 'f1' }, { id: 'f2' }] },
+      { id: 'purge', files: [{ id: 'f3' }] },
+    ])
+    releaseFile.mockRejectedValueOnce(new Error('storage unavailable'))
+
+    await service.purgeDeletedContent()
+
+    expect(releaseFile.mock.calls).toEqual([['f1'], ['f2'], ['f3']])
+    expect(Math.max(...releaseFile.mock.invocationCallOrder)).toBeLessThan(
+      prisma.post.deleteMany.mock.invocationCallOrder[0],
+    )
+    expect(prisma.post.deleteMany).toHaveBeenCalledWith({
+      where: { id: { in: ['purge'] }, files: { none: {} } },
+    })
   })
 
   describe('pruneAnonymousUsers', () => {

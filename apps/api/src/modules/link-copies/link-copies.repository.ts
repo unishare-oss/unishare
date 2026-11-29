@@ -46,6 +46,20 @@ export class LinkCopiesRepository {
     return tx.linkCopy.count({ where: { status: LinkCopyStatus.QUEUED, startedAt: null } })
   }
 
+  // Only active copies fill a post's slots, so replacing links does not block the post forever.
+  // Removed copies still count toward the per-student limits, which sum every attempt.
+  countForPost(tx: Prisma.TransactionClient, postId: string) {
+    return tx.linkCopy.count({
+      where: {
+        postId,
+        OR: [
+          { status: LinkCopyStatus.QUEUED },
+          { status: LinkCopyStatus.COPIED, fileId: { not: null } },
+        ],
+      },
+    })
+  }
+
   async newUrls(tx: Prisma.TransactionClient, postId: string, urls: string[]) {
     const existing = await tx.linkCopy.findMany({
       where: { postId, url: { in: urls } },
@@ -53,6 +67,31 @@ export class LinkCopiesRepository {
     })
     const seen = new Set(existing.map(({ url }) => url))
     return urls.filter((url) => !seen.has(url))
+  }
+
+  findForUrls(postId: string, urls: string[]) {
+    return this.prisma.linkCopy.findMany({
+      where: { postId, url: { in: urls } },
+      select: { id: true },
+    })
+  }
+
+  async cancelIfQueued(id: string, db: Prisma.TransactionClient = this.prisma) {
+    const unstarted = await db.linkCopy.deleteMany({
+      where: { id, status: LinkCopyStatus.QUEUED, startedAt: null },
+    })
+    if (unstarted.count) return
+
+    // A worker may have started since the edit read this row. Keep that attempt
+    // in quota history and prevent it from attaching a file.
+    await db.linkCopy.updateMany({
+      where: { id, status: LinkCopyStatus.QUEUED, startedAt: { not: null } },
+      data: { status: LinkCopyStatus.FAILED },
+    })
+  }
+
+  findAttachment(id: string) {
+    return this.prisma.linkCopy.findUnique({ where: { id }, select: { fileId: true } })
   }
 
   createForPost(
@@ -112,7 +151,13 @@ export class LinkCopiesRepository {
       })
       const liveUrls = [post?.externalUrl ?? '', ...extractUrlsFromText(post?.description)]
       if (!post || !liveUrls.some((url) => normalizeLinkUrl(url) === normalizeLinkUrl(copy.url))) {
-        await tx.linkCopy.deleteMany({ where: { id, status: LinkCopyStatus.QUEUED } })
+        // The worker already started, so keep the row for quota and end it now instead of leaving
+        // it QUEUED until the reaper. `unreachable` is the closest reason; the owner never sees it
+        // because post detail hides copies whose URL is gone.
+        await tx.linkCopy.updateMany({
+          where: { id, status: LinkCopyStatus.QUEUED },
+          data: { status: LinkCopyStatus.FAILED, reason: LinkCopyReason.unreachable },
+        })
         return null
       }
       const file = await tx.file.create({

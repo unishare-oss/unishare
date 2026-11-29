@@ -168,7 +168,7 @@ describe('LinkCopiesService.requestFor', () => {
 
   it('reads Redis before the transaction and counts unsubmitted jobs under the lock', async () => {
     const { service, store, queue, cache, transaction } = setup()
-    store.linkCopy.count.mockResolvedValue(100)
+    store.linkCopy.count.mockImplementation(async ({ where }) => (where.postId ? 0 : 100))
 
     const copies = await service.requestFor(post)
 
@@ -195,12 +195,211 @@ describe('LinkCopiesService.requestFor', () => {
     expect(queue.add).not.toHaveBeenCalled()
   })
 
+  it('releases a removed copy, requests the replacement, and leaves an equivalent link alone', async () => {
+    const { service, store, queue, releaseFile } = setup()
+    const before = {
+      externalUrl: 'https://files.example/old.pdf',
+      description: 'https://files.example/keep.pdf#chapter-1',
+    }
+    const after = {
+      externalUrl: 'https://files.example/new.pdf',
+      description: 'https://files.example/keep.pdf#chapter-2',
+    }
+    store.linkCopy.findMany.mockResolvedValueOnce([{ id: 'old-copy' }]).mockResolvedValueOnce([])
+    store.linkCopy.deleteMany.mockResolvedValueOnce({ count: 0 })
+    store.linkCopy.findUnique.mockResolvedValueOnce({ fileId: 'old-file' })
+
+    await service.syncOnEdit(post, before, after)
+
+    expect(store.linkCopy.findMany).toHaveBeenCalledWith({
+      where: { postId: post.id, url: { in: ['https://files.example/old.pdf'] } },
+      select: { id: true },
+    })
+    expect(releaseFile).toHaveBeenCalledWith('old-file')
+    expect(store.linkCopy.deleteMany).toHaveBeenCalledTimes(1)
+    expect(store.linkCopy.deleteMany).toHaveBeenCalledWith({
+      where: { id: 'old-copy', status: LinkCopyStatus.QUEUED, startedAt: null },
+    })
+    expect(queue.add.mock.calls.map(([, data]) => data)).toEqual([
+      { linkCopyId: 'copy-https://files.example/new.pdf' },
+    ])
+  })
+
+  it('leaves an unchanged link alone even if it moves out of the initial copy slots', async () => {
+    const { service, store, queue, releaseFile } = setup()
+    const before = {
+      description:
+        'https://files.example/a.pdf https://files.example/b.pdf https://files.example/c.pdf',
+    }
+    const after = { ...before, externalUrl: 'https://files.example/new.pdf' }
+
+    await service.syncOnEdit(post, before, after)
+
+    expect(releaseFile).not.toHaveBeenCalled()
+    expect(store.linkCopy.deleteMany).not.toHaveBeenCalled()
+    expect(queue.add.mock.calls.map(([, data]) => data)).toEqual([
+      { linkCopyId: 'copy-https://files.example/new.pdf' },
+    ])
+  })
+
+  it('does not queue a copy again while the same source link is on the post', async () => {
+    const { service, store, queue } = setup()
+    const before = { externalUrl: 'https://files.example/a.pdf' }
+    const after = { externalUrl: 'https://files.example/a.pdf?utm_source=new#page=2' }
+    store.linkCopy.findMany.mockResolvedValue([{ url: before.externalUrl, fileId: null }])
+
+    await expect(
+      service.requestFor({ id: post.id, authorId: post.authorId, ...before }),
+    ).resolves.toEqual([])
+    await service.syncOnEdit(post, before, after)
+
+    expect(queue.add).not.toHaveBeenCalled()
+    expect(store.linkCopy.deleteMany).not.toHaveBeenCalled()
+  })
+
+  it('keeps the author at quota after removing and re-adding an attempted URL', async () => {
+    const { service, store, queue } = setup()
+    const before = { externalUrl: post.externalUrl }
+    const oldCopy = { id: 'old-copy', url: post.externalUrl, status: LinkCopyStatus.COPIED }
+    const rows = [oldCopy]
+    store.linkCopy.findMany.mockImplementation(async ({ where }) =>
+      rows.filter((row) => where.url.in.includes(row.url)),
+    )
+    store.linkCopy.deleteMany.mockImplementation(async ({ where }) => {
+      if (where.status === LinkCopyStatus.QUEUED || !rows.length) return { count: 0 }
+      rows.pop()
+      return { count: 1 }
+    })
+    store.linkCopy.findUnique.mockResolvedValue({ fileId: 'old-file' })
+    store.linkCopy.aggregate.mockImplementation(async ({ where }) => ({
+      _count: where.requestedById === post.authorId ? 19 + rows.length : 0,
+      _sum: { bytes: 0 },
+    }))
+
+    await service.syncOnEdit(post, before, {})
+    await service.syncOnEdit(post, {}, before)
+    await service.syncOnEdit(post, before, {
+      ...before,
+      description: 'https://files.example/new.pdf',
+    })
+
+    expect(rows).toEqual([oldCopy])
+    expect(queue.add).not.toHaveBeenCalled()
+    expect(store.linkCopy.createManyAndReturn).toHaveBeenCalledTimes(1)
+    expect(store.linkCopy.createManyAndReturn).toHaveBeenCalledWith({
+      data: [
+        expect.objectContaining({
+          url: 'https://files.example/new.pdf',
+          requestedById: post.authorId,
+          status: LinkCopyStatus.FAILED,
+          reason: LinkCopyReason.daily_limit,
+        }),
+      ],
+      skipDuplicates: true,
+      select: { id: true, status: true },
+    })
+  })
+
+  it('shares three slots between create and added-only edits', async () => {
+    const { service, store, queue } = setup()
+    const rows: string[] = []
+    store.linkCopy.count.mockImplementation(async ({ where }) =>
+      where.postId === post.id ? rows.length : 0,
+    )
+    store.linkCopy.createManyAndReturn.mockImplementation(async ({ data }) =>
+      data.map(({ url, status }) => {
+        rows.push(url)
+        return { id: url, status }
+      }),
+    )
+    const after = {
+      ...post,
+      description: `${post.description} https://files.example/c.pdf https://files.example/d.pdf`,
+    }
+
+    await service.requestFor(post)
+    await service.syncOnEdit(post, post, after)
+    await service.syncOnEdit(post, after, {
+      ...after,
+      description: `${after.description} https://files.example/e.pdf`,
+    })
+
+    expect(rows).toEqual([
+      'https://files.example/a.pdf',
+      'https://files.example/b.pdf',
+      'https://files.example/c.pdf',
+    ])
+    expect(queue.add).toHaveBeenCalledTimes(3)
+  })
+
+  it('cancels an unstarted copy on a removed-only edit and refuses a stale attach', async () => {
+    const { service, repository, store, queue, releaseFile } = setup()
+    const copy = { id: 'queued-copy', status: LinkCopyStatus.QUEUED, startedAt: null }
+    let queued = true
+    store.linkCopy.findMany.mockResolvedValueOnce([copy])
+    store.linkCopy.findUnique.mockImplementation(async () => (queued ? copy : null))
+    store.linkCopy.deleteMany.mockImplementation(async ({ where }) => {
+      if (where.status !== copy.status || where.startedAt !== copy.startedAt) return { count: 0 }
+      queued = false
+      return { count: 1 }
+    })
+
+    await service.syncOnEdit(post, { externalUrl: post.externalUrl }, {})
+
+    expect(queued).toBe(false)
+    expect(queue.add).not.toHaveBeenCalled()
+    expect(releaseFile).not.toHaveBeenCalled()
+    await expect(
+      repository.attach(copy.id, {
+        key: 'posts/user-1/link-queued-copy.pdf',
+        name: 'a.pdf',
+        size: 12,
+        mimeType: 'application/pdf',
+        copiedFromUrl: post.externalUrl,
+      }),
+    ).resolves.toBeNull()
+  })
+
+  describe('per-post cap counts only active copies', () => {
+    type Row = { status: LinkCopyStatus; fileId: string | null }
+    const removed: Row = { status: LinkCopyStatus.COPIED, fileId: null }
+    const copied: Row = { status: LinkCopyStatus.COPIED, fileId: 'file' }
+    const queued: Row = { status: LinkCopyStatus.QUEUED, fileId: null }
+
+    function requestWith(rows: Row[]) {
+      const ctx = setup()
+      ctx.store.linkCopy.count.mockImplementation(
+        async ({ where }: { where: { OR?: { status: LinkCopyStatus; fileId?: unknown }[] } }) =>
+          rows.filter((row) =>
+            where.OR?.some(
+              (clause) => clause.status === row.status && (!clause.fileId || row.fileId !== null),
+            ),
+          ).length,
+      )
+      return ctx
+    }
+
+    it('lets a post with three removed copies copy a new link', async () => {
+      const { service, store } = requestWith([removed, removed, removed])
+      await service.requestFor({ ...post, externalUrl: 'https://files.example/new.pdf' })
+      expect(store.linkCopy.createManyAndReturn).toHaveBeenCalled()
+    })
+
+    it('stops a post with three active copies from copying another link', async () => {
+      const { service, store } = requestWith([copied, queued, copied])
+      await service.requestFor({ ...post, externalUrl: 'https://files.example/new.pdf' })
+      expect(store.linkCopy.createManyAndReturn).not.toHaveBeenCalled()
+    })
+  })
+
   function setup(onCommit?: () => void, bucketBytes = 0) {
     const store = {
       linkCopy: {
         aggregate: jest.fn().mockResolvedValue({ _count: 0, _sum: { bytes: null } }),
         count: jest.fn().mockResolvedValue(0),
         findMany: jest.fn().mockResolvedValue([]),
+        findUnique: jest.fn(),
+        deleteMany: jest.fn().mockResolvedValue({ count: 1 }),
         createManyAndReturn: jest.fn(
           async ({ data }: { data: { url: string; status: LinkCopyStatus }[] }) =>
             data.map((row) => ({ id: `copy-${row.url}`, status: row.status })),
@@ -215,7 +414,7 @@ describe('LinkCopiesService.requestFor', () => {
       return result
     })
     const repository = new LinkCopiesRepository({
-      linkCopy: { updateMany: store.linkCopy.updateMany },
+      linkCopy: store.linkCopy,
       $transaction: transaction,
     } as unknown as PrismaService)
     const queue = { add: jest.fn(), getWaitingCount: jest.fn().mockResolvedValue(0) }
@@ -227,9 +426,12 @@ describe('LinkCopiesService.requestFor', () => {
       cache as never,
       {} as never,
     )
-    const service = new LinkCopiesService(repository, config, queue as never, bucketUsage)
+    const releaseFile = jest.fn()
+    const service = new LinkCopiesService(repository, config, queue as never, bucketUsage, {
+      releaseFile,
+    } as never)
 
-    return { service, store, queue, cache, transaction }
+    return { service, repository, store, queue, cache, transaction, releaseFile }
   }
 
   it('commits candidate rows before adding jobs keyed by LinkCopy id', async () => {

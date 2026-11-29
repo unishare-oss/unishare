@@ -29,6 +29,7 @@ import {
   Check,
   Minus,
   Plus,
+  Trash2,
 } from 'lucide-react'
 import type { ApiPostDetail } from '@/lib/api-types'
 import {
@@ -159,9 +160,11 @@ async function handleDownload(
 
 interface PostFilesProps {
   post: ApiPostDetail
+  onRemoveCopy?: (fileId: string) => void
+  isRemovingCopy?: boolean
 }
 
-export function PostFiles({ post }: PostFilesProps) {
+export function PostFiles({ post, onRemoveCopy, isRemovingCopy }: PostFilesProps) {
   const files = [...post.files].sort((a, b) =>
     a.name.localeCompare(b.name, 'en', { numeric: true, sensitivity: 'base' }),
   )
@@ -365,7 +368,7 @@ export function PostFiles({ post }: PostFilesProps) {
         </div>
       ))}
 
-      {previewFile && (
+      {previewFile && files.some((file) => file.id === previewFile.id) && (
         <section className="border-t border-line pt-[18px] font-body text-base leading-normal animate-in fade-in slide-in-from-top-4 duration-300">
           <div className="flex items-center justify-between mb-4">
             <h2 className="font-mono text-[11px] uppercase tracking-wider text-text-muted flex items-center gap-2">
@@ -555,6 +558,18 @@ export function PostFiles({ post }: PostFilesProps) {
                     >
                       <Download className="size-4 text-text-muted" strokeWidth={1.5} />
                     </Button>
+                    {post.isOwner && file.copiedFromUrl && onRemoveCopy && (
+                      <Button
+                        variant="ghost"
+                        size="icon-xs"
+                        onClick={() => onRemoveCopy(file.id)}
+                        disabled={isRemovingCopy}
+                        className="shrink-0"
+                        aria-label={`Remove copy of ${file.name}`}
+                      >
+                        <Trash2 className="size-4 text-text-muted" strokeWidth={1.5} />
+                      </Button>
+                    )}
                   </div>
                 </div>
               )

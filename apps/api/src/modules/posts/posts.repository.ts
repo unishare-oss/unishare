@@ -238,7 +238,7 @@ export class PostsRepository {
   update(id: string, data: Prisma.PostUpdateInput, viewer?: ViewerContext) {
     return this.prisma.post
       .update({ where: { id }, data, include: postInclude(viewer?.id) })
-      .then((p) => mapPost(p, viewer))
+      .then((p) => ({ post: mapPost(p, viewer), authorId: p.authorId }))
   }
 
   async recordView(postId: string, userId: string) {

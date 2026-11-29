@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { PostFiles } from '@/components/post-detail/post-files'
 
 vi.mock('@/src/lib/api/generated/files/files', () => ({
@@ -61,6 +61,37 @@ describe('PostFiles description', () => {
 })
 
 describe('PostFiles attachments', () => {
+  it('lets only the owner remove a copied attachment and keeps the source link visible', () => {
+    const url = 'https://example.com/a.pdf'
+    const copiedPost = {
+      ...post(''),
+      externalUrl: url,
+      files: [
+        {
+          id: 'f1',
+          name: 'a.pdf',
+          mimeType: 'application/pdf',
+          size: 10,
+          downloads: 0,
+          copiedFromUrl: url,
+        },
+      ],
+    } as unknown as Parameters<typeof PostFiles>[0]['post']
+    const onRemoveCopy = vi.fn()
+    const { rerender } = render(<PostFiles post={copiedPost} onRemoveCopy={onRemoveCopy} />)
+    expect(screen.queryByRole('button', { name: 'Remove copy of a.pdf' })).toBeNull()
+
+    rerender(<PostFiles post={{ ...copiedPost, isOwner: true }} onRemoveCopy={onRemoveCopy} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Remove copy of a.pdf' }))
+    expect(onRemoveCopy).toHaveBeenCalledWith('f1')
+
+    rerender(
+      <PostFiles post={{ ...copiedPost, isOwner: true, files: [] }} onRemoveCopy={onRemoveCopy} />,
+    )
+    expect(screen.queryByText('Attachments')).toBeNull()
+    expect(screen.getByRole('link', { name: 'External Link' })).toHaveAttribute('href', url)
+  })
+
   it('hides the attachments block when there are no files', () => {
     render(<PostFiles post={post('desc')} />)
     expect(screen.queryByText('Attachments')).not.toBeInTheDocument()

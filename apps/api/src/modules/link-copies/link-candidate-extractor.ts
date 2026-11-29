@@ -1,4 +1,6 @@
 import { extractUrlsFromText, normalizeHost, normalizeLinkUrl } from './link-candidate-url'
+import { LINK_COPY_MAX_CANDIDATES } from './link-copies.constants'
+import type { LinkCopySource } from './link-copy-request'
 
 const FILE_EXTENSIONS = new Set([
   'pdf',
@@ -25,8 +27,9 @@ interface LinkCandidateHosts {
 }
 
 export function extractFileCandidates(
-  post: { externalUrl?: string | null; description?: string | null },
+  post: LinkCopySource,
   hosts: LinkCandidateHosts,
+  limit = LINK_COPY_MAX_CANDIDATES,
 ): string[] {
   const raw = [post.externalUrl ?? '', ...extractUrlsFromText(post.description)]
   const ignoredHosts = new Set([...hosts.appHosts, ...hosts.storageHosts].map(normalizeHost))
@@ -48,7 +51,7 @@ export function extractFileCandidates(
     if (seen.has(normalized)) continue
     seen.add(normalized)
     candidates.push(normalized)
-    if (candidates.length === 3) break
+    if (candidates.length === limit) break
   }
   return candidates
 }

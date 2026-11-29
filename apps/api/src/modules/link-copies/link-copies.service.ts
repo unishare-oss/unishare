@@ -4,6 +4,7 @@ import { InjectQueue } from '@nestjs/bullmq'
 import { Queue } from 'bullmq'
 import { ConfigService } from '@nestjs/config'
 import type { Prisma } from '@/generated/prisma/client'
+import { FileReleaseService } from '@/modules/files/file-release.service'
 import { LinkCopyStatus } from '@/generated/prisma/enums'
 import { LinkCopyReason } from '@/modules/link-preview/link-fetch-error'
 import { LinkCopiesRepository } from './link-copies.repository'
@@ -12,36 +13,77 @@ import { LinkCopyBucketUsageService } from './link-copy-bucket-usage.service'
 import {
   LINK_COPY_DAILY_MAX_ATTEMPTS,
   LINK_COPY_DAILY_MAX_BYTES,
+  LINK_COPY_MAX_CANDIDATES,
   LINK_COPY_MAX_WAITING,
   LINK_COPY_QUEUE,
   LINK_COPY_STUDENT_MAX_ATTEMPTS,
   LINK_COPY_STUDENT_MAX_BYTES,
   LINK_COPY_STUDENT_WINDOW_MS,
   POST_CREATED_LINK_COPY_EVENT,
+  POST_UPDATED_LINK_COPY_EVENT,
 } from './link-copies.constants'
-import type { LinkCopyRequest } from './link-copy-request'
+import type { LinkCopyRequest, LinkCopySource } from './link-copy-request'
 
 @Injectable()
 export class LinkCopiesService {
   private readonly logger = new Logger(LinkCopiesService.name)
+  private readonly candidateHosts: Parameters<typeof extractFileCandidates>[1]
+
   constructor(
     private readonly repository: LinkCopiesRepository,
-    private readonly config: ConfigService,
+    config: ConfigService,
     @InjectQueue(LINK_COPY_QUEUE) private readonly queue: Queue,
     private readonly bucketUsage: LinkCopyBucketUsageService,
-  ) {}
+    private readonly fileRelease: FileReleaseService,
+  ) {
+    this.candidateHosts = {
+      appHosts: [config.get<string>('FRONTEND_URL', '')],
+      storageHosts: [config.get<string>('STORAGE_PUBLIC_URL', '')],
+    }
+  }
 
-  async requestFor(post: LinkCopyRequest) {
-    const urls = extractFileCandidates(post, {
-      appHosts: [this.config.get<string>('FRONTEND_URL', '')],
-      storageHosts: [this.config.get<string>('STORAGE_PUBLIC_URL', '')],
-    })
+  requestFor(post: LinkCopyRequest) {
+    return this.requestCandidates(post, this.candidates(post))
+  }
+
+  async syncOnEdit(
+    post: Pick<LinkCopyRequest, 'id' | 'authorId'>,
+    before: LinkCopySource,
+    after: LinkCopySource,
+  ) {
+    const previous = new Set(this.candidates(before, Infinity))
+    const current = new Set(this.candidates(after, Infinity))
+    const added = [...current].filter((url) => !previous.has(url))
+    const removed = [...previous].filter((url) => !current.has(url))
+
+    try {
+      if (removed.length) await this.removeCopies(post.id, removed)
+    } finally {
+      await this.requestCandidates(post, added)
+    }
+  }
+
+  private async removeCopies(postId: string, urls: string[]) {
+    for (const { id } of await this.repository.findForUrls(postId, urls)) {
+      await this.repository.cancelIfQueued(id)
+      const copy = await this.repository.findAttachment(id)
+      if (copy?.fileId) await this.fileRelease.releaseFile(copy.fileId)
+    }
+  }
+
+  private candidates(source: LinkCopySource, limit?: number) {
+    return extractFileCandidates(source, this.candidateHosts, limit)
+  }
+
+  private async requestCandidates(post: Pick<LinkCopyRequest, 'id' | 'authorId'>, urls: string[]) {
     if (!urls.length) return []
 
     const bucketAllowsCopy = await this.bucketUsage.allowsCopy()
     const waiting = bucketAllowsCopy ? await this.queue.getWaitingCount() : 0
     const copies = await this.repository.withAdmissionLock(async (tx) => {
-      const candidates = await this.repository.newUrls(tx, post.id, urls)
+      const remaining = LINK_COPY_MAX_CANDIDATES - (await this.repository.countForPost(tx, post.id))
+      if (remaining <= 0) return []
+      const candidates = (await this.repository.newUrls(tx, post.id, urls)).slice(0, remaining)
       if (!candidates.length) return []
       // Use the same timestamp for the allowance windows and rows, even after waiting on a lock.
       const requestedAt = new Date()
@@ -98,6 +140,19 @@ export class LinkCopiesService {
       await this.requestFor(post)
     } catch (error) {
       this.logger.warn(`Link copy request failed for post ${post.id}: ${(error as Error).message}`)
+    }
+  }
+
+  @OnEvent(POST_UPDATED_LINK_COPY_EVENT)
+  async syncForUpdatedPost(
+    post: Pick<LinkCopyRequest, 'id' | 'authorId'>,
+    before: LinkCopySource,
+    after: LinkCopySource,
+  ) {
+    try {
+      await this.syncOnEdit(post, before, after)
+    } catch (error) {
+      this.logger.warn(`Link copy sync failed for post ${post.id}: ${(error as Error).message}`)
     }
   }
 }

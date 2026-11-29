@@ -13,6 +13,7 @@ import {
   PostType,
   Prisma,
   UserRole,
+  LinkCopyStatus,
 } from '@/generated/prisma/client'
 import { PrismaService } from '@/prisma/prisma.service'
 import { PostsService } from './posts.service'
@@ -25,7 +26,10 @@ import { EmbeddingService } from '../ai/embedding/embedding.service'
 import { AuditService } from '../audit/audit.service'
 import { UniversityScope } from '@/common/university-scope'
 import { EventEmitter2 } from '@nestjs/event-emitter'
-import { POST_CREATED_LINK_COPY_EVENT } from '../link-copies/link-copies.constants'
+import {
+  POST_CREATED_LINK_COPY_EVENT,
+  POST_UPDATED_LINK_COPY_EVENT,
+} from '../link-copies/link-copies.constants'
 
 const PDF = 'application/pdf'
 const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
@@ -60,7 +64,7 @@ describe('PostsService', () => {
     generateAndStoreSuggestions: jest.Mock
     summarizePost: jest.Mock
   }
-  let eventEmitterMock: { emit: jest.Mock }
+  let eventEmitterMock: { emit: jest.Mock; emitAsync: jest.Mock }
 
   beforeEach(async () => {
     prismaMock = {
@@ -94,7 +98,7 @@ describe('PostsService', () => {
     }
     notificationsMock = { notifyPostStatus: jest.fn(), notifyFollowersNewPost: jest.fn() }
     followsMock = { getFollowers: jest.fn().mockResolvedValue([]) }
-    eventEmitterMock = { emit: jest.fn() }
+    eventEmitterMock = { emit: jest.fn(), emitAsync: jest.fn().mockResolvedValue([]) }
     tagsMock = { findOrCreate: jest.fn().mockResolvedValue({ id: 'tag-1' }) }
 
     const module: TestingModule = await Test.createTestingModule({
@@ -302,12 +306,68 @@ describe('PostsService', () => {
     )
   })
 
+  describe('findOne link copies', () => {
+    it('hides released copies and copies whose link left the post', async () => {
+      const url = 'https://example.com/live.pdf'
+      const live = { id: 'live', url, status: LinkCopyStatus.FAILED, fileId: null }
+      repoMock.findInScope.mockResolvedValue({
+        id: 'p1',
+        externalUrl: null,
+        description: `${url}?utm_source=share`,
+        linkCopies: [
+          live,
+          { id: 'released', url, status: LinkCopyStatus.COPIED, fileId: null },
+          { id: 'removed', url: 'https://example.com/removed.pdf', status: 'FAILED', fileId: null },
+        ],
+      })
+
+      await expect(service.findOne('p1', ALL)).resolves.toMatchObject({ linkCopies: [live] })
+    })
+  })
+
   describe('update', () => {
+    it('publishes the old and saved URLs after the owner edits a link', async () => {
+      const before = { description: 'Notes', externalUrl: 'https://example.com/old.pdf' }
+      const after = { ...before, externalUrl: null }
+      const post = { id: 'post-1', type: PostType.NOTE, isOwner: true }
+      repoMock.findInScope.mockResolvedValue({ ...post, ...before })
+      repoMock.update.mockResolvedValue({ post: { ...post, ...after }, authorId: 'user-1' })
+
+      await service.update(post.id, { externalUrl: '' }, 'user-1', ALL)
+
+      expect(eventEmitterMock.emitAsync).toHaveBeenCalledWith(
+        POST_UPDATED_LINK_COPY_EVENT,
+        { id: post.id, authorId: 'user-1' },
+        before,
+        after,
+      )
+    })
+
+    it('emits no link-copy event when the link and description are unchanged', async () => {
+      const same = { description: 'Notes', externalUrl: 'https://example.com/a.pdf' }
+      const post = { id: 'post-1', type: PostType.NOTE, isOwner: true }
+      repoMock.findInScope.mockResolvedValue({ ...post, ...same })
+      repoMock.update.mockResolvedValue({ post: { ...post, ...same }, authorId: 'user-1' })
+
+      await service.update(post.id, { title: 'New title' }, 'user-1', ALL)
+
+      expect(eventEmitterMock.emitAsync).not.toHaveBeenCalled()
+    })
+
+    it('still refuses a non-owner, even an admin', async () => {
+      repoMock.findInScope.mockResolvedValue({ id: 'post-1', type: PostType.NOTE, isOwner: false })
+
+      await expect(service.update('post-1', { title: 'x' }, 'admin', ALL)).rejects.toThrow(
+        'You do not own this post',
+      )
+      expect(repoMock.update).not.toHaveBeenCalled()
+    })
+
     it('stamps editedAt when the owner edits the post', async () => {
       const post = { id: 'post-1', type: PostType.NOTE, isOwner: true }
       repoMock.findInScope.mockResolvedValue(post)
       repoMock.findById.mockResolvedValue(post)
-      repoMock.update.mockResolvedValue(post)
+      repoMock.update.mockResolvedValue({ post, authorId: 'user-1' })
 
       await service.update('post-1', { title: 'New title' }, 'user-1', ALL)
 

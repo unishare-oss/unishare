@@ -12,6 +12,7 @@ import { UniversityScope } from '@/common/university-scope'
 import { AiSummaryService } from '@/modules/ai-summary/ai-summary.service'
 import { IngestionService } from '@/modules/ai/ingestion/ingestion.service'
 import { FilesRepository } from './files.repository'
+import { FileReleaseService } from './file-release.service'
 import { ConfirmFileUploadDto } from './dto/confirm-file-upload.dto'
 import { PendingUploadsService } from '@/modules/storage/pending-uploads.service'
 
@@ -26,6 +27,7 @@ export class FilesService {
     private readonly aiSummaryService: AiSummaryService,
     private readonly ingestionService: IngestionService,
     private readonly pendingUploads: PendingUploadsService,
+    private readonly fileRelease: FileReleaseService,
   ) {}
 
   async confirmUpload(
@@ -130,7 +132,6 @@ export class FilesService {
     const isAdmin = userRole === UserRole.ADMIN
     if (!isOwner && !isAdmin) throw new ForbiddenException('You do not own this file')
 
-    await this.storageService.deleteFile(file.key)
-    return this.filesRepository.delete(fileId)
+    return this.fileRelease.releaseFile(fileId)
   }
 }

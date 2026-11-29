@@ -3,7 +3,13 @@
 import { use, useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
+import { useQueryClient } from '@tanstack/react-query'
 import {
+  getPostsControllerFindAllQueryKey,
+  getPostsControllerFindByShortCodeQueryKey,
+  getPostsControllerFindOneQueryKey,
+  getPostsControllerGetAiIndexStatusQueryKey,
+  getPostsControllerGetSavedPostsQueryKey,
   usePostsControllerFindOne,
   usePostsControllerRemove,
 } from '@/src/lib/api/generated/posts/posts'
@@ -20,12 +26,14 @@ import { RelatedPosts } from '@/components/post-detail/related-posts'
 import { PostSummary } from '@/components/post-detail/post-summary'
 import { PostAiChat } from '@/components/post-detail/post-ai-chat'
 import { Skeleton } from '@/components/ui/skeleton'
+import { ConfirmDialog } from '@/components/shared/confirm-dialog'
 import { useFilesControllerRemove } from '@/src/lib/api/generated/files/files'
 
 export default function PostDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params)
   const router = useRouter()
   const { isAuthenticated } = useAuth()
+  const queryClient = useQueryClient()
   const { data: post } = usePostsControllerFindOne(id, {
     query: {
       select: (r) => r.data,
@@ -38,13 +46,37 @@ export default function PostDetailPage({ params }: { params: Promise<{ id: strin
   })
   const markRead = useUIStore((s) => s.markRead)
   const [isDeleting, setIsDeleting] = useState(false)
+  const [copyToRemove, setCopyToRemove] = useState<string | null>(null)
 
-  const { mutateAsync: removeFile } = useFilesControllerRemove()
+  const { mutateAsync: removeFile, isPending: isRemovingFile } = useFilesControllerRemove()
   const { mutateAsync: removePost } = usePostsControllerRemove()
 
   useEffect(() => {
     if (post) markRead(post.id)
   }, [post, markRead])
+
+  async function handleRemoveCopy() {
+    if (!copyToRemove || !post) return
+    try {
+      await removeFile({ postId: id, fileId: copyToRemove })
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: getPostsControllerFindOneQueryKey(id) }),
+        queryClient.invalidateQueries({
+          queryKey: getPostsControllerFindByShortCodeQueryKey(post.shortCode),
+        }),
+        queryClient.invalidateQueries({
+          queryKey: getPostsControllerGetAiIndexStatusQueryKey(id),
+        }),
+        queryClient.invalidateQueries({ queryKey: getPostsControllerFindAllQueryKey() }),
+        queryClient.invalidateQueries({ queryKey: getPostsControllerGetSavedPostsQueryKey() }),
+      ])
+      setCopyToRemove(null)
+      toast.success('Link copy removed')
+    } catch {
+      setCopyToRemove(null)
+      toast.error('Could not remove link copy')
+    }
+  }
 
   async function handleDeletePost() {
     if (!post || isDeleting) return
@@ -120,7 +152,11 @@ export default function PostDetailPage({ params }: { params: Promise<{ id: strin
             className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-[18px] rounded-[var(--r)] border border-line bg-surface p-[clamp(20px,4.2vw,48px)] font-read text-[17.5px] leading-[1.72] text-ink max-[560px]:text-[17px]"
           >
             <PostSummary post={post} />
-            <PostFiles post={post} />
+            <PostFiles
+              post={post}
+              onRemoveCopy={setCopyToRemove}
+              isRemovingCopy={isRemovingFile || isDeleting}
+            />
           </div>
         </article>
         {/* Members only: guests are read-only and the API refuses them. */}
@@ -129,6 +165,15 @@ export default function PostDetailPage({ params }: { params: Promise<{ id: strin
           <CommentSection postId={post.id} postAuthorId={post.author?.id ?? null} />
         </div>
       </PageRail>
+      <ConfirmDialog
+        open={copyToRemove !== null}
+        onOpenChange={(open) => !open && setCopyToRemove(null)}
+        title="Remove link copy?"
+        description="The copied file is deleted from this post. The link stays, and it will not be copied again."
+        confirmLabel="Remove copy"
+        onConfirm={handleRemoveCopy}
+        isPending={isRemovingFile}
+      />
     </>
   )
 }

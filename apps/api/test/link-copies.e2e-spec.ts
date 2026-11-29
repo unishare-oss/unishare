@@ -6,6 +6,7 @@ import { LinkCopiesRepository } from '@/modules/link-copies/link-copies.reposito
 import { LinkCopiesService } from '@/modules/link-copies/link-copies.service'
 import { LINK_COPY_QUEUE } from '@/modules/link-copies/link-copies.constants'
 import { LinkCopyBucketUsageService } from '@/modules/link-copies/link-copy-bucket-usage.service'
+import { FileReleaseService } from '@/modules/files/file-release.service'
 import { PrismaModule } from '@/prisma/prisma.module'
 import { PrismaService } from '@/prisma/prisma.service'
 
@@ -38,6 +39,7 @@ describeDb('Link copy admission (e2e)', () => {
         LinkCopiesRepository,
         { provide: ConfigService, useValue: new ConfigService() },
         { provide: LINK_COPY_QUEUE, useValue: queue },
+        { provide: FileReleaseService, useValue: { releaseFile: jest.fn() } },
         {
           provide: LinkCopyBucketUsageService,
           useValue: { allowsCopy: async () => true },
