@@ -112,6 +112,21 @@ describe('useToggleSavedPost', () => {
     expect(result.current.isSaved).toBe(false)
   })
 
+  it('goes back to the confirmed state, not the stale data, when a later change fails', async () => {
+    const client = new QueryClient()
+    vi.spyOn(client, 'invalidateQueries').mockResolvedValue(undefined)
+    const { result } = setup(client)
+
+    act(() => result.current.toggle())
+    await act(async () => callbacks(mocks.save).onSuccess())
+    act(() => result.current.toggle())
+    act(() => callbacks(mocks.unsave).onError())
+
+    // The data still says not saved; the server said saved, and the removal did not happen.
+    expect(result.current).toMatchObject({ isSaved: true, pending: false })
+    expect(mocks.toastError).toHaveBeenCalledWith('Could not remove from saved')
+  })
+
   it('keeps a guest’s saves in local storage, with no request', () => {
     mocks.isAuthenticated = false
     const { result } = setup()

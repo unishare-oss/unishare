@@ -68,6 +68,8 @@ export function useToggleSavedPost(post: ApiPost) {
     if (inFlight.current) return
 
     const next = !isSaved
+    // What was showing before this change, confirmed or not, is what a failure goes back to.
+    const previous = optimistic
     inFlight.current = true
     setPending(true)
     setOptimistic(next)
@@ -81,7 +83,7 @@ export function useToggleSavedPost(post: ApiPost) {
           refresh().finally(release)
         },
         onError: () => {
-          setOptimistic(null)
+          setOptimistic(previous)
           release()
           toast.error(next ? 'Could not save post' : 'Could not remove from saved')
         },
