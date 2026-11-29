@@ -102,6 +102,34 @@ describe('ExamsService', () => {
   })
 
   describe('bulkCreate', () => {
+    it('allows admins to publish exams while validating courses in the admin scope', async () => {
+      const rows = [{ courseId: 'c1', title: 'Final exam', startsAt: '2026-11-25T02:00:00.000Z' }]
+      const exams = [{ id: 'e1', startsAt: new Date(rows[0].startsAt), course: { code: 'CS101' } }]
+      coursesService.findIdsInScope.mockResolvedValue(['c1'])
+      repo.findByCourseAndStart.mockResolvedValue([])
+      repo.bulkCreate.mockResolvedValue(exams)
+      jest.spyOn(service, 'remindIfDue').mockResolvedValue()
+
+      await expect(service.bulkCreate(rows, 'admin-1', ADMIN)).resolves.toEqual({
+        created: exams,
+        skipped: [],
+      })
+
+      expect(coursesService.findIdsInScope).toHaveBeenCalledWith(['c1'], ADMIN)
+      expect(repo.bulkCreate).toHaveBeenCalledWith(rows, 'admin-1')
+    })
+
+    it('rejects a none scope without creating any rows', async () => {
+      const noScope: UniversityScope = { kind: 'none' }
+      const rows = [{ courseId: 'c1', title: 'Final exam', startsAt: '2026-11-25T02:00:00.000Z' }]
+
+      await expect(service.bulkCreate(rows, 'user-1', noScope)).rejects.toThrow(
+        'A university scope is required to publish exams',
+      )
+      expect(coursesService.findIdsInScope).not.toHaveBeenCalled()
+      expect(repo.bulkCreate).not.toHaveBeenCalled()
+    })
+
     it('returns empty results without querying courses or repositories for no rows', async () => {
       await expect(service.bulkCreate([], 'moderator-1', U1)).resolves.toEqual({
         created: [],

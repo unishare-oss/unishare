@@ -50,7 +50,7 @@ export class ExamsService {
   }
 
   async bulkCreate(rows: CreateExamDto[], createdBy: string, scope: UniversityScope) {
-    if (scope.kind !== 'university') {
+    if (scope.kind === 'none') {
       throw new BadRequestException('A university scope is required to publish exams')
     }
     if (rows.length === 0) return { created: [], skipped: [] }
