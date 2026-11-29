@@ -1,3 +1,13 @@
+# [0.42.0](https://github.com/unishare-oss/unishare/compare/v0.41.0...v0.42.0) (2026-11-29)
+
+### Bug Fixes
+
+- **api:** bound link preview cache commands and check entries fully ([4fde20b](https://github.com/unishare-oss/unishare/commit/4fde20b91cfa8fcc6df0a185dde55f432e444c42))
+
+### Features
+
+- **api:** cache link previews in Redis for a day ([d05cf3f](https://github.com/unishare-oss/unishare/commit/d05cf3f8e962c9c8e24b33c657c4c60cd65c9091))
+
 # [0.41.0](https://github.com/unishare-oss/unishare/compare/v0.40.0...v0.41.0) (2026-11-29)
 
 ### Bug Fixes
