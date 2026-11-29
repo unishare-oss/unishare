@@ -291,6 +291,19 @@ export class StorageService implements OnModuleInit {
     return { key, publicUrl: this.getPublicUrl(key) }
   }
 
+  /** Stores a server-fetched object at the caller's stable, validated key. */
+  async putObject(key: string, buffer: Buffer, contentType: string): Promise<void> {
+    this.assertSafeKey(key)
+    await this.s3Client.send(
+      new PutObjectCommand({
+        Bucket: this.bucket,
+        Key: key,
+        Body: buffer,
+        ContentType: contentType,
+      }),
+    )
+  }
+
   /**
    * Turns a stored `publicUrl` (built by getPublicUrl, e.g. on a chat message or
    * room avatar) into a fresh presigned GET so the browser can actually load it —

@@ -7,6 +7,7 @@ import {
   usePostsControllerFindOne,
   usePostsControllerRemove,
 } from '@/src/lib/api/generated/posts/posts'
+import { LinkCopyStatus } from '@/src/lib/api/generated/unishareAPI.schemas'
 import { useUIStore } from '@/lib/store'
 import { useAuth } from '@/contexts/auth-context'
 import { PageRail } from '@/components/page-rail'
@@ -25,7 +26,16 @@ export default function PostDetailPage({ params }: { params: Promise<{ id: strin
   const { id } = use(params)
   const router = useRouter()
   const { isAuthenticated } = useAuth()
-  const { data: post } = usePostsControllerFindOne(id, { query: { select: (r) => r.data } })
+  const { data: post } = usePostsControllerFindOne(id, {
+    query: {
+      select: (r) => r.data,
+      // Query state holds the raw response envelope; select only shapes observer data.
+      refetchInterval: (query) =>
+        query.state.data?.data.linkCopies.some((copy) => copy.status === LinkCopyStatus.QUEUED)
+          ? 5000
+          : false,
+    },
+  })
   const markRead = useUIStore((s) => s.markRead)
   const [isDeleting, setIsDeleting] = useState(false)
 

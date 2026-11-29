@@ -13,9 +13,14 @@ vi.mock('@/components/posts/post-link-preview', () => ({
 }))
 
 const post = (description: string) =>
-  ({ id: 'p1', description, externalUrl: null, files: [] }) as unknown as Parameters<
-    typeof PostFiles
-  >[0]['post']
+  ({
+    id: 'p1',
+    description,
+    externalUrl: null,
+    files: [],
+    linkCopies: [],
+    isOwner: false,
+  }) as unknown as Parameters<typeof PostFiles>[0]['post']
 
 describe('PostFiles description', () => {
   it('turns bare URLs into links', () => {
@@ -68,5 +73,85 @@ describe('PostFiles attachments', () => {
     } as unknown as Parameters<typeof PostFiles>[0]['post']
     render(<PostFiles post={withFile} />)
     expect(screen.getByText('Attachments')).toBeInTheDocument()
+  })
+
+  it('shows a calm status while any link copy is queued', () => {
+    render(
+      <PostFiles
+        post={
+          {
+            ...post('desc'),
+            linkCopies: [
+              {
+                id: 'c1',
+                url: 'https://files.example/a.pdf',
+                status: 'QUEUED',
+                createdAt: '2026-11-03T00:00:00Z',
+              },
+            ],
+          } as never
+        }
+      />,
+    )
+    expect(screen.getByRole('status')).toHaveTextContent('Copying file from link…')
+  })
+
+  it('shows the copied-from date under a copied file', () => {
+    const withFile = {
+      ...post('desc'),
+      files: [
+        {
+          id: 'f1',
+          name: 'a.pdf',
+          mimeType: 'application/pdf',
+          size: 10,
+          downloads: 0,
+          copiedFromUrl: 'https://files.example/a.pdf',
+          copiedAt: '2026-11-03T12:00:00.000Z',
+        },
+      ],
+    } as unknown as Parameters<typeof PostFiles>[0]['post']
+    render(<PostFiles post={withFile} />)
+    expect(screen.getByText('a.pdf').parentElement).toHaveTextContent(
+      'Copied from the link on Nov 3, 2026',
+    )
+  })
+
+  it.each([
+    ['blocked', 'This link can’t be copied'],
+    ['unreachable', 'The site didn’t respond'],
+    ['timeout', 'The site didn’t respond'],
+    ['too_large', 'Over 25 MB'],
+    ['wrong_type', 'Not a file we can copy'],
+    ['not_a_file', 'Not a file we can copy'],
+    ['needs_sign_in', 'This link needs sign-in'],
+    ['couldnt_export', 'Couldn’t export this file'],
+    ['daily_limit', 'Daily limit reached'],
+  ])('shows the %s failure reason only to the poster', (reason, message) => {
+    const failedPost = (isOwner: boolean) =>
+      ({
+        ...post('desc'),
+        isOwner,
+        linkCopies: [
+          {
+            id: 'c1',
+            url: 'https://files.example/a.pdf',
+            status: 'FAILED',
+            reason,
+            createdAt: '2026-11-03T00:00:00Z',
+          },
+        ],
+      }) as never
+
+    const { unmount } = render(<PostFiles post={failedPost(false)} />)
+    expect(screen.getByRole('link', { name: 'https://files.example/a.pdf' })).toHaveAttribute(
+      'href',
+      'https://files.example/a.pdf',
+    )
+    expect(screen.queryByText(message)).not.toBeInTheDocument()
+    unmount()
+
+    render(<PostFiles post={failedPost(true)} />)
+    expect(screen.getByText(message)).toBeInTheDocument()
   })
 })

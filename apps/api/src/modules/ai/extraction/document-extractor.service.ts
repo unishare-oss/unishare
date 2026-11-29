@@ -11,6 +11,7 @@ import { ConfigService } from '@nestjs/config'
 import { GetObjectCommand, S3Client } from '@aws-sdk/client-s3'
 import mammoth from 'mammoth'
 import { PDFParse } from 'pdf-parse'
+import { assertSafeZipArchive } from './archive-guard'
 
 export const SUPPORTED_MIME_TYPES = [
   'application/pdf',
@@ -90,6 +91,7 @@ export class DocumentExtractorService {
       }
     }
 
+    assertSafeZipArchive(buffer)
     const result = await mammoth.extractRawText({ buffer })
     return {
       pages: [{ num: 1, text: stripUnstorableChars(result.value) }],
@@ -114,6 +116,7 @@ export class DocumentExtractorService {
       const result = await parser.getText({ first: 3 })
       text = result.pages.map((page) => stripUnstorableChars(page.text).trim()).join('\n\n')
     } else {
+      assertSafeZipArchive(buffer)
       const result = await mammoth.extractRawText({ buffer })
       text = stripUnstorableChars(result.value)
     }

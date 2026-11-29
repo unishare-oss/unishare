@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
+import { format } from 'date-fns'
 import Prism from 'prismjs'
 import 'prismjs/components/prism-bash'
 import 'prismjs/components/prism-go'
@@ -30,6 +31,11 @@ import {
   Plus,
 } from 'lucide-react'
 import type { ApiPostDetail } from '@/lib/api-types'
+import {
+  LinkCopyReason,
+  LinkCopyStatus,
+  type LinkCopyReason as LinkCopyReasonType,
+} from '@/src/lib/api/generated/unishareAPI.schemas'
 
 import {
   filesControllerGetDownloadUrl,
@@ -49,6 +55,19 @@ export function linkifyBareUrls(text: string) {
 }
 
 const MAX_TEXT_PREVIEW_BYTES = 200 * 1024 // 200KB
+
+const LINK_COPY_FAILURE_MESSAGES: Record<LinkCopyReasonType, string> = {
+  [LinkCopyReason.blocked]: 'This link can’t be copied',
+  [LinkCopyReason.unreachable]: 'The site didn’t respond',
+  [LinkCopyReason.redirects]: 'This link can’t be copied',
+  [LinkCopyReason.too_large]: 'Over 25 MB',
+  [LinkCopyReason.timeout]: 'The site didn’t respond',
+  [LinkCopyReason.wrong_type]: 'Not a file we can copy',
+  [LinkCopyReason.not_a_file]: 'Not a file we can copy',
+  [LinkCopyReason.needs_sign_in]: 'This link needs sign-in',
+  [LinkCopyReason.couldnt_export]: 'Couldn’t export this file',
+  [LinkCopyReason.daily_limit]: 'Daily limit reached',
+}
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`
@@ -288,6 +307,9 @@ export function PostFiles({ post }: PostFilesProps) {
   }
 
   const descriptionLink = firstLink(post.description)
+  const queuedLinkCopies = post.linkCopies?.some((copy) => copy.status === LinkCopyStatus.QUEUED)
+  const failedLinkCopies =
+    post.linkCopies?.filter((copy) => copy.status === LinkCopyStatus.FAILED) ?? []
 
   return (
     <>
@@ -317,6 +339,31 @@ export function PostFiles({ post }: PostFilesProps) {
           )}
         </section>
       )}
+
+      {queuedLinkCopies && (
+        <p
+          role="status"
+          className="rounded-[6px] border border-line px-4 py-2 font-body text-xs text-text-muted"
+        >
+          Copying file from link…
+        </p>
+      )}
+
+      {failedLinkCopies.map((copy) => (
+        <div key={copy.id} className="flex flex-col gap-0.5 font-body text-sm">
+          <a
+            href={copy.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="break-all text-sky hover:underline"
+          >
+            {copy.url}
+          </a>
+          {post.isOwner && copy.reason && (
+            <p className="text-xs text-text-muted">{LINK_COPY_FAILURE_MESSAGES[copy.reason]}</p>
+          )}
+        </div>
+      ))}
 
       {previewFile && (
         <section className="border-t border-line pt-[18px] font-body text-base leading-normal animate-in fade-in slide-in-from-top-4 duration-300">
@@ -450,59 +497,68 @@ export function PostFiles({ post }: PostFilesProps) {
             Attachments
           </h2>
           <div className="flex flex-col gap-2">
-            {files.map((file) => (
-              <div
-                key={file.id}
-                className={`flex items-center gap-3 border rounded-[6px] px-4 py-3 transition-colors duration-200 ${
-                  previewFile?.id === file.id ? 'border-brand/30 bg-brand/5' : 'border-border'
-                }`}
-              >
-                {fileIcon(file.mimeType)}
-                <div className="flex-1 min-w-0">
-                  <p className="text-sm font-medium text-foreground truncate">{file.name}</p>
-                </div>
-                <span className="font-mono text-xs text-text-muted shrink-0">
-                  {formatBytes(file.size)}
-                </span>
-                {(downloadCounts[file.id] ?? 0) > 0 && (
-                  <span className="hidden sm:inline-flex items-center gap-1 font-mono text-xs text-text-muted shrink-0">
-                    <Download className="size-3" strokeWidth={1.5} />
-                    {downloadCounts[file.id]}
+            {files.map((file) => {
+              const { copiedAt } = file
+              return (
+                <div
+                  key={file.id}
+                  className={`flex items-center gap-3 border rounded-[6px] px-4 py-3 transition-colors duration-200 ${
+                    previewFile?.id === file.id ? 'border-brand/30 bg-brand/5' : 'border-border'
+                  }`}
+                >
+                  {fileIcon(file.mimeType)}
+                  <div className="flex-1 min-w-0">
+                    <p className="text-sm font-medium text-foreground truncate">{file.name}</p>
+                    {file.copiedFromUrl && copiedAt && (
+                      <p className="mt-0.5 text-xs text-text-muted">
+                        Copied from the link on{' '}
+                        <time dateTime={copiedAt}>{format(new Date(copiedAt), 'PP')}</time>
+                      </p>
+                    )}
+                  </div>
+                  <span className="font-mono text-xs text-text-muted shrink-0">
+                    {formatBytes(file.size)}
                   </span>
-                )}
-                <div className="flex items-center gap-1">
-                  {isPreviewable(file.mimeType) && (
+                  {(downloadCounts[file.id] ?? 0) > 0 && (
+                    <span className="hidden sm:inline-flex items-center gap-1 font-mono text-xs text-text-muted shrink-0">
+                      <Download className="size-3" strokeWidth={1.5} />
+                      {downloadCounts[file.id]}
+                    </span>
+                  )}
+                  <div className="flex items-center gap-1">
+                    {isPreviewable(file.mimeType) && (
+                      <Button
+                        variant="ghost"
+                        size="icon-xs"
+                        onClick={() => handlePreview(file)}
+                        className={`shrink-0 ${
+                          previewFile?.id === file.id ? 'bg-brand text-on-brand' : 'text-text-muted'
+                        }`}
+                        disabled={loadingPreviewId === file.id}
+                        aria-label={`Preview ${file.name}`}
+                      >
+                        {loadingPreviewId === file.id ? (
+                          <div className="size-4 animate-spin rounded-full border-2 border-current border-t-transparent" />
+                        ) : (
+                          <Eye className="size-4" strokeWidth={1.5} />
+                        )}
+                      </Button>
+                    )}
                     <Button
                       variant="ghost"
                       size="icon-xs"
-                      onClick={() => handlePreview(file)}
-                      className={`shrink-0 ${
-                        previewFile?.id === file.id ? 'bg-brand text-on-brand' : 'text-text-muted'
-                      }`}
-                      disabled={loadingPreviewId === file.id}
-                      aria-label={`Preview ${file.name}`}
+                      onClick={() =>
+                        handleDownload(post.id, file.id, file.name, () => incrementCount(file.id))
+                      }
+                      className="shrink-0"
+                      aria-label={`Download ${file.name}`}
                     >
-                      {loadingPreviewId === file.id ? (
-                        <div className="size-4 animate-spin rounded-full border-2 border-current border-t-transparent" />
-                      ) : (
-                        <Eye className="size-4" strokeWidth={1.5} />
-                      )}
+                      <Download className="size-4 text-text-muted" strokeWidth={1.5} />
                     </Button>
-                  )}
-                  <Button
-                    variant="ghost"
-                    size="icon-xs"
-                    onClick={() =>
-                      handleDownload(post.id, file.id, file.name, () => incrementCount(file.id))
-                    }
-                    className="shrink-0"
-                    aria-label={`Download ${file.name}`}
-                  >
-                    <Download className="size-4 text-text-muted" strokeWidth={1.5} />
-                  </Button>
+                  </div>
                 </div>
-              </div>
-            ))}
+              )
+            })}
           </div>
         </section>
       )}

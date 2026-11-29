@@ -64,6 +64,15 @@ export class FilesService {
       await this.postsService.clearSummary(postId)
     }
 
+    this.afterAttach(file, post)
+
+    const { postId: _postId, ...rest } = file
+    return rest
+  }
+
+  /** Shared post-attachment pipeline for uploads and link copies. */
+  afterAttach(file: { id: string; postId?: string }, post: { id: string; status: string }) {
+    const postId = post.id
     // Ingest first, THEN summarise — not both at once.
     //
     // Dispatching them together meant the same S3 object was downloaded and parsed twice
@@ -93,9 +102,6 @@ export class FilesService {
     // pipeline, which takes ~90s for a long document. It reads only the first supported file,
     // so this is one extra extraction rather than one per file.
     void this.aiSummaryService.screenContent(postId)
-
-    const { postId: _postId, ...rest } = file
-    return rest
   }
 
   async getDownloadUrl(postId: string, fileId: string, scope: UniversityScope) {

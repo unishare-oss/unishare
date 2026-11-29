@@ -21,4 +21,10 @@ export class FileEntity {
 
   @ApiProperty()
   downloads: number
+
+  @ApiProperty({ required: false, nullable: true })
+  copiedFromUrl?: string | null
+
+  @ApiProperty({ required: false, nullable: true })
+  copiedAt?: Date | null
 }

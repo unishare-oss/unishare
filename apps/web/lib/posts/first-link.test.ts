@@ -1,7 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import { firstLink, linkHost, plainExcerpt } from './first-link'
+import linkCandidateCases from '@fixtures/link-candidate-cases.json'
 
 describe('firstLink', () => {
+  it.each(linkCandidateCases)(
+    'matches shared link case: $name',
+    ({ description, expectedFirstLink }) => {
+      expect(firstLink(description)).toBe(expectedFirstLink)
+    },
+  )
+
   it.each([
     ['a bare link', 'Try https://visualgo.net/en/heap today', 'https://visualgo.net/en/heap'],
     ['the first of two', 'https://a.test/1 and https://b.test/2', 'https://a.test/1'],

@@ -90,6 +90,17 @@ describe('DocumentExtractorService', () => {
       expect(doc.pages[0].text).toContain('DOCX CONTENT DELTA')
       expect(doc.hasPageNumbers).toBe(false)
     })
+
+    it('rejects a broken ZIP before Mammoth is called', async () => {
+      const mammothExtract = jest.spyOn(mammoth, 'extractRawText')
+      await expect(
+        service.extractFromBuffer(
+          Buffer.from([0x50, 0x4b, 0x03, 0x04, ...Buffer.from('broken')]),
+          'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        ),
+      ).rejects.toThrow('Invalid ZIP archive')
+      expect(mammothExtract).not.toHaveBeenCalled()
+    })
   })
 
   /**
@@ -178,7 +189,7 @@ describe('DocumentExtractorService', () => {
         .mockResolvedValue({ value: 'docx\u0000body', messages: [] } as never)
 
       const doc = await service.extractFromBuffer(
-        Buffer.from('x'),
+        readFileSync(join(FIXTURES, 'sample.docx')),
         'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
       )
 

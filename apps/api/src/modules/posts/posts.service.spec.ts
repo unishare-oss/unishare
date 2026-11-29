@@ -24,6 +24,8 @@ import { AiSummaryService } from '../ai-summary/ai-summary.service'
 import { EmbeddingService } from '../ai/embedding/embedding.service'
 import { AuditService } from '../audit/audit.service'
 import { UniversityScope } from '@/common/university-scope'
+import { EventEmitter2 } from '@nestjs/event-emitter'
+import { POST_CREATED_LINK_COPY_EVENT } from '../link-copies/link-copies.constants'
 
 const PDF = 'application/pdf'
 const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
@@ -47,6 +49,7 @@ describe('PostsService', () => {
   let service: PostsService
   let prismaMock: any
   let embeddingMock: { enabled: boolean }
+  let tagsMock: { findOrCreate: jest.Mock }
   let repoMock: any
   let notificationsMock: { notifyPostStatus: jest.Mock; notifyFollowersNewPost: jest.Mock }
   let followsMock: { getFollowers: jest.Mock }
@@ -57,10 +60,12 @@ describe('PostsService', () => {
     generateAndStoreSuggestions: jest.Mock
     summarizePost: jest.Mock
   }
+  let eventEmitterMock: { emit: jest.Mock }
 
   beforeEach(async () => {
     prismaMock = {
       post: { findFirst: jest.fn() },
+      $transaction: jest.fn(),
       $queryRaw: jest.fn(),
       postChunk: { count: jest.fn().mockResolvedValue(0) },
     }
@@ -89,6 +94,8 @@ describe('PostsService', () => {
     }
     notificationsMock = { notifyPostStatus: jest.fn(), notifyFollowersNewPost: jest.fn() }
     followsMock = { getFollowers: jest.fn().mockResolvedValue([]) }
+    eventEmitterMock = { emit: jest.fn() }
+    tagsMock = { findOrCreate: jest.fn().mockResolvedValue({ id: 'tag-1' }) }
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -96,11 +103,12 @@ describe('PostsService', () => {
         { provide: PostsRepository, useValue: repoMock },
         { provide: NotificationsService, useValue: notificationsMock },
         { provide: FollowsService, useValue: followsMock },
-        { provide: TagsService, useValue: {} },
+        { provide: TagsService, useValue: tagsMock },
         { provide: PrismaService, useValue: prismaMock },
         { provide: AiSummaryService, useValue: aiSummaryMock },
         { provide: EmbeddingService, useValue: embeddingMock },
         { provide: AuditService, useValue: { record: jest.fn() } },
+        { provide: EventEmitter2, useValue: eventEmitterMock },
       ],
     }).compile()
 
@@ -592,6 +600,36 @@ describe('PostsService', () => {
   })
 
   describe('create in scope', () => {
+    it('requests link copies only after post tags are applied', async () => {
+      const order: string[] = []
+      repoMock.findCourseDepartmentInScope = jest
+        .fn()
+        .mockResolvedValue({ id: 'c1', departmentId: 'd1' })
+      repoMock.create = jest.fn().mockResolvedValue({ id: 'p2' })
+      tagsMock.findOrCreate.mockImplementation(async () => {
+        order.push('tag')
+        return { id: 'tag-1' }
+      })
+      prismaMock.$transaction.mockImplementation(async (callback) =>
+        callback({
+          postTag: {
+            deleteMany: jest.fn(),
+            createMany: jest.fn().mockImplementation(async () => order.push('applied')),
+          },
+        }),
+      )
+      eventEmitterMock.emit.mockImplementation(() => order.push('event'))
+
+      await service.create(
+        { courseId: 'c1', title: 'T', type: PostType.NOTE, tags: ['math'] } as never,
+        'u1',
+        'd1',
+        U1,
+      )
+
+      expect(order).toEqual(['tag', 'applied', 'event'])
+    })
+
     it('passes summary metadata through the post creation path', async () => {
       const summarizedAt = new Date('2026-11-17T00:00:00.000Z')
       repoMock.findCourseDepartmentInScope = jest
@@ -610,6 +648,10 @@ describe('PostsService', () => {
       expect(repoMock.create).toHaveBeenCalledWith(
         expect.objectContaining({ summary: 'Client summary', summarizedAt }),
         { id: 'u1' },
+      )
+      expect(eventEmitterMock.emit).toHaveBeenCalledWith(
+        POST_CREATED_LINK_COPY_EVENT,
+        expect.objectContaining({ id: 'p2', authorId: 'u1' }),
       )
     })
 

@@ -37,6 +37,9 @@ import { SUPPORTED_MIME_TYPES } from '../ai/extraction/document-extractor.servic
 import { EmbeddingService } from '../ai/embedding/embedding.service'
 import { AuditService } from '../audit/audit.service'
 import { AuditAction } from '../audit/audit.actions'
+import { EventEmitter2 } from '@nestjs/event-emitter'
+import { POST_CREATED_LINK_COPY_EVENT } from '../link-copies/link-copies.constants'
+import type { LinkCopyRequest } from '../link-copies/link-copy-request'
 
 type PostSummaryOptions = { summary: string; summarizedAt: Date }
 
@@ -53,6 +56,7 @@ export class PostsService {
     private readonly aiSummaryService: AiSummaryService,
     private readonly embedding: EmbeddingService,
     private readonly audit: AuditService,
+    private readonly eventEmitter: EventEmitter2,
   ) {}
 
   /**
@@ -92,11 +96,18 @@ export class PostsService {
       { shortCode, authorId: userId, ...postData, ...(summaryOptions ?? {}) },
       { id: userId },
     )
-
     // Add tags if provided
     if (tags && tags.length > 0) {
       await this.applyTags(post.id, tags)
     }
+
+    const linkCopyRequest: LinkCopyRequest = {
+      id: post.id,
+      authorId: userId,
+      externalUrl: post.externalUrl,
+      description: post.description,
+    }
+    this.eventEmitter.emit(POST_CREATED_LINK_COPY_EVENT, linkCopyRequest)
 
     // Re-fetch so the response includes any applied tags
     const created = await this.postsRepository.findById(post.id, { id: userId })

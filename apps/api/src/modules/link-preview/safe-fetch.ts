@@ -6,7 +6,7 @@ import { fetchPinned, type PinnedTarget } from './pinned-request'
 import { LinkCopyReason, LinkFetchError } from './link-fetch-error'
 
 export interface SafeFetchOptions {
-  allowedTypes: string[]
+  allowedTypes?: string[]
   maxBytes: number
   timeoutMs: number
   headers?: Record<string, string>
@@ -87,6 +87,7 @@ export async function safeFetch(url: string, options: SafeFetchOptions): Promise
       if (
         response.status >= 200 &&
         response.status < 300 &&
+        options.allowedTypes !== undefined &&
         !options.allowedTypes.some((type) =>
           new RegExp(`\\b${escapeRegExp(type)}\\b`, 'i').test(contentType),
         )

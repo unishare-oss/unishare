@@ -5,6 +5,7 @@ import PostDetailPage from './page'
 
 let post: Record<string, unknown> | undefined
 let auth = { isAuthenticated: true, user: { id: 'u1', name: 'Me', image: null } }
+let postQueryOptions: { query: { refetchInterval?: (query: any) => number | false } } | undefined
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }))
 vi.mock('@tanstack/react-query', () => ({
@@ -13,10 +14,13 @@ vi.mock('@tanstack/react-query', () => ({
 vi.mock('@/src/lib/api/generated/posts/posts', () => ({
   usePostsControllerFindOne: (
     _id: string,
-    opts: { query: { select: (r: unknown) => unknown } },
-  ) => ({
-    data: post ? opts.query.select({ data: post }) : undefined,
-  }),
+    opts: {
+      query: { select: (r: unknown) => unknown; refetchInterval?: (query: any) => number | false }
+    },
+  ) => {
+    postQueryOptions = opts
+    return { data: post ? opts.query.select({ data: post }) : undefined }
+  },
   usePostsControllerRemove: () => ({ mutateAsync: vi.fn() }),
   usePostsControllerSummarize: () => ({ mutate: vi.fn(), isPending: false }),
   usePostsControllerReact: () => ({ mutate: vi.fn() }),
@@ -58,6 +62,7 @@ function basePost(overrides: Record<string, unknown> = {}) {
     editedAt: null,
     views: 3,
     files: [],
+    linkCopies: [],
     tags: [],
     reactionCounts: {},
     userReaction: null,
@@ -85,10 +90,26 @@ async function renderPage() {
 
 beforeEach(() => {
   post = basePost()
+  postQueryOptions = undefined
   auth = { isAuthenticated: true, user: { id: 'u1', name: 'Me', image: null } }
 })
 
 describe('PostDetailPage', () => {
+  it('polls post detail every five seconds only while a link copy is queued', async () => {
+    post = basePost({
+      linkCopies: [{ id: 'c1', url: 'https://files.example/a.pdf', status: 'QUEUED' }],
+    })
+    await renderPage()
+    const refetchInterval = postQueryOptions?.query.refetchInterval
+    expect(refetchInterval?.({ state: { data: { data: post } } })).toBe(5000)
+
+    expect(
+      refetchInterval?.({
+        state: { data: { data: basePost({ linkCopies: [{ id: 'c1', status: 'COPIED' }] }) } },
+      }),
+    ).toBe(false)
+  })
+
   it('renders the reading bar, breadcrumb and note paper', async () => {
     await renderPage()
     const nav = screen.getByRole('navigation', { name: 'Breadcrumb' })

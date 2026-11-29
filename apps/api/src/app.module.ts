@@ -47,6 +47,7 @@ import { MetricsController } from './metrics/metrics.controller'
 import { MetricsModule } from './metrics/metrics.module'
 import { McpModule } from './modules/mcp/mcp.module'
 import { DecksModule } from './modules/decks/decks.module'
+import { LinkCopiesModule } from './modules/link-copies/link-copies.module'
 import { BullMQOtel } from 'bullmq-otel'
 
 @Module({
@@ -121,6 +122,7 @@ import { BullMQOtel } from 'bullmq-otel'
     FeedbackModule,
     QuizzesModule,
     DecksModule,
+    LinkCopiesModule,
     ExamsModule,
     MyCoursesModule,
     UniversitiesModule,
