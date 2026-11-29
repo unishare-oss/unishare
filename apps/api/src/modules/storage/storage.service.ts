@@ -344,6 +344,23 @@ export class StorageService implements OnModuleInit {
     await this.s3Client.send(command)
   }
 
+  getBucketName(): string {
+    return this.bucket
+  }
+
+  async sumBucketObjectBytes(): Promise<number> {
+    let bytes = 0
+    let continuationToken: string | undefined
+    do {
+      const page = await this.s3Client.send(
+        new ListObjectsV2Command({ Bucket: this.bucket, ContinuationToken: continuationToken }),
+      )
+      for (const object of page.Contents ?? []) bytes += object.Size ?? 0
+      continuationToken = page.IsTruncated ? page.NextContinuationToken : undefined
+    } while (continuationToken)
+    return bytes
+  }
+
   /** Deletes every object under a folder prefix, e.g. `boards/{slug}/` on room deletion. */
   async deleteFolder(prefix: string): Promise<void> {
     this.assertSafeKey(prefix)

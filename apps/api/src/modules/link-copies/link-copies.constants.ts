@@ -1,4 +1,10 @@
 export const LINK_COPY_QUEUE = 'link-copy'
 export const LINK_COPY_CONCURRENCY = 1
 export const LINK_COPY_MAX_BYTES = 25 * 1024 * 1024
+export const LINK_COPY_STUDENT_WINDOW_MS = 24 * 60 * 60 * 1000
+export const LINK_COPY_STUDENT_MAX_ATTEMPTS = 20
+export const LINK_COPY_STUDENT_MAX_BYTES = 100 * 1024 * 1024
+export const LINK_COPY_DAILY_MAX_ATTEMPTS = 500
+export const LINK_COPY_DAILY_MAX_BYTES = 1024 ** 3
+export const LINK_COPY_MAX_WAITING = 100
 export const POST_CREATED_LINK_COPY_EVENT = 'posts.created.link-copy'

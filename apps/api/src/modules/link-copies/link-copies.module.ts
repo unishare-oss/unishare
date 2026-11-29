@@ -8,6 +8,7 @@ import { LinkCopiesService } from './link-copies.service'
 import { LinkCopiesProcessor } from './link-copies.processor'
 import { LinkCopiesReaperService } from './link-copies-reaper.service'
 import { LinkCopiesRepository } from './link-copies.repository'
+import { LinkCopyBucketUsageService } from './link-copy-bucket-usage.service'
 
 @Module({
   imports: [BullModule.registerQueue({ name: LINK_COPY_QUEUE }), FilesModule, CronLockModule],
@@ -16,6 +17,7 @@ import { LinkCopiesRepository } from './link-copies.repository'
     LinkCopiesRepository,
     LinkCopiesProcessor,
     LinkCopiesReaperService,
+    LinkCopyBucketUsageService,
   ],
 })
 export class LinkCopiesModule implements OnModuleInit {
