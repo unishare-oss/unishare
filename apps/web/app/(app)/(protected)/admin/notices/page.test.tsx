@@ -6,13 +6,21 @@ import type { SiteNoticeEntity } from '@/src/lib/api/generated/unishareAPI.schem
 
 const mocks = vi.hoisted(() => ({
   notices: [] as SiteNoticeEntity[],
+  isLoading: false,
+  isError: false,
+  refetch: vi.fn(),
   update: vi.fn(),
   remove: vi.fn(),
 }))
 
 vi.mock('@/src/lib/api/generated/admin/admin', () => ({
   getAdminNoticesControllerFindAllQueryKey: () => ['/api/admin/notices'],
-  useAdminNoticesControllerFindAll: () => ({ data: mocks.notices, isLoading: false }),
+  useAdminNoticesControllerFindAll: () => ({
+    data: mocks.isError || mocks.isLoading ? undefined : mocks.notices,
+    isLoading: mocks.isLoading,
+    isError: mocks.isError,
+    refetch: mocks.refetch,
+  }),
   useAdminNoticesControllerCreate: () => ({ mutateAsync: vi.fn() }),
   useAdminNoticesControllerUpdate: () => ({ mutate: mocks.update, isPending: false }),
   useAdminNoticesControllerRemove: () => ({ mutate: mocks.remove, isPending: false }),
@@ -51,6 +59,9 @@ function renderPage() {
 
 beforeEach(() => {
   mocks.notices = []
+  mocks.isLoading = false
+  mocks.isError = false
+  mocks.refetch.mockReset()
   mocks.update.mockReset()
   mocks.remove.mockReset()
 })
@@ -60,6 +71,32 @@ describe('AdminNoticesPage', () => {
   it('says so when there are no notices', () => {
     renderPage()
     expect(screen.getByText('No notices yet')).toBeInTheDocument()
+  })
+
+  it('shows a spinner, not the empty state, while loading', () => {
+    mocks.isLoading = true
+    renderPage()
+    expect(screen.getByRole('status', { name: 'Loading notices' })).toBeInTheDocument()
+    expect(screen.queryByText('No notices yet')).not.toBeInTheDocument()
+  })
+
+  it('shows a load error with a retry, not the empty state', async () => {
+    mocks.isError = true
+    renderPage()
+    expect(screen.getByText('Could not load the notices.')).toBeInTheDocument()
+    expect(screen.queryByText('No notices yet')).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(mocks.refetch).toHaveBeenCalled()
+  })
+
+  it('offers only delete for a scheduled notice', () => {
+    mocks.notices = [
+      { ...live, id: 'n-later', startsAt: new Date(Date.now() + hour).toISOString() },
+    ]
+    renderPage()
+    expect(screen.getByText('scheduled')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'End now' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Delete' })).toBeInTheDocument()
   })
 
   it('lists notices with their status and audience', () => {

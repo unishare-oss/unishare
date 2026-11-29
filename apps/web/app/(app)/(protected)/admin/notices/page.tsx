@@ -2,7 +2,7 @@
 
 import { useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { Megaphone, Plus } from 'lucide-react'
+import { Megaphone, Plus, TriangleAlert } from 'lucide-react'
 import { toast } from 'sonner'
 import {
   getAdminNoticesControllerFindAllQueryKey,
@@ -17,6 +17,7 @@ import type { SiteNoticeEntity } from '@/src/lib/api/generated/unishareAPI.schem
 import { PageHeader } from '@/components/shared/page-header'
 import { EmptyState } from '@/components/shared/empty-state'
 import { ConfirmDialog } from '@/components/shared/confirm-dialog'
+import { LoadingSpinner } from '@/components/shared/loading-spinner'
 import { Button } from '@/components/ui/button'
 import { NoticeFormDialog } from '@/components/admin/notices/notice-form-dialog'
 import { noticeStatus, type NoticeStatus } from '@/components/admin/notices/notice-status'
@@ -40,7 +41,12 @@ export default function AdminNoticesPage() {
   const [formOpen, setFormOpen] = useState(false)
   const [toDelete, setToDelete] = useState<SiteNoticeEntity | null>(null)
 
-  const { data: notices, isLoading } = useAdminNoticesControllerFindAll({
+  const {
+    data: notices,
+    isLoading,
+    isError,
+    refetch,
+  } = useAdminNoticesControllerFindAll({
     query: { select: (r) => r.data },
   })
   const { data: universities } = useUniversitiesControllerFindAll({
@@ -98,7 +104,20 @@ export default function AdminNoticesPage() {
         }
       />
 
-      {isLoading ? null : list.length === 0 ? (
+      {isLoading ? (
+        <div className="flex justify-center py-16" role="status" aria-label="Loading notices">
+          <LoadingSpinner />
+        </div>
+      ) : isError ? (
+        // Not the empty state: an admin who reads "no notices" might publish a duplicate.
+        <div className="flex flex-col items-center gap-3 px-6 py-16 text-center">
+          <TriangleAlert aria-hidden="true" className="size-6 text-brand-edge" />
+          <p className="text-sm text-foreground">Could not load the notices.</p>
+          <Button variant="outline" size="sm" onClick={() => refetch()}>
+            Try again
+          </Button>
+        </div>
+      ) : list.length === 0 ? (
         <EmptyState
           icon={Megaphone}
           message="No notices yet"
@@ -145,7 +164,8 @@ export default function AdminNoticesPage() {
                   </p>
                 </div>
                 <div className="flex shrink-0 gap-2">
-                  {status !== 'ended' && (
+                  {/* A scheduled notice can't end before it starts; delete it instead. */}
+                  {status === 'live' && (
                     <Button
                       variant="outline"
                       size="sm"
