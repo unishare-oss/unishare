@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
 import { ExamCountdownChip } from '@/components/exams/exam-countdown-chip'
 
 const mocks = vi.hoisted(() => ({
@@ -75,6 +75,20 @@ describe('ExamCountdownChip', () => {
 
     expect(container).toBeEmptyDOMElement()
     expect(mocks.enabled).toBe(false)
+  })
+
+  it('goes away once the exam starts, without a reload', () => {
+    vi.useFakeTimers()
+    const startsAt = new Date(Date.now() + 2 * 60_000)
+    mocks.exams = [
+      { id: 'e1', title: 'Final', startsAt: startsAt.toISOString(), course: { code: 'CSC213' } },
+    ]
+    render(<ExamCountdownChip />)
+    expect(screen.getByRole('link')).toBeInTheDocument()
+
+    act(() => vi.advanceTimersByTime(3 * 60_000))
+
+    expect(screen.queryByRole('link')).not.toBeInTheDocument()
   })
 
   it('shows nothing when no exam is close', () => {

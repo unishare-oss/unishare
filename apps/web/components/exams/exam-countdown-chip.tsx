@@ -3,12 +3,16 @@
 import Link from 'next/link'
 import { addDays, startOfDay } from 'date-fns'
 import { useAuth } from '@/contexts/auth-context'
+import { useNowTick } from '@/hooks/use-now-tick'
 import { getExamCountdown, type CountdownStage } from '@/lib/exams/exam-countdown'
 import { cn } from '@/lib/utils'
 import { useExamsControllerFindAll } from '@/src/lib/api/generated/exams/exams'
 
 // The same window and filter as the Today page's exam card, so both read one cached request.
 const WINDOW_DAYS = 60
+// The chip stays mounted for the whole visit, so it re-reads the clock: "Today" turns into nothing
+// once the exam starts, and the stage moves on at midnight.
+const CLOCK_TICK_MS = 60_000
 
 const STAGE_CLASS: Record<CountdownStage, string> = {
   soon: 'bg-surface-2 text-ink shadow-[inset_0_0_0_1.5px_var(--line)]',
@@ -42,7 +46,7 @@ export function ExamCountdownChip({
   const { user, isAuthenticated, isGuest } = useAuth()
   const enabled = isAuthenticated && !isGuest && !!user?.department
 
-  const now = new Date()
+  const now = new Date(useNowTick(CLOCK_TICK_MS))
   const dayStart = startOfDay(now)
   const { data: exams } = useExamsControllerFindAll(
     { from: dayStart.toISOString(), to: addDays(dayStart, WINDOW_DAYS).toISOString(), mine: true },
