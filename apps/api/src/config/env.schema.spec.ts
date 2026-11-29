@@ -92,10 +92,22 @@ describe('validateEnv', () => {
     ])
   })
 
-  it('never puts a value in its message', () => {
-    const message = problems({ ...DEPLOYED, DATABASE_URL: 'not a url with hunter2' }).join('\n')
+  it('reports every problem even when one field fails to parse', () => {
+    const { S3_BUCKET: _dropped, ...withoutBucket } = DEPLOYED
+    const found = problems({ ...withoutBucket, PORT: 'http', FEATURE_DECKS: 'flase' }).join('\n')
 
-    expect(message).toContain('DATABASE_URL')
+    expect(found).toContain('PORT')
+    expect(found).toContain('S3_BUCKET: required')
+    expect(found).toContain('FEATURE_DECKS')
+  })
+
+  it.each([
+    ['a URL', { DATABASE_URL: 'not a url with hunter2' }, 'DATABASE_URL'],
+    ['a flag', { FEATURE_DECKS: 'hunter2' }, 'FEATURE_DECKS'],
+  ])('never puts a value in its message (%s)', (_case, override, key) => {
+    const message = problems({ ...DEPLOYED, ...override }).join('\n')
+
+    expect(message).toContain(key)
     expect(message).not.toContain('hunter2')
   })
 })

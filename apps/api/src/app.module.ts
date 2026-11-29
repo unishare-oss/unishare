@@ -49,13 +49,13 @@ import { MetricsModule } from './metrics/metrics.module'
 import { McpModule } from './modules/mcp/mcp.module'
 import { DecksModule } from './modules/decks/decks.module'
 import { BullMQOtel } from 'bullmq-otel'
-import { validateEnv } from './config/env.schema'
+import { CONFIG_MODULE_OPTIONS } from './config/env.schema'
 import { redisUrl } from './config/redis-url'
 import { AppConfigModule } from './config/app-config.module'
 
 @Module({
   imports: [
-    ConfigModule.forRoot({ isGlobal: true, validate: validateEnv }),
+    ConfigModule.forRoot(CONFIG_MODULE_OPTIONS),
     AppConfigModule,
     BullModule.forRootAsync({
       inject: [ConfigService],

@@ -133,33 +133,42 @@ export function validateEnv(raw: Record<string, unknown>): Env {
       problems.push(`${issue.path.join('.')}: ${issue.message}`)
     }
   }
-  const env = (parsed.success ? parsed.data : {}) as Env
 
-  if (parsed.success && env.NODE_ENV !== 'test') {
+  // Checked on the raw input, not the parsed result, so one bad field does not hide the rest.
+  const isSet = (key: string) => blank(raw[key]) !== undefined
+  const nodeEnv = blank(raw.NODE_ENV)
+  if (nodeEnv !== 'test') {
     for (const key of REQUIRED_OUTSIDE_TESTS) {
-      if (env[key] === undefined) problems.push(`${key}: required`)
+      if (!isSet(key)) problems.push(`${key}: required`)
     }
-    if (env.NODE_ENV === 'production' && !env.BETTER_AUTH_SECRET) {
+    if (nodeEnv === 'production' && !isSet('BETTER_AUTH_SECRET')) {
       problems.push('BETTER_AUTH_SECRET: required in production')
     }
   }
-  if (parsed.success) {
-    for (const [a, b] of PAIRS) {
-      if ((env[a] === undefined) !== (env[b] === undefined)) {
-        problems.push(`${a} and ${b}: set both or neither`)
-      }
-    }
-    for (const feature of FEATURE_NAMES) {
-      try {
-        readFeature(raw as Record<string, string | undefined>, feature)
-      } catch (error) {
-        problems.push((error as Error).message)
-      }
+  for (const [a, b] of PAIRS) {
+    if (isSet(a) !== isSet(b)) problems.push(`${a} and ${b}: set both or neither`)
+  }
+  for (const feature of FEATURE_NAMES) {
+    try {
+      readFeature(raw as Record<string, string | undefined>, feature)
+    } catch (error) {
+      problems.push((error as Error).message)
     }
   }
 
-  if (problems.length > 0) {
+  if (problems.length > 0 || !parsed.success) {
     throw new Error(`Invalid environment:\n  - ${problems.join('\n  - ')}`)
   }
-  return env
+  return parsed.data
 }
+
+/**
+ * How the app loads config. `skipProcessEnv`: ConfigService otherwise falls back to process.env
+ * for a key the schema parsed to undefined, which would hand a blank variable back as ''. Unknown
+ * keys pass through the schema, so nothing else is lost.
+ */
+export const CONFIG_MODULE_OPTIONS = {
+  isGlobal: true,
+  validate: validateEnv,
+  skipProcessEnv: true,
+} as const

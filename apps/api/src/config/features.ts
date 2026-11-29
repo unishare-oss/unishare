@@ -73,5 +73,6 @@ export function readFeature(env: Record<string, string | undefined>, feature: Fe
   if (!raw) return fallback
   if (TRUE.has(raw)) return true
   if (FALSE.has(raw)) return false
-  throw new Error(`${key} must be true or false, got "${env[key]}"`)
+  // The value is left out of the message, as for every other variable.
+  throw new Error(`${key} must be true or false (also 1/0, yes/no, on/off)`)
 }
