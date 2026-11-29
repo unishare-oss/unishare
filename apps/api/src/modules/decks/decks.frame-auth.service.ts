@@ -1,3 +1,4 @@
+import { redisUrl } from '@/config/redis-url'
 import {
   ForbiddenException,
   HttpException,
@@ -181,7 +182,7 @@ export class DecksFrameAuthService implements OnModuleInit, OnModuleDestroy {
   ) {}
 
   onModuleInit() {
-    this.redis = new Redis(this.config.get<string>('REDIS_URL', 'redis://localhost:6379'))
+    this.redis = new Redis(redisUrl(this.config))
     this.redis.on('error', (err: Error) => this.logger.error('Frame auth redis error', err))
   }
 

@@ -1,3 +1,4 @@
+import { redisUrl } from '@/config/redis-url'
 import { Module } from '@nestjs/common'
 import { ConfigModule, ConfigService } from '@nestjs/config'
 import Redis from 'ioredis'
@@ -19,8 +20,7 @@ import { LinkPreviewModule } from '../link-preview/link-preview.module'
   providers: [
     {
       provide: 'REDIS_CLIENT',
-      useFactory: (config: ConfigService) =>
-        new Redis(config.get<string>('REDIS_URL', 'redis://localhost:6379')),
+      useFactory: (config: ConfigService) => new Redis(redisUrl(config)),
       inject: [ConfigService],
     },
     ChatService,
