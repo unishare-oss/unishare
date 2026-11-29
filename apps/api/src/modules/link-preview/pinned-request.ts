@@ -20,6 +20,8 @@ export interface FetchOptions {
   headers: Record<string, string>
 }
 
+const MAX_HEADER_BYTES = 64 * 1024
+
 /**
  * One GET request, sent to an address that has already been checked, never to a fresh DNS answer.
  *
@@ -65,6 +67,9 @@ export function fetchPinned(
       {
         method: 'GET',
         headers: { ...options.headers, 'accept-encoding': 'gzip, deflate, br' },
+        // Node's default is 16 KB, and Google pages alone send about 26 KB of headers (policies,
+        // cookies, client hints). Still bounded, so a hostile server cannot stream headers forever.
+        maxHeaderSize: MAX_HEADER_BYTES,
         lookup,
       },
       (response) => {

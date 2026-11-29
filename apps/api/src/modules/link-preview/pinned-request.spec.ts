@@ -66,6 +66,29 @@ describe('fetchPinned', () => {
     expect(page.body.length).toBe(1024)
   })
 
+  it('accepts the large headers big sites send', async () => {
+    // Gemini's share pages send about 26 KB of headers; Node's own default stops at 16 KB.
+    handler = (_req, res) => {
+      res.writeHead(200, { 'content-type': 'text/html', 'x-policy': 'p'.repeat(30_000) })
+      res.end('<title>ok</title>')
+    }
+
+    const page = await fetchPinned(new URL(`http://site.invalid:${port}/`), target, options)
+
+    expect(page).toMatchObject({ status: 200, body: '<title>ok</title>' })
+  })
+
+  it('still refuses headers past the cap', async () => {
+    handler = (_req, res) => {
+      res.writeHead(200, { 'content-type': 'text/html', 'x-policy': 'p'.repeat(100_000) })
+      res.end('<title>ok</title>')
+    }
+
+    await expect(
+      fetchPinned(new URL(`http://site.invalid:${port}/`), target, options),
+    ).rejects.toThrow(/header/i)
+  })
+
   it('decompresses a gzipped page', async () => {
     handler = (_req, res) => {
       res.writeHead(200, { 'content-type': 'text/html', 'content-encoding': 'gzip' })
