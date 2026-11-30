@@ -22,6 +22,8 @@ import {
 const STORAGE_KEY = 'assistant:conversation'
 
 export interface AssistantTurn {
+  /** Stable within the drawer, so a streamed reply finds its own bubble. */
+  key: string
   role: 'user' | 'assistant'
   content: string
   /** What Noto did on the way to this answer, such as "Reading this note…". */
@@ -72,6 +74,7 @@ export function useAssistant() {
   const [unavailable, setUnavailable] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const abortRef = useRef<AbortController | null>(null)
+  const turnCount = useRef(0)
 
   const refresh = useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: getAssistantControllerStatusQueryKey() })
@@ -89,6 +92,7 @@ export function useAssistant() {
       ])
       setMessages(
         history.data.map((m) => ({
+          key: m.id,
           role: m.role === 'USER' ? 'user' : 'assistant',
           content: m.content,
           steps: [],
@@ -144,20 +148,31 @@ export function useAssistant() {
       setError(null)
       setUnavailable(false)
       setIsPending(true)
-      setMessages((prev) => [...prev, { role: 'user', content: text, steps: [], sources: [] }])
+      const turn = ++turnCount.current
+      setMessages((prev) => [
+        ...prev,
+        { key: `q${turn}`, role: 'user', content: text, steps: [], sources: [] },
+      ])
 
       const controller = new AbortController()
       abortRef.current = controller
-      // The reply bubble only appears once there is something to put in it.
-      let replyStarted = false
+      // The reply bubble only appears once there is something to put in it. The updater must stay
+      // pure (StrictMode runs it twice), so it finds the reply by key instead of a flag.
+      const replyKey = `a${turn}`
       const updateReply = (change: (turn: AssistantTurn) => AssistantTurn) => {
         setMessages((prev) => {
-          if (!replyStarted) {
-            replyStarted = true
-            return [...prev, change({ role: 'assistant', content: '', steps: [], sources: [] })]
+          const at = prev.findIndex((t) => t.key === replyKey)
+          if (at === -1) {
+            const empty: AssistantTurn = {
+              key: replyKey,
+              role: 'assistant',
+              content: '',
+              steps: [],
+              sources: [],
+            }
+            return [...prev, change(empty)]
           }
-          const last = prev[prev.length - 1]
-          return [...prev.slice(0, -1), change(last)]
+          return prev.map((t, i) => (i === at ? change(t) : t))
         })
       }
 

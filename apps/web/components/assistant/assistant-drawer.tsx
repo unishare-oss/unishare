@@ -186,7 +186,7 @@ function Conversation({
         const streaming = isPending && i === last && turn.role === 'assistant'
         return (
           <AiMessage
-            key={i}
+            key={turn.key}
             message={turn}
             streaming={streaming}
             showCopy={!streaming}

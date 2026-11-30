@@ -107,8 +107,9 @@ describe('AssistantDrawer', () => {
   it('shows the reply with what Noto did and the notes it used', () => {
     mocks.assistant = assistant({
       messages: [
-        { role: 'user', content: 'Why?', steps: [], sources: [] },
+        { key: 'q1', role: 'user', content: 'Why?', steps: [], sources: [] },
         {
+          key: 'a1',
           role: 'assistant',
           content: 'Convert it first.',
           steps: ['Reading this note…'],

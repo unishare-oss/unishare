@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import type { ReactNode } from 'react'
+import { StrictMode, type ReactNode } from 'react'
 import { ApiError } from '@/src/lib/api/fetcher'
 import type { AssistantStreamEvent } from '@/src/lib/api/assistant-stream'
 import { useAssistant } from '@/hooks/use-assistant'
@@ -53,8 +53,11 @@ vi.stubGlobal('localStorage', {
 
 function setup() {
   const client = new QueryClient()
+  // StrictMode, as in the app: React runs state updaters twice there, which must not matter.
   const wrapper = ({ children }: { children: ReactNode }) => (
-    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    <StrictMode>
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    </StrictMode>
   )
   return renderHook(() => useAssistant(), { wrapper })
 }
