@@ -9,7 +9,7 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common'
 import type { Content } from '@google/genai'
-import type { Prisma } from '@/generated/prisma/client'
+import type { AssistantActionStatus, AssistantRole, Prisma } from '@/generated/prisma/client'
 import { universityScope } from '@/common/university-scope'
 import { AgentToolsService, type ToolOutcome } from '@/modules/agent-tools/agent-tools.service'
 import { AuditService } from '@/modules/audit/audit.service'
@@ -42,7 +42,7 @@ export type AssistantStreamEvent =
 
 interface SavedMessage {
   id?: string
-  role: string
+  role: AssistantRole
   content: string
   parts?: unknown
   createdAt?: Date
@@ -50,7 +50,7 @@ interface SavedMessage {
 
 interface Decision {
   summary: string
-  status: string
+  status: AssistantActionStatus
   result: unknown
 }
 

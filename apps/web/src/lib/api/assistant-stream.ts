@@ -1,5 +1,5 @@
 import type { PageContext } from '@/lib/assistant/page-context'
-import { errorFromResponse, parseSseFrames } from './ai-chat-stream'
+import { readSseEvents } from './ai-chat-stream'
 import { ApiError } from './fetcher'
 
 /**
@@ -36,37 +36,14 @@ export async function* streamAssistantMessage(
     signal,
   })
 
-  if (!response.ok) throw await errorFromResponse(response)
-  if (!response.body) throw new ApiError('An error occurred', response.status)
-
-  const reader = response.body.getReader()
-  const decoder = new TextDecoder()
-  let buffered = ''
   let finished = false
-
-  try {
-    for (;;) {
-      const { done, value } = await reader.read()
-      if (done) break
-
-      buffered += decoder.decode(value, { stream: true })
-      const { events, rest } = parseSseFrames<WireEvent>(buffered)
-      buffered = rest
-
-      for (const event of events) {
-        if (event.type === 'error') {
-          throw new ApiError(event.message || 'An error occurred', event.status)
-        }
-        if (event.type === 'done') finished = true
-        yield event
-      }
-    }
-    // The connection closed without the closing frame (a proxy timed out, the network dropped).
-    // Say so, or the drawer would just stop with no answer and no way forward.
-    if (!finished && !signal?.aborted) {
-      throw new ApiError('Noto stopped before it finished. Try asking again.', 0)
-    }
-  } finally {
-    await reader.cancel().catch(() => undefined)
+  for await (const event of readSseEvents<WireEvent>(response)) {
+    if (event.type === 'done') finished = true
+    yield event
+  }
+  // The connection closed without the closing frame (a proxy timed out, the network dropped).
+  // Say so, or the drawer would just stop with no answer and no way forward.
+  if (!finished && !signal?.aborted) {
+    throw new ApiError('Noto stopped before it finished. Try asking again.', 0)
   }
 }

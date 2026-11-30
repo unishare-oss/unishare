@@ -9,7 +9,7 @@ import { CoursesService } from '@/modules/courses/courses.service'
 import { ExamsService } from '@/modules/exams/exams.service'
 import { CommentsService } from '@/modules/posts/comments/comments.service'
 import { PostRequestsService } from '@/modules/post-requests/post-requests.service'
-import type { AgentTool, SourcePost, ToolContext } from './agent-tool.types'
+import type { AgentTool, SourcePost, ToolContext, WriteDescription } from './agent-tool.types'
 import { mcpTools } from './mcp-tools'
 import { readTools } from './read-tools'
 import { writeTools } from './write-tools'
@@ -25,17 +25,14 @@ export interface ToolOutcome {
 }
 
 export type WriteProposal =
-  | {
-      ok: true
-      tool: string
-      args: Record<string, unknown>
-      summary: string
-      targetType: 'post' | 'course'
-      targetId: string
-    }
+  | ({ ok: true; tool: string; args: Record<string, unknown> } & Omit<WriteDescription, 'args'>)
   | { ok: false; error: string }
 
 const NOT_VISIBLE = 'Not found, or not visible to this student'
+
+/** A 404 or 403 from a scoped service: the student can't see it, which is all Gemini learns. */
+const isNotVisible = (err: unknown) =>
+  err instanceof NotFoundException || err instanceof ForbiddenException
 
 export interface GeminiDeclaration {
   name: string
@@ -93,7 +90,23 @@ export class AgentToolsService {
   }
 
   isWrite(name: string): boolean {
-    return this.forAssistant().some((tool) => tool.name === name && tool.kind === 'write')
+    return Boolean(this.assistantTool(name, 'write'))
+  }
+
+  /** An Assistant tool by name, and of a kind when one is given. */
+  private assistantTool(name: string, kind?: AgentTool['kind']): AgentTool | undefined {
+    return this.forAssistant().find((t) => t.name === name && (!kind || t.kind === kind))
+  }
+
+  /** The tool's input, checked; an error Gemini can read when it doesn't fit. */
+  private parseInput(
+    tool: AgentTool,
+    args: unknown,
+  ): { ok: true; data: unknown } | { ok: false; error: string } {
+    const parsed = tool.input.safeParse(args ?? {})
+    return parsed.success
+      ? { ok: true, data: parsed.data }
+      : { ok: false, error: `Invalid input: ${z.prettifyError(parsed.error)}` }
   }
 
   geminiDeclarations(): GeminiDeclaration[] {
@@ -105,7 +118,7 @@ export class AgentToolsService {
   }
 
   labelFor(name: string, input: unknown): string {
-    const tool = this.forAssistant().find((t) => t.name === name)
+    const tool = this.assistantTool(name)
     return tool ? tool.label((input ?? {}) as never) : 'Working…'
   }
 
@@ -114,7 +127,7 @@ export class AgentToolsService {
    * found"), never as a thrown error, so it can tell the student what went wrong.
    */
   async runForAssistant(ctx: ToolContext, name: string, args: unknown): Promise<ToolOutcome> {
-    const tool = this.forAssistant().find((t) => t.name === name)
+    const tool = this.assistantTool(name)
     if (!tool) return { result: { error: `Unknown function: ${name}` }, sources: [] }
     if (tool.kind === 'write') {
       return {
@@ -123,21 +136,17 @@ export class AgentToolsService {
       }
     }
 
-    const parsed = tool.input.safeParse(args ?? {})
-    if (!parsed.success) {
-      return { result: { error: `Invalid input: ${z.prettifyError(parsed.error)}` }, sources: [] }
-    }
+    const input = this.parseInput(tool, args)
+    if (!input.ok) return { result: { error: input.error }, sources: [] }
 
     try {
-      const result = await tool.run(ctx, parsed.data)
+      const result = await tool.run(ctx, input.data)
       if (tool.kind === 'ui') {
-        return { result, sources: [], point: (parsed.data as { target: string }).target }
+        return { result, sources: [], point: (input.data as { target: string }).target }
       }
       return { result, sources: tool.sources?.(result) ?? [] }
     } catch (err) {
-      if (err instanceof NotFoundException || err instanceof ForbiddenException) {
-        return { result: { error: NOT_VISIBLE }, sources: [] }
-      }
+      if (isNotVisible(err)) return { result: { error: NOT_VISIBLE }, sources: [] }
       this.logger.warn(`Assistant tool ${name} failed: ${String(err)}`)
       return { result: { error: 'That did not work. Try again later.' }, sources: [] }
     }
@@ -148,34 +157,31 @@ export class AgentToolsService {
    * what Confirm will run. Fails (and nothing is saved) for invalid input or an invisible target.
    */
   async proposeWrite(ctx: ToolContext, name: string, args: unknown): Promise<WriteProposal> {
-    const tool = this.forAssistant().find((t) => t.name === name && t.kind === 'write')
+    const tool = this.assistantTool(name, 'write')
     if (!tool?.describe) return { ok: false, error: `Unknown function: ${name}` }
 
-    const parsed = tool.input.safeParse(args ?? {})
-    if (!parsed.success)
-      return { ok: false, error: `Invalid input: ${z.prettifyError(parsed.error)}` }
+    const input = this.parseInput(tool, args)
+    if (!input.ok) return input
 
     try {
-      const described = await tool.describe(ctx, parsed.data)
+      const described = await tool.describe(ctx, input.data)
       return {
         ok: true,
         tool: name,
-        args: (described.args ?? parsed.data) as Record<string, unknown>,
+        args: (described.args ?? input.data) as Record<string, unknown>,
         summary: described.summary,
         targetType: described.targetType,
         targetId: described.targetId,
       }
     } catch (err) {
-      if (err instanceof NotFoundException || err instanceof ForbiddenException) {
-        return { ok: false, error: NOT_VISIBLE }
-      }
+      if (isNotVisible(err)) return { ok: false, error: NOT_VISIBLE }
       throw err
     }
   }
 
   /** Runs a write the student confirmed, with its saved arguments. Errors are thrown. */
   async runConfirmed(ctx: ToolContext, name: string, args: unknown): Promise<unknown> {
-    const tool = this.forAssistant().find((t) => t.name === name && t.kind === 'write')
+    const tool = this.assistantTool(name, 'write')
     if (!tool) throw new NotFoundException(`Unknown action: ${name}`)
     return tool.run(ctx, tool.input.parse(args))
   }

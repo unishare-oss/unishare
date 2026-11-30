@@ -64,12 +64,6 @@ function replyFor(createdAt: string, replies: { key: string; createdAt: string }
   return replies.find((r) => r.createdAt >= createdAt)?.key
 }
 
-interface ConversationSummary {
-  id: string
-  title: string
-  updatedAt: string
-}
-
 // Storage can throw (blocked site data, some private windows). Noto then just forgets the
 // conversation between visits.
 function readStored() {
@@ -96,8 +90,12 @@ function remember(id: string | null) {
 export function useAssistant({ active }: { active: boolean }) {
   const queryClient = useQueryClient()
   // The drawer is on every page, so nothing is fetched until the student first opens it.
-  const status = useAssistantControllerStatus({ query: { enabled: active } })
-  const list = useAssistantControllerListConversations({ query: { enabled: active } })
+  const status = useAssistantControllerStatus({
+    query: { enabled: active, select: (res) => res.data },
+  })
+  const list = useAssistantControllerListConversations({
+    query: { enabled: active, select: (res) => res.data },
+  })
 
   // Reopens the conversation the student had open last time. The drawer only mounts in the
   // browser, after the page has loaded, so reading storage here cannot cause a hydration mismatch.
@@ -128,6 +126,18 @@ export function useAssistant({ active }: { active: boolean }) {
   /** The open chat, read by work that finishes later (a delete). */
   const openId = useRef<string | null>(conversationId)
 
+  /** Shows `id` (or a new chat for null) with nothing in it yet: no messages, cards or notes. */
+  const resetChat = useCallback((id: string | null) => {
+    openId.current = id
+    setConversationId(id)
+    remember(id)
+    setMessages([])
+    setPendingActions([])
+    setActionNotes([])
+    setError(null)
+    setFailedLoad(null)
+  }, [])
+
   const refresh = useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: getAssistantControllerStatusQueryKey() })
     void queryClient.invalidateQueries({
@@ -139,80 +149,71 @@ export function useAssistant({ active }: { active: boolean }) {
    * Fetches a conversation's messages and waiting actions. Sets state only once they arrive, and
    * only while `token` is still the current selection.
    */
-  const load = useCallback(async (id: string, token: number) => {
-    try {
-      const [history, actions] = await Promise.all([
-        assistantControllerGetMessages(id),
-        assistantControllerListActions(id),
-      ])
-      if (selection.current !== token) return
-      const replies = history.data
-        .filter((m) => m.role === 'MODEL')
-        .map((m) => ({ key: m.id, createdAt: String(m.createdAt) }))
-      setMessages(
-        history.data.map((m) => ({
-          key: m.id,
-          role: m.role === 'USER' ? 'user' : 'assistant',
-          content: m.content,
-          steps: [],
-          sources: [],
-          points: m.pointedAt ?? [],
-        })),
-      )
-      const saved = actions.data.map((a) => ({
-        ...a,
-        turnKey: replyFor(String(a.createdAt), replies),
-      }))
-      setPendingActions(
-        saved
-          .filter((a) => a.status === 'PENDING')
-          .map((a) => ({ id: a.id, summary: a.summary, turnKey: a.turnKey })),
-      )
-      setActionNotes(
-        saved
-          .filter((a) => a.status !== 'PENDING')
-          .map((a) => ({
-            id: a.id,
-            text: outcomeText(a.status, (a.result as { error?: string } | null)?.error),
-            turnKey: a.turnKey,
+  const load = useCallback(
+    async (id: string, token: number) => {
+      try {
+        const [history, actions] = await Promise.all([
+          assistantControllerGetMessages(id),
+          assistantControllerListActions(id),
+        ])
+        if (selection.current !== token) return
+        const replies = history.data
+          .filter((m) => m.role === 'MODEL')
+          .map((m) => ({ key: m.id, createdAt: String(m.createdAt) }))
+        setMessages(
+          history.data.map((m) => ({
+            key: m.id,
+            role: m.role === 'USER' ? 'user' : 'assistant',
+            content: m.content,
+            steps: [],
+            sources: [],
+            points: m.pointedAt ?? [],
           })),
-      )
-    } catch (err) {
-      if (selection.current !== token) return
-      if (err instanceof ApiError && err.status === 404) {
-        // Deleted elsewhere: start fresh instead of showing a broken one.
-        setConversationId(null)
-        openId.current = null
-        remember(null)
-        setMessages([])
-        setPendingActions([])
-      } else {
-        setError('Couldn’t load this chat.')
-        setFailedLoad(id)
+        )
+        const saved = actions.data.map((a) => ({
+          ...a,
+          turnKey: replyFor(String(a.createdAt), replies),
+        }))
+        setPendingActions(
+          saved
+            .filter((a) => a.status === 'PENDING')
+            .map((a) => ({ id: a.id, summary: a.summary, turnKey: a.turnKey })),
+        )
+        setActionNotes(
+          saved
+            .filter((a) => a.status !== 'PENDING')
+            .map((a) => ({
+              id: a.id,
+              text: outcomeText(a.status, (a.result as { error?: string } | null)?.error),
+              turnKey: a.turnKey,
+            })),
+        )
+      } catch (err) {
+        if (selection.current !== token) return
+        if (err instanceof ApiError && err.status === 404) {
+          // Deleted elsewhere: start fresh instead of showing a broken one.
+          resetChat(null)
+        } else {
+          setError('Couldn’t load this chat.')
+          setFailedLoad(id)
+        }
       }
-    }
-  }, [])
+    },
+    [resetChat],
+  )
 
   const openConversation = useCallback(
     async (id: string) => {
       abortRef.current?.abort()
       const token = nextSelection()
       chat.current += 1
-      openId.current = id
-      setConversationId(id)
-      remember(id)
-      setError(null)
-      setFailedLoad(null)
       // The old chat goes at once, so it never shows under the new one while that loads.
-      setMessages([])
-      setPendingActions([])
-      setActionNotes([])
+      resetChat(id)
       await load(id, token)
     },
-    [load],
+    [load, resetChat],
   )
 
-  // Load the reopened conversation once, on mount.
   // Load the reopened conversation once, the first time the drawer opens.
   const restored = useRef(conversationId)
   useEffect(() => {
@@ -228,16 +229,9 @@ export function useAssistant({ active }: { active: boolean }) {
     abortRef.current?.abort()
     nextSelection()
     chat.current += 1
-    openId.current = null
-    setConversationId(null)
-    remember(null)
-    setMessages([])
-    setPendingActions([])
-    setActionNotes([])
-    setError(null)
-    setFailedLoad(null)
+    resetChat(null)
     setPointTarget(null)
-  }, [])
+  }, [resetChat])
 
   const send = useCallback(
     async (text: string, context: PageContext | null) => {
@@ -409,12 +403,10 @@ export function useAssistant({ active }: { active: boolean }) {
     [refresh],
   )
 
-  const statusData = status.data?.data as { enabled: boolean; remainingToday: number } | undefined
-
   return {
-    enabled: statusData?.enabled,
-    remainingToday: statusData?.remainingToday,
-    conversations: (list.data?.data ?? []) as unknown as ConversationSummary[],
+    enabled: status.data?.enabled,
+    remainingToday: status.data?.remainingToday,
+    conversations: list.data ?? [],
     conversationId,
     messages,
     pendingActions,

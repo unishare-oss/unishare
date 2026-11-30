@@ -33,14 +33,19 @@ vi.mock('@/src/lib/api/assistant-stream', () => ({
 vi.mock('@/src/lib/api/generated/assistant/assistant', () => ({
   getAssistantControllerStatusQueryKey: () => ['/api/assistant/status'],
   getAssistantControllerListConversationsQueryKey: () => ['/api/assistant/conversations'],
-  useAssistantControllerStatus: (options: unknown) => {
+  // The real hooks run `select` on the response, so the mocks do too.
+  useAssistantControllerStatus: (options: { query: { select: (r: unknown) => unknown } }) => {
     mocks.statusHook(options)
-    return { data: { data: { enabled: true, remainingToday: 42 } } }
+    return { data: options.query.select({ data: { enabled: true, remainingToday: 42 } }) }
   },
-  useAssistantControllerListConversations: (options: unknown) => {
+  useAssistantControllerListConversations: (options: {
+    query: { select: (r: unknown) => unknown }
+  }) => {
     mocks.listHook(options)
     return {
-      data: { data: [{ id: 'c9', title: 'Older chat', updatedAt: '2026-11-29T10:00:00Z' }] },
+      data: options.query.select({
+        data: [{ id: 'c9', title: 'Older chat', updatedAt: '2026-11-29T10:00:00Z' }],
+      }),
     }
   },
   assistantControllerCreateConversation: mocks.create,
@@ -306,8 +311,12 @@ describe('useAssistant', () => {
 
     setup(false)
 
-    expect(mocks.statusHook).toHaveBeenCalledWith({ query: { enabled: false } })
-    expect(mocks.listHook).toHaveBeenCalledWith({ query: { enabled: false } })
+    expect(mocks.statusHook).toHaveBeenCalledWith({
+      query: expect.objectContaining({ enabled: false }),
+    })
+    expect(mocks.listHook).toHaveBeenCalledWith({
+      query: expect.objectContaining({ enabled: false }),
+    })
     expect(mocks.getMessages).not.toHaveBeenCalled()
   })
 
