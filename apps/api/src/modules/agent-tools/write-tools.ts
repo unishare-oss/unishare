@@ -51,7 +51,7 @@ export function writeTools(deps: WriteToolDeps): AgentTool[] {
       }),
       label: () => 'Preparing a comment…',
       describe: (ctx, input: { postId: string; body: string }) =>
-        aboutPost(ctx, input.postId, (title) => `Comment "${input.body}" on ${title}`),
+        aboutPost(ctx, input.postId, (title) => `Comment “${input.body}” on ${title}`),
       run: (ctx, input: { postId: string; body: string }) =>
         deps.comments.create(input.postId, { content: input.body }, ctx.user.id, ctx.scope),
     },
@@ -126,7 +126,7 @@ export function writeTools(deps: WriteToolDeps): AgentTool[] {
         )
         if (!course) throw new NotFoundException('Course not found')
         return {
-          summary: `Ask for "${input.title}" in ${course.code}${input.description ? `, saying "${input.description}"` : ''}`,
+          summary: `Ask for “${input.title}” in ${course.code}${input.description ? `, saying “${input.description}”` : ''}`,
           targetType: 'course',
           targetId: course.id,
           args: { ...input, courseId: course.id },

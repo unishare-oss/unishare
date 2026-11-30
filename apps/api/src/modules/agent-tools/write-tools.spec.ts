@@ -57,7 +57,7 @@ describe('write tools', () => {
       [
         'comment_on_post',
         { postId: 'p1', body: 'Thanks!' },
-        'Comment "Thanks!" on Week 1: Variables',
+        'Comment “Thanks!” on Week 1: Variables',
       ],
       ['react_to_post', { postId: 'p1', type: 'HELPFUL' }, 'React HELPFUL to Week 1: Variables'],
       ['save_post', { postId: 'p1' }, 'Save Week 1: Variables'],
@@ -77,7 +77,7 @@ describe('write tools', () => {
         title: 'Hash table notes',
       })
       expect(described).toEqual({
-        summary: 'Ask for "Hash table notes" in CSC209',
+        summary: 'Ask for “Hash table notes” in CSC209',
         targetType: 'course',
         targetId: 'c209',
         args: { courseCode: 'csc209', title: 'Hash table notes', courseId: 'c209' },
@@ -92,7 +92,7 @@ describe('write tools', () => {
         description: 'Week 5 lecture, please',
       })
       expect(described.summary).toBe(
-        'Ask for "Hash table notes" in CSC209, saying "Week 5 lecture, please"',
+        'Ask for “Hash table notes” in CSC209, saying “Week 5 lecture, please”',
       )
     })
 
