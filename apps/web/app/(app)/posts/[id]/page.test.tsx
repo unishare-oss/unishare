@@ -10,6 +10,7 @@ const { removeFile, invalidateQueries } = vi.hoisted(() => ({
   removeFile: vi.fn(),
   invalidateQueries: vi.fn(),
 }))
+let features = { decks: true, deckWebSearch: true, aiChat: true, linkPreviews: true, mcp: false }
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }))
 vi.mock('@tanstack/react-query', () => ({
@@ -40,6 +41,7 @@ vi.mock('@/src/lib/api/generated/files/files', () => ({
 }))
 vi.mock('@/contexts/auth-context', () => ({ useAuth: () => auth }))
 vi.mock('@/hooks/use-academic-year', () => ({ useAcademicYear: () => null }))
+vi.mock('@/hooks/use-features', () => ({ useFeatures: () => features }))
 vi.mock('@/components/posts/collection-picker', () => ({
   CollectionPicker: () => <button type="button">Save to collection</button>,
 }))
@@ -106,6 +108,7 @@ async function renderPage() {
 beforeEach(() => {
   removeFile.mockReset()
   invalidateQueries.mockReset()
+  features = { decks: true, deckWebSearch: true, aiChat: true, linkPreviews: true, mcp: false }
   post = basePost()
   postQueryOptions = undefined
   auth = { isAuthenticated: true, user: { id: 'u1', name: 'Me', image: null } }
@@ -198,6 +201,13 @@ describe('PostDetailPage', () => {
     await renderPage()
     expect(screen.queryByRole('button', { name: 'Report post' })).not.toBeInTheDocument()
     expect(screen.queryByText('AI chat')).not.toBeInTheDocument()
+  })
+
+  it('shows no AI chat when AI chat is off', async () => {
+    features = { ...features, aiChat: false }
+    await renderPage()
+    expect(screen.queryByText('AI chat')).not.toBeInTheDocument()
+    expect(screen.getByText('Comments')).toBeInTheDocument()
   })
 
   it('has no Study card and no quiz list', async () => {

@@ -4,6 +4,7 @@ import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { Bell, LogOut, MessageSquare, Plus } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { ExamCountdownChip } from '@/components/exams/exam-countdown-chip'
 import { useAuth } from '@/contexts/auth-context'
 import { useUnreadChatCount } from '@/hooks/use-unread-chat-count'
 import { useUnreadNotificationCount } from '@/hooks/use-unread-notification-count'
@@ -77,7 +78,8 @@ export function MobileNav() {
           </b>
         </Link>
         {isAuthenticated ? (
-          <div className="flex gap-2">
+          <div className="flex items-center gap-2">
+            <ExamCountdownChip compact />
             <TopBarLink href="/chat" label="Chat" icon={MessageSquare} count={unreadChatCount} />
             <TopBarLink
               href="/notifications"

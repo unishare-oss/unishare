@@ -21,6 +21,8 @@ export interface FetchOptions {
   signal: AbortSignal
 }
 
+const MAX_HEADER_BYTES = 64 * 1024
+
 /** One GET to a checked address. Redirects and the total deadline belong to safeFetch. */
 export function fetchPinned(
   url: URL,
@@ -46,6 +48,9 @@ export function fetchPinned(
       {
         method: 'GET',
         headers: { ...options.headers, 'accept-encoding': 'gzip, deflate, br' },
+        // Node's default is 16 KB, and Google pages alone send about 26 KB of headers (policies,
+        // cookies, client hints). Still bounded, so a hostile server cannot stream headers forever.
+        maxHeaderSize: MAX_HEADER_BYTES,
         lookup,
       },
       (incoming) => {

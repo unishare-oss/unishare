@@ -38,6 +38,7 @@ import { ReadingListsModule } from './modules/reading-lists/reading-lists.module
 import { FeedbackModule } from './modules/feedback/feedback.module'
 import { QuizzesModule } from './modules/quizzes/quizzes.module'
 import { ExamsModule } from './modules/exams/exams.module'
+import { NoticesModule } from './modules/notices/notices.module'
 import { MyCoursesModule } from './modules/my-courses/my-courses.module'
 import { UniversitiesModule } from './modules/universities/universities.module'
 import { UniauthModule } from './modules/uniauth/uniauth.module'
@@ -50,16 +51,20 @@ import { McpModule } from './modules/mcp/mcp.module'
 import { DecksModule } from './modules/decks/decks.module'
 import { LinkCopiesModule } from './modules/link-copies/link-copies.module'
 import { BullMQOtel } from 'bullmq-otel'
+import { CONFIG_MODULE_OPTIONS } from './config/env.schema'
+import { redisUrl } from './config/redis-url'
+import { AppConfigModule } from './config/app-config.module'
 
 @Module({
   imports: [
-    ConfigModule.forRoot({ isGlobal: true }),
+    ConfigModule.forRoot(CONFIG_MODULE_OPTIONS),
+    AppConfigModule,
     BullModule.forRootAsync({
       inject: [ConfigService],
       useFactory: (config: ConfigService) => {
         // Parsed rather than passed through: ioredis takes a URL in its constructor, but
         // BullMQ's `connection` is an options object, so the URL has to be unpacked.
-        const url = new URL(config.get<string>('REDIS_URL', 'redis://localhost:6379'))
+        const url = new URL(redisUrl(config))
         return {
           telemetry: new BullMQOtel({ tracerName: 'unishare-queues' }),
           connection: {
@@ -87,7 +92,7 @@ import { BullMQOtel } from 'bullmq-otel'
       isGlobal: true,
       inject: [ConfigService],
       useFactory: (config: ConfigService) => ({
-        stores: [new KeyvRedis(config.get<string>('REDIS_URL', 'redis://localhost:6379'))],
+        stores: [new KeyvRedis(redisUrl(config))],
       }),
     }),
     PrometheusModule.register({
@@ -126,6 +131,7 @@ import { BullMQOtel } from 'bullmq-otel'
     DecksModule,
     LinkCopiesModule,
     ExamsModule,
+    NoticesModule,
     MyCoursesModule,
     UniversitiesModule,
     UniauthModule,

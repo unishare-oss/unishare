@@ -9,6 +9,7 @@ import { AcademicProfileModal } from '@/components/academic-profile-modal'
 import { NoUniversityNotice } from '@/components/no-university-notice'
 import { GuestUniversityPicker } from '@/components/guest-university-picker'
 import { BackgroundUploadManager } from '@/components/shared/background-upload-manager'
+import { SiteNotices } from '@/components/notices/site-notices'
 import { useAuth } from '@/contexts/auth-context'
 import { useNotificationStream } from '@/hooks/use-notifications'
 import { cn } from '@/lib/utils'
@@ -71,6 +72,8 @@ export function AppShell({ children }: { children: ReactNode }) {
           )}
           aria-hidden={showLoader}
         >
+          {/* Not inside a chat room, which fills the screen and has no room for a bar above it. */}
+          {!isChatRoom && <SiteNotices />}
           {needsUniversity ? (
             <NoUniversityNotice />
           ) : guestNeedsUniversity ? (

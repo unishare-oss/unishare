@@ -2,6 +2,7 @@
 
 import { ExternalLink } from 'lucide-react'
 import { useAuth } from '@/contexts/auth-context'
+import { useFeatures } from '@/hooks/use-features'
 import { linkHost } from '@/lib/posts/first-link'
 import { cn } from '@/lib/utils'
 import { usePostsControllerGetLinkPreview } from '@/src/lib/api/generated/posts/posts'
@@ -20,11 +21,14 @@ import { usePostsControllerGetLinkPreview } from '@/src/lib/api/generated/posts/
  */
 export function PostLinkPreview({ url, compact = false }: { url: string; compact?: boolean }) {
   const { isAuthenticated } = useAuth()
-  const { data: preview, isLoading } = usePostsControllerGetLinkPreview(
+  const { linkPreviews } = useFeatures()
+  // Switched off, a link stays a plain link, the same as for a guest.
+  const canPreview = isAuthenticated && linkPreviews
+  const { data: fetched, isLoading } = usePostsControllerGetLinkPreview(
     { url },
     {
       query: {
-        enabled: isAuthenticated,
+        enabled: canPreview,
         select: (response) => response.data,
         // A page's title and image change rarely, and each fetch is a server-side request.
         staleTime: 60 * 60 * 1000,
@@ -33,11 +37,13 @@ export function PostLinkPreview({ url, compact = false }: { url: string; compact
     },
   )
 
+  // A disabled query still returns what it cached while the flag was assumed on.
+  const preview = canPreview ? fetched : undefined
   const host = linkHost(url)
   const image = preview?.images?.[0] ?? preview?.image ?? null
   const title = preview?.title?.trim()
 
-  if (isAuthenticated && isLoading) {
+  if (canPreview && isLoading) {
     return (
       <div
         aria-hidden="true"

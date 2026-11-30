@@ -1,11 +1,13 @@
-import { BadRequestException, Injectable } from '@nestjs/common'
+import { BadRequestException, Injectable, Optional } from '@nestjs/common'
 import { getPreviewFromContent } from 'link-preview-js'
+import { LinkPreviewCache } from './link-preview.cache'
 import { LinkCopyReason, LinkFetchError } from './link-fetch-error'
 import { safeFetch, validateSafeFetchUrl, type SafeFetchResult } from './safe-fetch'
 
 const TIMEOUT_MS = 4000
-// A page's metadata is in its <head>, which fits well inside this.
-const MAX_BYTES = 512 * 1024
+// A page's metadata is in its <head>, but some heads are mostly inline script: Gemini's share
+// pages put their og: tags about 850 KB in. Still bounded, and the 4 s timeout caps slow ones.
+const MAX_BYTES = 1024 * 1024
 const USER_AGENT = 'Mozilla/5.0 (compatible; Unishare/1.0)'
 
 /**
@@ -13,12 +15,36 @@ const USER_AGENT = 'Mozilla/5.0 (compatible; Unishare/1.0)'
  * an arbitrary site just to draw a preview.
  *
  * The shared fetch owns URL validation, address checks, DNS pinning and redirect handling.
- * Previews still consume only the first 512 KB, matching the endpoint's historical behavior.
+ * Previews still consume only the first 1 MB, whatever the response declares.
+ *
+ * Results are cached, failures too for a shorter time (see `LinkPreviewCache`). A hit makes no
+ * request at all, so the address checks only matter on a miss, when the page is actually fetched.
  */
 @Injectable()
 export class LinkPreviewService {
+  constructor(@Optional() private readonly cache?: LinkPreviewCache) {}
+
   async getLinkPreview(url: string) {
     const parsed = this.parse(url)
+    const key = parsed.href
+
+    const cached = await this.cache?.get(key)
+    if (cached?.ok) return cached.preview as Awaited<ReturnType<typeof getPreviewFromContent>>
+    if (cached) throw new BadRequestException(cached.message)
+
+    try {
+      const preview = await this.fetchPreview(parsed)
+      await this.cache?.set(key, { ok: true, preview })
+      return preview
+    } catch (err) {
+      if (err instanceof BadRequestException) {
+        await this.cache?.set(key, { ok: false, message: err.message })
+      }
+      throw err
+    }
+  }
+
+  private async fetchPreview(parsed: URL) {
     let page: SafeFetchResult
     try {
       page = await safeFetch(parsed.href, {

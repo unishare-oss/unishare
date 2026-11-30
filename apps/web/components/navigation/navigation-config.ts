@@ -11,6 +11,7 @@ import {
   Flag,
   Home,
   LayoutGrid,
+  Megaphone,
   MessageSquare,
   MessageSquareHeart,
   MessageSquarePlus,
@@ -101,6 +102,7 @@ export const guestPhoneTabs: NavigationItem[] = [today, saved, boards, profile]
 const adminOnlyItems: NavigationItem[] = [
   { href: '/admin/users', label: 'Users', icon: Users },
   { href: '/admin/audit', label: 'Audit Log', shortLabel: 'Audit', icon: ScrollText },
+  { href: '/admin/notices', label: 'Site Notices', shortLabel: 'Notices', icon: Megaphone },
 ]
 
 /** The Moderation group's items for a role, or none for anyone else. */

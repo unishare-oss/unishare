@@ -134,17 +134,7 @@
     "rootDir": "src",
     "testRegex": ".*\\.spec\\.ts$",
     "transform": {
-      "^.+\\.ts$": "ts-jest",
-      "^.+\\.js$": [
-        "ts-jest",
-        {
-          "tsconfig": {
-            "allowJs": true,
-            "module": "commonjs"
-          },
-          "isolatedModules": true
-        }
-      ]
+      "^.+\\.(t|j)s$": "ts-jest"
     },
     "moduleNameMapper": {
       "^@/(.*)$": "<rootDir>/$1",
@@ -156,9 +146,6 @@
     ],
     "coverageDirectory": "../coverage",
     "testEnvironment": "node",
-    "maxWorkers": 3,
-    "transformIgnorePatterns": [
-      "/node_modules/(?!(\\.pnpm/@nestjs\\+bull[^/]*/node_modules/)?@nestjs/bull)"
-    ]
+    "maxWorkers": 3
   }
 }

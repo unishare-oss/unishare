@@ -10,7 +10,7 @@ export interface SafeFetchOptions {
   maxBytes: number
   timeoutMs: number
   headers?: Record<string, string>
-  /** Link previews intentionally read the first 512 KB even when the response declares more. */
+  /** Link previews intentionally read the first 1 MB even when the response declares more. */
   allowPreviewPrefixBeyondDeclaredLength?: boolean
 }
 

@@ -20,6 +20,7 @@ import {
 import { useTheme } from '@unishare-oss/unitheme/react'
 import { isDarkTheme } from '@unishare-oss/unitheme'
 import { cn } from '@/lib/utils'
+import { ExamCountdownChip } from '@/components/exams/exam-countdown-chip'
 import { useUIStore } from '@/lib/store'
 import { UserAvatar } from '@/components/shared/user-avatar'
 import { signOut } from '@/src/lib/auth/sign-out'
@@ -131,7 +132,7 @@ function ThemeButton({ collapsed }: { collapsed: boolean }) {
       onClick={() => setTheme(dark ? LIGHT_THEME : DARK_THEME)}
       aria-label={label}
       className={cn(
-        'mt-auto flex flex-none items-center gap-3 rounded-(--r-s) px-3 py-2 text-[13px] font-semibold text-muted-foreground outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 max-[1180px]:justify-center',
+        'mt-auto flex flex-none items-center gap-3 rounded-(--r-s) px-3 py-2 text-[13px] font-semibold text-muted-foreground outline-none transition-[background-color,color] duration-150 motion-reduce:transition-none hover:bg-surface-2 hover:text-ink focus-visible:ring-[3px] focus-visible:ring-ring/50 max-[1180px]:justify-center',
         collapsed && 'justify-center px-0',
       )}
     >
@@ -225,18 +226,25 @@ export function AppRail() {
             type="button"
             onClick={toggleSidebar}
             aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            className="flex size-8 shrink-0 items-center justify-center rounded-(--r-s) text-muted-foreground outline-none hover:bg-surface-2 max-[1180px]:hidden focus-visible:ring-[3px] focus-visible:ring-ring/50"
+            className="flex size-8 shrink-0 items-center justify-center rounded-(--r-s) text-muted-foreground outline-none transition-[background-color,color] duration-150 motion-reduce:transition-none hover:bg-surface-2 hover:text-ink max-[1180px]:hidden focus-visible:ring-[3px] focus-visible:ring-ring/50"
           >
             {collapsed ? <ChevronRight className="size-4" /> : <ChevronLeft className="size-4" />}
           </button>
         </div>
+
+        {/* The full pill in a wide rail; the narrow one (collapsed, or under 1180px) gets the short form. */}
+        {!collapsed && <ExamCountdownChip className="mx-0.5 max-[1180px]:hidden" />}
+        <ExamCountdownChip
+          compact
+          className={cn('mx-auto', !collapsed && 'hidden max-[1180px]:inline-flex')}
+        />
 
         {isAuthenticated && (
           <Button
             asChild
             size="sm"
             className={cn(
-              'mx-0.5 h-auto flex-none gap-2.5 px-3 py-1.5 text-[13px] shadow-[0_3px_0_var(--line)] aria-[current=page]:border-brand aria-[current=page]:bg-brand-soft max-[1180px]:px-0 max-[1180px]:py-2',
+              'mx-0.5 h-auto flex-none gap-2.5 px-3 py-1.5 text-[13px] shadow-[0_3px_0_var(--line)] active:shadow-none [@media(hover:hover)_and_(pointer:fine)]:motion-safe:hover:not-active:shadow-[0_5px_0_var(--line)] aria-[current=page]:border-brand aria-[current=page]:bg-brand-soft max-[1180px]:px-0 max-[1180px]:py-2',
               collapsed && 'px-0',
             )}
           >
@@ -245,7 +253,7 @@ export function AppRail() {
               aria-label="Share a note"
               aria-current={pathname === '/posts/new' ? 'page' : undefined}
             >
-              <Plus className="size-[18px]" strokeWidth={2} />
+              <Plus className="size-[18px] -ml-1" strokeWidth={2} />
               {!collapsed && <span className="max-[1180px]:hidden">Share a note</span>}
             </Link>
           </Button>
@@ -283,7 +291,7 @@ export function AppRail() {
             <DropdownMenuTrigger
               aria-label={`Account menu — ${sessionUser.name ?? 'User'}`}
               className={cn(
-                'flex flex-none items-center gap-2.5 rounded-(--r-s) bg-surface px-2.5 py-2 text-left shadow-[inset_0_0_0_2px_var(--line)] outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 max-[1180px]:justify-center max-[1180px]:px-0',
+                'flex flex-none items-center gap-2.5 rounded-(--r-s) bg-surface px-2.5 py-2 text-left shadow-[inset_0_0_0_2px_var(--line)] outline-none transition-shadow duration-150 motion-reduce:transition-none hover:shadow-[inset_0_0_0_2px_var(--edge)] focus-visible:ring-[3px] focus-visible:ring-ring/50 data-[state=open]:shadow-[inset_0_0_0_2px_var(--edge)] max-[1180px]:justify-center max-[1180px]:px-0',
                 collapsed && 'justify-center px-0',
               )}
             >

@@ -7,7 +7,6 @@ import { format } from 'date-fns'
 import type {
   ChatMessageEntity,
   ChatRoomParticipantEntity,
-  LinkPreviewResponseDto,
 } from '@/src/lib/api/generated/unishareAPI.schemas'
 import type { DeliveryStatus } from '@/hooks/use-chat-mutations'
 import { renderWithLinks } from '@/lib/render-with-links'
@@ -25,7 +24,7 @@ import { DeliveryTick } from './delivery-tick'
 import { SeenByPopover } from './seen-by-popover'
 import { ReplyQuote } from './reply-quote'
 import { LinkPreview } from './link-preview'
-import { useChatControllerGetLinkPreview } from '@/src/lib/api/generated/chat/chat'
+import { useMessageLinkPreview } from './use-message-link-preview'
 
 interface ChatMessageBubbleProps {
   message: ChatMessageEntity
@@ -66,11 +65,7 @@ export function ChatMessageBubble({
         ? (message.content.match(/https?:\/\/[^\s<>"{}|\\^`[\]]+/i)?.[0] ?? null)
         : null
 
-  const { data: previewData, isLoading: previewLoading } = useChatControllerGetLinkPreview(
-    { url: firstUrl! },
-    { query: { enabled: !!firstUrl, staleTime: 1000 * 60 * 60, retry: false } },
-  )
-  const preview = (previewData?.data as LinkPreviewResponseDto) ?? null
+  const { preview, isLoading: previewLoading } = useMessageLinkPreview(firstUrl)
   const previewLoaded = !!preview?.title
 
   const isEdited =

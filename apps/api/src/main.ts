@@ -1,5 +1,6 @@
 import 'dotenv/config'
 import './telemetry'
+import { REDIS_URL_DEFAULT } from './config/env.schema'
 import helmet from 'helmet'
 import { json } from 'express'
 import { NestFactory, Reflector } from '@nestjs/core'
@@ -73,7 +74,7 @@ async function bootstrap() {
   }
 
   const redisIoAdapter = new RedisIoAdapter(app)
-  await redisIoAdapter.connectToRedis(process.env.REDIS_URL ?? 'redis://localhost:6379')
+  await redisIoAdapter.connectToRedis(process.env.REDIS_URL || REDIS_URL_DEFAULT)
   app.useWebSocketAdapter(redisIoAdapter)
 
   const port = process.env.PORT ?? 3001
