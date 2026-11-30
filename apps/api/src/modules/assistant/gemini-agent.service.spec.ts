@@ -323,6 +323,40 @@ describe('GeminiAgentService', () => {
       expect(events).toContainEqual({ type: 'text', delta: 'Done.' })
     })
 
+    it('tells Gemini to answer with what it found when the steps run out', async () => {
+      let finalCall:
+        | { contents: { role: string; parts: Record<string, unknown>[] }[]; system: string }
+        | undefined
+      generateContentStream.mockImplementation(
+        async ({
+          config: c,
+          contents,
+        }: {
+          config: { tools?: unknown; systemInstruction: string }
+          contents: never[]
+        }) => {
+          if (c.tools) return chunks(callChunk(callPart('search_posts', { query: 'q' })))
+          finalCall = { contents: structuredClone(contents), system: c.systemInstruction }
+          return chunks(textChunk('Here is what I found.'))
+        },
+      )
+
+      await collect(
+        service().stream([{ role: 'user', parts: [{ text: 'q' }] }], 'p', undefined, {
+          declarations: DECLARATIONS,
+          run: jest.fn().mockResolvedValue({ result: {}, sources: [] }),
+          label: () => 'Searching…',
+        }),
+      )
+
+      // Without being told, Gemini can return nothing after its last function result. The
+      // instruction goes in the system prompt: a text part beside function results is refused.
+      expect(finalCall!.system).toMatch(/answer the student now/i)
+      const last = finalCall!.contents.at(-1)!
+      expect(last.role).toBe('user')
+      expect(last.parts.every((p) => 'functionResponse' in p)).toBe(true)
+    })
+
     it('announces a proposed action so the page can show its confirm card', async () => {
       generateContentStream
         .mockResolvedValueOnce(chunks(callChunk(callPart('comment_on_post', { postId: 'p1' }))))

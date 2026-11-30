@@ -35,6 +35,8 @@ interface StreamChunk {
 }
 
 const SAFETY_REFUSAL = "I can't help with that."
+const OUT_OF_STEPS =
+  '[Unishare: no more lookups for this message. Answer the student now with what you found, and say what you could not find.]'
 /** Said when Gemini ends with no words, card or pointing (it ran out of steps, or gave up). */
 const NO_ANSWER = "I couldn't find an answer to that. Try asking it a different way."
 
@@ -100,7 +102,11 @@ export class GeminiAgentService {
           model: this.model,
           contents,
           config: {
-            systemInstruction: systemPrompt,
+            // Without tools Gemini must answer, and it can return nothing after a function result
+            // unless told to. The instruction goes here: a text part beside function results in
+            // the same turn is refused ("Requests ending with a model turn are not supported").
+            systemInstruction:
+              useTools || runs === 0 ? systemPrompt : `${systemPrompt}\n${OUT_OF_STEPS}`,
             abortSignal: signal,
             ...(useTools && { tools: [{ functionDeclarations: toolset.declarations }] }),
           },
