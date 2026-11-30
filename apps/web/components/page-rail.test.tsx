@@ -16,4 +16,17 @@ describe('PageRail', () => {
     expect(screen.getByText('Main content')).toBeInTheDocument()
     expect(screen.queryByRole('complementary')).not.toBeInTheDocument()
   })
+
+  it('pins the rail beside the content on desktop only', () => {
+    render(<PageRail rail={<p>Rail content</p>}>Main content</PageRail>)
+    const rail = screen.getByRole('complementary')
+    expect(rail).toHaveClass(
+      'min-[1181px]:sticky',
+      'min-[1181px]:top-0',
+      'min-[1181px]:self-start',
+      'min-[1181px]:max-h-screen',
+      'min-[1181px]:overflow-y-auto',
+    )
+    expect(rail).not.toHaveClass('sticky')
+  })
 })

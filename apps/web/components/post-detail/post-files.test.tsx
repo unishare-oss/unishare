@@ -375,3 +375,24 @@ describe('PostFiles PDF document view', () => {
     expect(screen.queryByRole('tablist')).not.toBeInTheDocument()
   })
 })
+
+describe('PostFiles preview header', () => {
+  it('wraps a long file name in full and keeps the close button', async () => {
+    const name = 'CSC345_Neural_Networks_Exam_Notes.pdf'
+    // Over the text preview limit, so the preview opens without a download.
+    const withFile = {
+      ...post('desc'),
+      files: [{ id: 'f1', name, mimeType: 'text/plain', size: 10_000_000, downloads: 0 }],
+    } as unknown as Parameters<typeof PostFiles>[0]['post']
+    render(<PostFiles post={withFile} />)
+
+    await userEvent.click(screen.getByRole('button', { name: `Preview ${name}` }))
+
+    const nameEl = screen.getByRole('heading', { name: /Previewing:/ }).querySelector('[title]')
+    expect(nameEl).toHaveClass('break-all', 'min-w-0')
+    expect(nameEl).not.toHaveClass('truncate')
+    expect(nameEl).toHaveTextContent(name)
+    expect(nameEl).toHaveAttribute('title', name)
+    expect(screen.getByRole('button', { name: 'Close preview' })).toBeInTheDocument()
+  })
+})

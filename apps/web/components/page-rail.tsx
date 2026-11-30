@@ -18,7 +18,7 @@ export function PageRail({ children, rail }: { children: ReactNode; rail?: React
       {rail && (
         <aside
           aria-label="Side panel"
-          className="grid min-w-0 content-start items-start gap-4 empty:hidden min-[761px]:max-[1180px]:grid-cols-2 min-[1181px]:sticky min-[1181px]:top-0 min-[1181px]:pt-[22px]"
+          className="grid min-w-0 content-start items-start gap-4 empty:hidden min-[761px]:max-[1180px]:grid-cols-2 min-[1181px]:sticky min-[1181px]:top-0 min-[1181px]:max-h-screen min-[1181px]:self-start min-[1181px]:overflow-y-auto min-[1181px]:pt-[22px]"
         >
           {rail}
         </aside>
