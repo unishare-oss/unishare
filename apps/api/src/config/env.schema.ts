@@ -76,6 +76,11 @@ const schema = z.looseObject({
   AI_EMBEDDING_MODEL: optionalString(),
   AI_EMBEDDING_DIMENSIONS: z.preprocess(blank, int(1).optional()),
 
+  // Assistant: no key means it answers 503, as the AI features above do
+  ASSISTANT_GEMINI_API_KEY: optionalString(),
+  ASSISTANT_GEMINI_BASE_URL: optionalUrl(),
+  ASSISTANT_MODEL: optionalString(),
+
   // Decks (Presenton)
   PRESENTON_BASE_URL: optionalUrl(),
   PRESENTON_API_KEY: optionalString(),
