@@ -1,5 +1,6 @@
 import { BadRequestException } from '@nestjs/common'
 import * as dns from 'dns'
+import { Readable } from 'stream'
 import type { CachedPreview, LinkPreviewCache } from './link-preview.cache'
 import { LinkPreviewService } from './link-preview.service'
 import { fetchPinned } from './pinned-request'
@@ -7,6 +8,10 @@ import { fetchPinned } from './pinned-request'
 jest.mock('./pinned-request', () => ({ fetchPinned: jest.fn() }))
 
 const HTML = '<html><head><meta property="og:title" content="Example page"></head></html>'
+
+/** A fresh stream per call, as every real response has its own body. */
+const respond = (status: number, headers: Record<string, string>, body: string) => () =>
+  Promise.resolve({ status, headers, body: Readable.from(body ? [body] : []) })
 
 /** An in-memory stand-in for the Redis cache. */
 function memoryCache() {
@@ -34,7 +39,7 @@ describe('LinkPreviewService with a cache', () => {
   it('fetches a link once, then answers from the cache', async () => {
     const { cache } = memoryCache()
     const service = new LinkPreviewService(cache as unknown as LinkPreviewCache)
-    fetch.mockResolvedValue({ status: 200, headers: { 'content-type': 'text/html' }, body: HTML })
+    fetch.mockImplementation(respond(200, { 'content-type': 'text/html' }, HTML))
 
     const first = await service.getLinkPreview('https://example.com/a')
     const second = await service.getLinkPreview('https://example.com/a')
@@ -47,7 +52,7 @@ describe('LinkPreviewService with a cache', () => {
   it('keys the same page written two ways as one', async () => {
     const { cache } = memoryCache()
     const service = new LinkPreviewService(cache as unknown as LinkPreviewCache)
-    fetch.mockResolvedValue({ status: 200, headers: { 'content-type': 'text/html' }, body: HTML })
+    fetch.mockImplementation(respond(200, { 'content-type': 'text/html' }, HTML))
 
     await service.getLinkPreview('https://EXAMPLE.com/a')
     await service.getLinkPreview('https://example.com/a')
@@ -58,7 +63,7 @@ describe('LinkPreviewService with a cache', () => {
   it('remembers a link that has no preview, with the same error', async () => {
     const { cache, entries } = memoryCache()
     const service = new LinkPreviewService(cache as unknown as LinkPreviewCache)
-    fetch.mockResolvedValue({ status: 404, headers: {}, body: '' })
+    fetch.mockImplementation(respond(404, {}, ''))
 
     await expect(service.getLinkPreview('https://example.com/gone')).rejects.toThrow(
       'Could not fetch link preview',
@@ -87,7 +92,7 @@ describe('LinkPreviewService with a cache', () => {
 
   it('still works with no cache at all', async () => {
     const service = new LinkPreviewService()
-    fetch.mockResolvedValue({ status: 200, headers: { 'content-type': 'text/html' }, body: HTML })
+    fetch.mockImplementation(respond(200, { 'content-type': 'text/html' }, HTML))
 
     await expect(service.getLinkPreview('https://example.com/a')).resolves.toMatchObject({
       title: 'Example page',

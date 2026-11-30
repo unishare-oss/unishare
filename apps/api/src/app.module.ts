@@ -33,6 +33,7 @@ import { ReportsModule } from './modules/reports/reports.module'
 import { AuditModule } from './modules/audit/audit.module'
 import { ChatModule } from './modules/chat/chat.module'
 import { AiSummaryModule } from './modules/ai-summary/ai-summary.module'
+import { ReadingDocModule } from './modules/reading-doc/reading-doc.module'
 import { ReadingListsModule } from './modules/reading-lists/reading-lists.module'
 import { FeedbackModule } from './modules/feedback/feedback.module'
 import { QuizzesModule } from './modules/quizzes/quizzes.module'
@@ -48,17 +49,24 @@ import { MetricsController } from './metrics/metrics.controller'
 import { MetricsModule } from './metrics/metrics.module'
 import { McpModule } from './modules/mcp/mcp.module'
 import { DecksModule } from './modules/decks/decks.module'
+import { LinkCopiesModule } from './modules/link-copies/link-copies.module'
 import { BullMQOtel } from 'bullmq-otel'
+import { CONFIG_MODULE_OPTIONS } from './config/env.schema'
+import { redisUrl } from './config/redis-url'
+import { GLOBAL_THROTTLER, GlobalThrottlerGuard } from './common/guards/global-throttler.guard'
+import { RATE_LIMIT_DEFAULT } from './config/env.schema'
+import { AppConfigModule } from './config/app-config.module'
 
 @Module({
   imports: [
-    ConfigModule.forRoot({ isGlobal: true }),
+    ConfigModule.forRoot(CONFIG_MODULE_OPTIONS),
+    AppConfigModule,
     BullModule.forRootAsync({
       inject: [ConfigService],
       useFactory: (config: ConfigService) => {
         // Parsed rather than passed through: ioredis takes a URL in its constructor, but
         // BullMQ's `connection` is an options object, so the URL has to be unpacked.
-        const url = new URL(config.get<string>('REDIS_URL', 'redis://localhost:6379'))
+        const url = new URL(redisUrl(config))
         return {
           telemetry: new BullMQOtel({ tracerName: 'unishare-queues' }),
           connection: {
@@ -76,9 +84,18 @@ import { BullMQOtel } from 'bullmq-otel'
     }),
     ThrottlerModule.forRootAsync({
       imports: [RedisThrottlerStorageModule],
-      inject: [RedisThrottlerStorageService],
-      useFactory: (storage: RedisThrottlerStorageService) => ({
-        throttlers: [{ ttl: 60000, limit: 20 }],
+      inject: [RedisThrottlerStorageService, ConfigService],
+      useFactory: (storage: RedisThrottlerStorageService, config: ConfigService) => ({
+        throttlers: [
+          // The default for routes that opt in with UserThrottlerGuard.
+          { ttl: 60000, limit: 20 },
+          // Every route, per visitor (GlobalThrottlerGuard).
+          {
+            name: GLOBAL_THROTTLER,
+            ttl: 60000,
+            limit: config.get<number>('RATE_LIMIT_PER_MINUTE') ?? RATE_LIMIT_DEFAULT,
+          },
+        ],
         storage,
       }),
     }),
@@ -86,7 +103,7 @@ import { BullMQOtel } from 'bullmq-otel'
       isGlobal: true,
       inject: [ConfigService],
       useFactory: (config: ConfigService) => ({
-        stores: [new KeyvRedis(config.get<string>('REDIS_URL', 'redis://localhost:6379'))],
+        stores: [new KeyvRedis(redisUrl(config))],
       }),
     }),
     PrometheusModule.register({
@@ -118,10 +135,12 @@ import { BullMQOtel } from 'bullmq-otel'
     AuditModule,
     ChatModule,
     AiSummaryModule,
+    ReadingDocModule,
     ReadingListsModule,
     FeedbackModule,
     QuizzesModule,
     DecksModule,
+    LinkCopiesModule,
     ExamsModule,
     NoticesModule,
     MyCoursesModule,
@@ -135,6 +154,7 @@ import { BullMQOtel } from 'bullmq-otel'
     AppService,
     { provide: APP_GUARD, useClass: SharedTermsGuard },
     { provide: APP_GUARD, useClass: GuestReadOnlyGuard },
+    { provide: APP_GUARD, useClass: GlobalThrottlerGuard },
   ],
 })
 export class AppModule {}

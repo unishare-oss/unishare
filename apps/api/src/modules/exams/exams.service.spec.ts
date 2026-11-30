@@ -1,3 +1,4 @@
+import { FeaturesService } from '@/config/features.service'
 import { Test, TestingModule } from '@nestjs/testing'
 import { BadRequestException, NotFoundException } from '@nestjs/common'
 import { ExamsService } from './exams.service'
@@ -6,6 +7,9 @@ import { CoursesService } from '@/modules/courses/courses.service'
 import { NotificationsService } from '@/modules/notifications/notifications.service'
 import { MyCoursesService } from '@/modules/my-courses/my-courses.service'
 import { UniversityScope } from '@/common/university-scope'
+
+/** Shared so a test can switch a flag off. */
+const features = { isEnabled: jest.fn() }
 
 const U1: UniversityScope = { kind: 'university', universityId: 'u1' }
 const ADMIN: UniversityScope = { kind: 'all' }
@@ -54,6 +58,14 @@ describe('ExamsService', () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         ExamsService,
+        {
+          provide: FeaturesService,
+          // Every flag on for each test; a test switches one off with features.isEnabled.
+          useFactory: () => {
+            features.isEnabled.mockReset().mockReturnValue(true)
+            return features
+          },
+        },
         { provide: ExamsRepository, useValue: repo },
         { provide: CoursesService, useValue: coursesService },
         { provide: NotificationsService, useValue: notificationsService },
@@ -711,6 +723,25 @@ describe('ExamsService', () => {
       )
       expect(repo.releaseFinalReminder).toHaveBeenCalledWith('bad-final')
       expect(repo.releaseFinalReminder).toHaveBeenCalledTimes(1)
+    })
+
+    it('sends no reminders at all while exam reminders are off', async () => {
+      features.isEnabled.mockImplementation((flag: string) => flag !== 'examReminders')
+      repo.findDueForReminder.mockResolvedValue([
+        exam('2026-11-30T02:00:00.000Z', { reminderSentAt: null }),
+      ])
+      repo.findDueForFinalReminder.mockResolvedValue([exam('2026-11-20T02:00:00.000Z')])
+
+      await service.sendDueReminders(now)
+      await service.remindIfDue(
+        exam('2026-11-20T02:00:00.000Z', { reminderSentAt: null }) as never,
+        now,
+      )
+
+      expect(repo.findDueForReminder).not.toHaveBeenCalled()
+      expect(repo.claimReminder).not.toHaveBeenCalled()
+      expect(notificationsService.notifyExamReminder).not.toHaveBeenCalled()
+      expect(notificationsService.notifyExamFinalReminder).not.toHaveBeenCalled()
     })
 
     it('also stamps the final reminder when a new exam this close is reminded at once', async () => {

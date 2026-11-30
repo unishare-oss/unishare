@@ -1,3 +1,4 @@
+import { PrismaPg } from '@prisma/adapter-pg'
 import { PrismaService } from '@/prisma/prisma.service'
 import { FilesRepository } from './files.repository'
 import { PendingUploadsRepository } from '@/modules/storage/pending-uploads.repository'
@@ -114,5 +115,50 @@ describe('FilesRepository.createWithPendingClaim', () => {
     )
     await service.cleanupExpiredBatch(new Date('2026-11-17T00:00:00Z'))
     expect(storage.deleteFile).not.toHaveBeenCalledWith('posts/u1/a.pdf')
+  })
+})
+
+describe('FilesRepository reading doc projection', () => {
+  it('selects a ready reading doc only from the specified post and file', async () => {
+    const readingDoc = { version: 1, source: 'pdf', blocks: [] }
+    const findFirst = jest.fn().mockResolvedValue({ readingDoc })
+    const repository = new FilesRepository({ file: { findFirst } } as unknown as PrismaService)
+
+    await expect(repository.findReadingDoc('p1', 'f1')).resolves.toEqual(readingDoc)
+    expect(findFirst).toHaveBeenCalledWith({
+      where: { id: 'f1', postId: 'p1', readingStatus: 'READY' },
+      select: { readingDoc: true },
+    })
+  })
+
+  it('omits the document from metadata and file release queries', async () => {
+    const queryRaw = jest.fn().mockResolvedValue({ columnNames: [], columnTypes: [], rows: [] })
+    const connect = jest.spyOn(PrismaPg.prototype, 'connect').mockResolvedValue({
+      provider: 'postgres',
+      adapterName: '@prisma/adapter-pg',
+      queryRaw,
+      dispose: jest.fn(),
+    } as never)
+    const prisma = new PrismaService()
+    const transaction = jest.spyOn(prisma, '$transaction').mockImplementation(async (run) => {
+      if (typeof run !== 'function') throw new Error('Expected a transaction callback')
+      return run(prisma)
+    })
+    try {
+      const repository = new FilesRepository(prisma)
+
+      await expect(repository.findById('f1')).resolves.toBeNull()
+      await expect(repository.release('f1', jest.fn())).resolves.toBeNull()
+
+      expect(queryRaw).toHaveBeenCalledTimes(2)
+      for (const [{ sql }] of queryRaw.mock.calls) {
+        expect(sql).toContain('"file"."key"')
+        expect(sql).not.toContain('"readingDoc"')
+      }
+    } finally {
+      transaction.mockRestore()
+      await prisma.$disconnect()
+      connect.mockRestore()
+    }
   })
 })

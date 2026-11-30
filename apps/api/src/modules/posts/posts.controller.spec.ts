@@ -1,4 +1,12 @@
-import { ForbiddenException, ServiceUnavailableException } from '@nestjs/common'
+import {
+  type ExecutionContext,
+  ForbiddenException,
+  ServiceUnavailableException,
+} from '@nestjs/common'
+import { GUARDS_METADATA } from '@nestjs/common/constants'
+import { Reflector } from '@nestjs/core'
+import { ThrottlerException } from '@nestjs/throttler'
+import { UserThrottlerGuard } from '@/common/guards/user-throttler.guard'
 import { Response } from 'express'
 import { PostsController } from './posts.controller'
 import { PostsService } from './posts.service'
@@ -6,6 +14,8 @@ import { TrendingService } from '@/modules/trending/trending.service'
 import type { LinkPreviewService } from '../link-preview/link-preview.service'
 import { AiChatStreamEvent } from '../ai-summary/ai-summary.service'
 import { AiChatDto } from './dto/ai-chat.dto'
+
+jest.mock('@/auth/auth.config', () => ({ auth: {} }))
 
 /**
  * The SSE half of AI chat: what actually goes down the wire, and — just as important — WHEN the
@@ -52,6 +62,50 @@ function fakeResponse() {
 
 const session = { user: { id: 'u1' } } as never
 const dto: AiChatDto = { messages: [{ role: 'user', content: 'What is an eigenvalue?' }] }
+
+describe('PostsController write throttle', () => {
+  it('allows ten creates and updates combined per student per minute', async () => {
+    const hits = new Map<string, number>()
+    const increment = jest.fn(async (key: string, ttl: number, limit: number) => {
+      const totalHits = (hits.get(key) ?? 0) + 1
+      hits.set(key, totalHits)
+      return {
+        totalHits,
+        timeToExpire: ttl / 1000,
+        isBlocked: totalHits > limit,
+        timeToBlockExpire: ttl / 1000,
+      }
+    })
+    const guard = new UserThrottlerGuard(
+      [{ limit: 20, ttl: 60_000 }],
+      { increment },
+      new Reflector(),
+    )
+    await guard.onModuleInit()
+    const { create, update } = PostsController.prototype
+    for (const handler of [create, update]) {
+      expect(Reflect.getMetadata(GUARDS_METADATA, handler)).toContain(UserThrottlerGuard)
+    }
+
+    function write(handler: typeof create | typeof update, userId: string) {
+      return guard.canActivate({
+        getHandler: () => handler,
+        getClass: () => PostsController,
+        switchToHttp: () => ({
+          getRequest: () => ({ session: { user: { id: userId } } }),
+          getResponse: () => ({ header: jest.fn() }),
+        }),
+      } as unknown as ExecutionContext)
+    }
+
+    for (let i = 0; i < 10; i++) {
+      await expect(write(i % 2 ? update : create, 'student-1')).resolves.toBe(true)
+    }
+    await expect(write(update, 'student-1')).rejects.toBeInstanceOf(ThrottlerException)
+    await expect(write(create, 'student-2')).resolves.toBe(true)
+    expect(increment).toHaveBeenCalledWith(expect.any(String), 60_000, 10, 60_000, 'default')
+  })
+})
 
 describe('PostsController AI chat stream', () => {
   let controller: PostsController

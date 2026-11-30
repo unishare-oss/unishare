@@ -1,3 +1,4 @@
+import { redisUrl } from '@/config/redis-url'
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common'
 import { ConfigService } from '@nestjs/config'
 import Redis from 'ioredis'
@@ -44,7 +45,7 @@ export class NotificationsBus implements OnModuleInit, OnModuleDestroy {
   constructor(private readonly config: ConfigService) {}
 
   onModuleInit() {
-    this.pub = new Redis(this.config.get<string>('REDIS_URL', 'redis://localhost:6379'))
+    this.pub = new Redis(redisUrl(this.config))
     // A subscribed connection can do nothing else, so it gets its own.
     this.sub = this.pub.duplicate()
     // Without these an 'error' event is an uncaught exception and takes the API down.

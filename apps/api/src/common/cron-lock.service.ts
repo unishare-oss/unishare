@@ -1,3 +1,4 @@
+import { redisUrl } from '@/config/redis-url'
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common'
 import { ConfigService } from '@nestjs/config'
 import { randomUUID } from 'node:crypto'
@@ -48,7 +49,7 @@ export class CronLockService implements CronLock, OnModuleInit, OnModuleDestroy 
   constructor(private readonly config: ConfigService) {}
 
   onModuleInit() {
-    this.redis = new Redis(this.config.get<string>('REDIS_URL', 'redis://localhost:6379'))
+    this.redis = new Redis(redisUrl(this.config))
     // Required, not decorative: an unhandled 'error' on an EventEmitter is an uncaught
     // exception, and this app installs no process-level handler, so a Redis blip without
     // this listener takes the API down.

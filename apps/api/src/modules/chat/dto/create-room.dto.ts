@@ -1,3 +1,4 @@
+import { CHAT_LIMITS } from '@unishare/config'
 import {
   IsEnum,
   IsArray,
@@ -33,9 +34,9 @@ export class CreateRoomDto {
   @ArrayMinSize(1)
   participantIds: string[]
 
-  @ApiPropertyOptional({ maxLength: 30 })
+  @ApiPropertyOptional({ maxLength: CHAT_LIMITS.groupNameMax })
   @IsString()
-  @MaxLength(30)
+  @MaxLength(CHAT_LIMITS.groupNameMax)
   @IsOptional()
   name?: string
 

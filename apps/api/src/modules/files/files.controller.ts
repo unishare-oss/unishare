@@ -1,5 +1,5 @@
 import { Body, Controller, Delete, Get, Param, Post } from '@nestjs/common'
-import { ApiOkResponse, ApiTags } from '@nestjs/swagger'
+import { ApiNotFoundResponse, ApiOkResponse, ApiTags } from '@nestjs/swagger'
 import { Session, UserSession } from '@thallesp/nestjs-better-auth'
 import { UserRole } from '@/generated/prisma/client'
 import { ResponseMessage } from '@/common/decorators/response-message.decorator'
@@ -10,12 +10,24 @@ import { FilesService } from './files.service'
 import { ConfirmFileUploadDto } from './dto/confirm-file-upload.dto'
 import { DownloadUrlEntity } from './entities/download-url.entity'
 import { FileEntity } from './entities/file.entity'
+import { ReadingDocEntity } from '../reading-doc/reading-doc.entity'
 
 @ApiTags('files')
 @GuestReadOnly()
 @Controller('posts/:postId/files')
 export class FilesController {
   constructor(private readonly filesService: FilesService) {}
+
+  @Get(':fileId/reading-doc')
+  @ApiOkResponse({ type: ReadingDocEntity })
+  @ApiNotFoundResponse({ description: 'Post or reading document not found' })
+  getReadingDoc(
+    @Param('postId') postId: string,
+    @Param('fileId') fileId: string,
+    @UniversityScopeParam() scope: UniversityScope,
+  ) {
+    return this.filesService.getReadingDoc(postId, fileId, scope)
+  }
 
   @Get(':fileId/url')
   @ApiOkResponse({ type: DownloadUrlEntity })

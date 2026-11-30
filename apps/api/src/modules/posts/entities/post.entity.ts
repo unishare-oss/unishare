@@ -1,4 +1,12 @@
-import { IngestStatus, PostStatus, PostType, PostPublicationStatus } from '@/generated/prisma/enums'
+import {
+  IngestStatus,
+  ReadingStatus,
+  LinkCopyReason,
+  LinkCopyStatus,
+  PostStatus,
+  PostType,
+  PostPublicationStatus,
+} from '@/generated/prisma/enums'
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger'
 
 export class PostTagEntity {
@@ -87,8 +95,17 @@ export class PostFileEntity {
   @ApiProperty({ enum: IngestStatus, enumName: 'IngestStatus' })
   ingestStatus: IngestStatus
 
+  @ApiProperty({ enum: ReadingStatus, enumName: 'ReadingStatus' })
+  readingStatus: ReadingStatus
+
   @ApiPropertyOptional({ nullable: true, type: Date })
   ingestedAt: Date | null
+
+  @ApiPropertyOptional({ nullable: true, type: String })
+  copiedFromUrl: string | null
+
+  @ApiPropertyOptional({ nullable: true, type: Date })
+  copiedAt: Date | null
 }
 
 export class PostCountEntity {
@@ -198,4 +215,27 @@ export class PostEntity {
   tags: PostTagEntity[]
 }
 
-export class PostDetailEntity extends PostEntity {}
+export class LinkCopyEntity {
+  @ApiProperty()
+  id: string
+
+  @ApiProperty()
+  url: string
+
+  @ApiProperty({ enum: LinkCopyStatus, enumName: 'LinkCopyStatus' })
+  status: LinkCopyStatus
+
+  @ApiPropertyOptional({ enum: LinkCopyReason, enumName: 'LinkCopyReason', nullable: true })
+  reason: LinkCopyReason | null
+
+  @ApiPropertyOptional({ nullable: true, type: String })
+  fileId: string | null
+
+  @ApiProperty()
+  createdAt: Date
+}
+
+export class PostDetailEntity extends PostEntity {
+  @ApiProperty({ type: [LinkCopyEntity] })
+  linkCopies: LinkCopyEntity[]
+}

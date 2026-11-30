@@ -1,5 +1,7 @@
 'use client'
 
+import { REPORT_LIMITS } from '@unishare/config'
+
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Flag } from 'lucide-react'
@@ -116,16 +118,19 @@ export function ReportDialog({
 
           <div className="space-y-1.5">
             <label className="text-sm text-text-muted">
-              Additional context <span className="text-xs">(optional, max 500 chars)</span>
+              Additional context{' '}
+              <span className="text-xs">(optional, max {REPORT_LIMITS.commentMax} chars)</span>
             </label>
             <textarea
               value={comment}
-              onChange={(e) => setComment(e.target.value.slice(0, 500))}
+              onChange={(e) => setComment(e.target.value.slice(0, REPORT_LIMITS.commentMax))}
               rows={3}
               placeholder="Add any details that would help our moderators..."
               className="w-full resize-none rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground placeholder:text-text-muted focus:outline-none focus:ring-2 focus:ring-brand"
             />
-            <p className="text-right text-xs text-text-muted">{comment.length}/500</p>
+            <p className="text-right text-xs text-text-muted">
+              {comment.length}/{REPORT_LIMITS.commentMax}
+            </p>
           </div>
 
           <Button onClick={handleSubmit} disabled={!selectedReason || isPending} className="w-full">

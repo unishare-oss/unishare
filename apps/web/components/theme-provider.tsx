@@ -2,10 +2,11 @@
 
 import type { ReactNode } from 'react'
 import { ThemeProvider as SharedThemeProvider } from '@unishare-oss/unitheme/react'
-import { createThemeAdapter, type ThemeId } from '@unishare-oss/unitheme'
+import type { ThemeId } from '@unishare-oss/unitheme'
+import { createAccountThemeAdapter } from '@/lib/theme-adapter'
 import { authClient } from '@/src/lib/auth/client'
 
-const adapter = createThemeAdapter('/api/uniauth/theme', true)
+const adapter = createAccountThemeAdapter()
 
 export function ThemeProvider({
   children,

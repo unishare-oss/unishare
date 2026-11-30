@@ -1,3 +1,4 @@
+import { FeaturesService } from '@/config/features.service'
 import { Test, TestingModule } from '@nestjs/testing'
 import { getQueueToken } from '@nestjs/bullmq'
 import { PrismaService } from '@/prisma/prisma.service'
@@ -14,6 +15,9 @@ import {
   MAX_ATTEMPTS,
   WAITING_SCAN_LIMIT,
 } from './decks.constants'
+
+/** Shared so a test can switch a flag off. */
+const features = { isEnabled: jest.fn() }
 
 /**
  * Covers the two behaviours that are easy to get subtly wrong and expensive when they are:
@@ -88,6 +92,14 @@ describe('DecksService', () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         DecksService,
+        {
+          provide: FeaturesService,
+          // Every flag on for each test; a test switches one off with features.isEnabled.
+          useFactory: () => {
+            features.isEnabled.mockReset().mockReturnValue(true)
+            return features
+          },
+        },
         { provide: PrismaService, useValue: prisma },
         { provide: StorageService, useValue: storage },
         { provide: getQueueToken(DECK_QUEUE), useValue: queue },
@@ -186,6 +198,16 @@ describe('DecksService', () => {
       await service.createDeck('user-1', { prompt: 'a topic worth covering' })
       expect(prisma.deck.create.mock.calls[0][0].data.verbosity).toBe(DEFAULT_VERBOSITY)
       expect(DEFAULT_VERBOSITY).toBe('concise')
+    })
+
+    it.each([
+      [true, true],
+      [false, false],
+    ])('records web search as asked only while it is on (on: %s)', async (on, stored) => {
+      features.isEnabled.mockImplementation((flag: string) => flag !== 'deckWebSearch' || on)
+      prisma.deck.findMany.mockResolvedValue([])
+      await service.createDeck('user-1', { prompt: 'a topic worth covering', webSearch: true })
+      expect(prisma.deck.create.mock.calls[0][0].data.webSearch).toBe(stored)
     })
 
     it('configures retries with backoff', async () => {

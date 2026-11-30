@@ -1,3 +1,6 @@
+import { SkipThrottle } from '@nestjs/throttler'
+import { GLOBAL_THROTTLER } from '@/common/guards/global-throttler.guard'
+import { RequireFeature } from '@/config/require-feature.decorator'
 import {
   Body,
   Controller,
@@ -38,6 +41,7 @@ import { DecksFrameAuthService } from './decks.frame-auth.service'
 
 @ApiTags('decks')
 @GuestReadOnly()
+@RequireFeature('decks')
 @Controller('decks')
 export class DecksController {
   constructor(
@@ -58,6 +62,8 @@ export class DecksController {
    */
   @Get('frame-auth')
   @OptionalAuth()
+  // Called once for every asset the editor loads, so it would spend a visitor's whole allowance.
+  @SkipThrottle({ [GLOBAL_THROTTLER]: true })
   @ApiExcludeEndpoint()
   @Header('Cache-Control', 'no-store')
   async frameAuthorize(

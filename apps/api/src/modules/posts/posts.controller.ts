@@ -1,3 +1,4 @@
+import { RequireFeature } from '@/config/require-feature.decorator'
 import {
   Body,
   Controller,
@@ -77,6 +78,9 @@ export class PostsController {
   ) {}
 
   @Post()
+  @UseGuards(UserThrottlerGuard)
+  @ThrottleBucket('post-write')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @ApiCreatedResponse({ type: PostDetailEntity })
   @ApiNotFoundResponse({ description: 'Course not found in your university' })
   @ResponseMessage('Post created successfully')
@@ -119,6 +123,7 @@ export class PostsController {
    * server-side request, and every new guest would bring a fresh limit.
    */
   @Get('link-preview')
+  @RequireFeature('linkPreviews')
   @UseGuards(UserThrottlerGuard)
   @Throttle({ default: { limit: 30, ttl: 60000 } })
   @ThrottleBucket('post-link-preview')
@@ -276,6 +281,9 @@ export class PostsController {
   }
 
   @Patch(':id')
+  @UseGuards(UserThrottlerGuard)
+  @ThrottleBucket('post-write')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @ApiOkResponse({ type: PostDetailEntity })
   @ResponseMessage('Post updated successfully')
   update(
@@ -298,6 +306,7 @@ export class PostsController {
   }
 
   @Post(':id/ai-chat')
+  @RequireFeature('aiChat')
   @UseGuards(UserThrottlerGuard)
   @Throttle({ default: { limit: 20, ttl: 60000 } })
   @ThrottleBucket('ai-chat')
@@ -317,6 +326,7 @@ export class PostsController {
    * Hidden from Swagger like the other chat helpers; the frontend reads it with `fetch`.
    */
   @Get(':id/ai-chat/suggestions')
+  @RequireFeature('aiChat')
   @UseGuards(UserThrottlerGuard)
   @Throttle({ default: { limit: 20, ttl: 60000 } })
   @ThrottleBucket('ai-chat')
@@ -334,6 +344,7 @@ export class PostsController {
    * the `ai-chat` bucket, because it costs an LLM call just as a chat turn does.
    */
   @Post(':id/ai-chat/quiz')
+  @RequireFeature('aiChat')
   @UseGuards(UserThrottlerGuard)
   @Throttle({ default: { limit: 20, ttl: 60000 } })
   @ThrottleBucket('ai-chat')
@@ -365,6 +376,7 @@ export class PostsController {
    * uses one path at a time.
    */
   @Post(':id/ai-chat/stream')
+  @RequireFeature('aiChat')
   @UseGuards(UserThrottlerGuard)
   @Throttle({ default: { limit: 20, ttl: 60000 } })
   @ThrottleBucket('ai-chat')

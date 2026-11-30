@@ -2,7 +2,8 @@
   "extends": "@unishare/tsconfig/nextjs.json",
   "compilerOptions": {
     "paths": {
-      "@/*": ["./*"]
+      "@/*": ["./*"],
+      "@fixtures/link-candidate-cases.json": ["../../packages/types/src/link-candidate-cases.json"]
     }
   },
   "include": [

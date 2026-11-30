@@ -1,3 +1,4 @@
+import { redisUrl } from '@/config/redis-url'
 import {
   Injectable,
   InternalServerErrorException,
@@ -49,7 +50,7 @@ export class PresentonAccountsService implements OnModuleInit, OnModuleDestroy {
   constructor(private readonly config: ConfigService) {}
 
   onModuleInit() {
-    this.redis = new Redis(this.config.get<string>('REDIS_URL', 'redis://localhost:6379'))
+    this.redis = new Redis(redisUrl(this.config))
     // An unhandled 'error' on an EventEmitter is an uncaught exception and this app installs
     // no process-level handler, so without this listener a Redis blip takes the API down.
     this.redis.on('error', (err: Error) => this.logger.error('Presenton session redis error', err))

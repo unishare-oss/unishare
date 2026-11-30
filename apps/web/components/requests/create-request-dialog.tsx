@@ -1,5 +1,7 @@
 'use client'
 
+import { REQUEST_LIMITS } from '@unishare/config'
+
 import { useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useForm } from 'react-hook-form'
@@ -118,7 +120,10 @@ export function CreateRequestDialog() {
               placeholder="e.g. Data Structures midterm notes"
               {...register('title', {
                 required: 'Title is required',
-                maxLength: { value: 200, message: 'Max 200 characters' },
+                maxLength: {
+                  value: REQUEST_LIMITS.titleMax,
+                  message: `Max ${REQUEST_LIMITS.titleMax} characters`,
+                },
               })}
             />
             {errors.title && <p className="text-xs text-destructive">{errors.title.message}</p>}
@@ -206,7 +211,10 @@ export function CreateRequestDialog() {
                 }
               }}
               {...register('description', {
-                maxLength: { value: 2000, message: 'Max 2000 characters' },
+                maxLength: {
+                  value: REQUEST_LIMITS.descriptionMax,
+                  message: `Max ${REQUEST_LIMITS.descriptionMax} characters`,
+                },
               })}
             />
             {errors.description && (

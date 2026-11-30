@@ -6,7 +6,10 @@ const mocks = vi.hoisted(() => ({
   isAuthenticated: true,
   query: { data: undefined as unknown, isLoading: false },
   options: undefined as undefined | { query: { enabled: boolean } },
+  features: { decks: true, deckWebSearch: true, aiChat: true, linkPreviews: true, mcp: false },
 }))
+
+vi.mock('@/hooks/use-features', () => ({ useFeatures: () => mocks.features }))
 
 vi.mock('@/contexts/auth-context', () => ({
   useAuth: () => ({ isAuthenticated: mocks.isAuthenticated }),
@@ -24,6 +27,13 @@ describe('PostLinkPreview', () => {
   beforeEach(() => {
     mocks.isAuthenticated = true
     mocks.query = { data: undefined, isLoading: false }
+    mocks.features = {
+      decks: true,
+      deckWebSearch: true,
+      aiChat: true,
+      linkPreviews: true,
+      mcp: false,
+    }
   })
 
   it('shows the page title, site and description to a signed-in user', () => {
@@ -51,6 +61,23 @@ describe('PostLinkPreview', () => {
 
     expect(mocks.options?.query.enabled).toBe(false)
     expect(screen.getByRole('link')).toHaveTextContent('visualgo.net')
+  })
+
+  it('gives the plain link and fetches nothing when link previews are off', () => {
+    mocks.features = { ...mocks.features, linkPreviews: false }
+    render(<PostLinkPreview url={URL_} />)
+
+    expect(mocks.options?.query.enabled).toBe(false)
+    expect(screen.getByRole('link')).toHaveTextContent('visualgo.net')
+  })
+
+  it('shows the plain link, not a cached preview, when link previews are off', () => {
+    mocks.features = { ...mocks.features, linkPreviews: false }
+    mocks.query.data = { title: 'Visualising data structures', url: URL_ }
+    render(<PostLinkPreview url={URL_} />)
+
+    expect(screen.getByRole('link')).toHaveTextContent('visualgo.net')
+    expect(screen.queryByText('Visualising data structures')).not.toBeInTheDocument()
   })
 
   it('falls back to the plain link when the page has no preview', () => {

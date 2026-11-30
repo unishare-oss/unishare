@@ -1,5 +1,7 @@
 'use client'
 
+import { DECK_LIMITS } from '@unishare/config'
+
 import { useEffect, useRef, useState } from 'react'
 import { Check, Pencil, X } from 'lucide-react'
 import { toast } from 'sonner'
@@ -15,7 +17,7 @@ import {
 import type { DeckEntity } from '@/src/lib/api/generated/unishareAPI.schemas'
 
 /** Matches MaxLength on UpdateDeckDto, so the field stops before the server refuses. */
-const MAX_TITLE = 120
+const MAX_TITLE = DECK_LIMITS.titleMax
 
 /**
  * The deck heading, editable in place.

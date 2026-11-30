@@ -20,6 +20,7 @@ import {
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
+import { useFeatures } from '@/hooks/use-features'
 import {
   LANGUAGES,
   MAX_INSTRUCTIONS,
@@ -40,6 +41,7 @@ const LABEL = 'font-mono text-[11px] uppercase tracking-wider text-text-muted'
  */
 export function DeckOptions({ disabled }: { disabled?: boolean }) {
   const form = useFormContext<DeckFormValues>()
+  const webSearchOn = useFeatures().deckWebSearch
   const instructions = useWatch({ control: form.control, name: 'instructions' })
 
   return (
@@ -170,12 +172,14 @@ export function DeckOptions({ disabled }: { disabled?: boolean }) {
             hint="Adds an agenda slide after the cover."
             disabled={disabled}
           />
-          <SwitchField
-            name="webSearch"
-            label="Search the web"
-            hint="Slower, and pulls in material beyond your prompt."
-            disabled={disabled}
-          />
+          {webSearchOn && (
+            <SwitchField
+              name="webSearch"
+              label="Search the web"
+              hint="Slower, and pulls in material beyond your prompt."
+              disabled={disabled}
+            />
+          )}
         </CollapsibleContent>
       </Collapsible>
     </div>

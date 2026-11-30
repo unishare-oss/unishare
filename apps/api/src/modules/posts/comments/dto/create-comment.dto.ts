@@ -1,11 +1,12 @@
+import { COMMENT_LIMITS } from '@unishare/config'
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger'
 import { ArrayMaxSize, IsArray, IsOptional, IsString, MaxLength, MinLength } from 'class-validator'
 
 export class CreateCommentDto {
-  @ApiProperty({ minLength: 1, maxLength: 2000 })
+  @ApiProperty({ minLength: 1, maxLength: COMMENT_LIMITS.contentMax })
   @IsString()
   @MinLength(1)
-  @MaxLength(2000)
+  @MaxLength(COMMENT_LIMITS.contentMax)
   content: string
 
   @ApiPropertyOptional({
@@ -22,7 +23,7 @@ export class CreateCommentDto {
   })
   @IsOptional()
   @IsArray()
-  @ArrayMaxSize(20)
+  @ArrayMaxSize(COMMENT_LIMITS.mentionsMax)
   @IsString({ each: true })
   mentions?: string[]
 }

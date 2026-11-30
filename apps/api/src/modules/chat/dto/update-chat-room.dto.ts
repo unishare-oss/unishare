@@ -1,11 +1,12 @@
+import { CHAT_LIMITS } from '@unishare/config'
 import { IsString, IsOptional, MinLength, MaxLength, IsUrl } from 'class-validator'
 import { ApiPropertyOptional } from '@nestjs/swagger'
 
 export class UpdateChatRoomDto {
-  @ApiPropertyOptional({ minLength: 1, maxLength: 50 })
+  @ApiPropertyOptional({ minLength: 1, maxLength: CHAT_LIMITS.roomNameMax })
   @IsString()
   @MinLength(1)
-  @MaxLength(50)
+  @MaxLength(CHAT_LIMITS.roomNameMax)
   @IsOptional()
   name?: string
 
