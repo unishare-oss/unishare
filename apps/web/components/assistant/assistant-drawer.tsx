@@ -63,7 +63,9 @@ function ActionCard({
 }) {
   return (
     <div className="grid gap-3 rounded-xl bg-brand-soft/60 p-4">
-      <p className="text-[15px] leading-snug text-ink">{action.summary}</p>
+      <p className="text-[15px] leading-snug wrap-break-word whitespace-pre-line text-ink">
+        {action.summary}
+      </p>
       <div className="flex items-center gap-2">
         <Button size="sm" variant="brand" onClick={onConfirm}>
           Do it
@@ -96,7 +98,8 @@ function PastChats({ assistant, onPicked }: { assistant: Assistant; onPicked: ()
               onChange={(e) => setName(e.target.value)}
               onBlur={() => setEditing(null)}
               onKeyDown={(e) => {
-                if (e.key === 'Enter') {
+                // The Enter that finishes a character in an IME (Thai, Japanese) is not a rename.
+                if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
                   e.preventDefault()
                   void assistant.renameConversation(c.id, name)
                   setEditing(null)
@@ -210,8 +213,8 @@ function Conversation({
           </ul>
         </div>
         <p className="text-[13px] leading-relaxed text-muted-foreground">
-          Noto uses Google Gemini. On the free tier, Google may use what you type to improve its
-          products, so leave out private details.
+          Noto uses Google Gemini, and each message also sends your name and university. On the free
+          tier, Google may use what you type to improve its products, so leave out private details.
         </p>
         {actions}
       </div>
@@ -340,6 +343,11 @@ export function AssistantDrawer() {
   const [showHistory, setShowHistory] = useState(false)
   // The student can leave the page out; that holds until they move to another page.
   const [pageLeftOutOn, setPageLeftOutOn] = useState<string | null>(null)
+  const [shownPath, setShownPath] = useState(pathname)
+  if (shownPath !== pathname) {
+    setShownPath(pathname)
+    setPageLeftOutOn(null)
+  }
   const usePage = pageLeftOutOn !== pathname
   const [draft, setDraft] = useState('')
   const panelRef = useRef<HTMLElement>(null)

@@ -327,4 +327,155 @@ describe('useAssistant', () => {
       { id: 'c9', title: 'Older chat', updatedAt: '2026-11-29T10:00:00Z' },
     ])
   })
+
+  describe('when the student moves on before a request finishes', () => {
+    function deferred<T>() {
+      let resolve!: (value: T) => void
+      let reject!: (err: unknown) => void
+      const promise = new Promise<T>((res, rej) => {
+        resolve = res
+        reject = rej
+      })
+      return { promise, resolve, reject }
+    }
+    const history = (content: string) => ({
+      data: [{ id: `m-${content}`, role: 'USER', content, createdAt: '' }],
+    })
+
+    it('shows the chat opened last, even when an earlier one loads after it', async () => {
+      const slowA = deferred<unknown>()
+      mocks.getMessages.mockImplementation((id: string) =>
+        id === 'cA' ? slowA.promise : Promise.resolve(history('from B')),
+      )
+      const { result } = setup()
+
+      let openA!: Promise<void>
+      act(() => {
+        openA = result.current.openConversation('cA')
+      })
+      await act(() => result.current.openConversation('cB'))
+      await act(async () => {
+        slowA.resolve(history('from A'))
+        await openA
+      })
+
+      expect(result.current.conversationId).toBe('cB')
+      expect(result.current.messages).toEqual([expect.objectContaining({ content: 'from B' })])
+    })
+
+    it('keeps a new chat empty when the old one finishes loading afterwards', async () => {
+      const slow = deferred<unknown>()
+      mocks.getMessages.mockReturnValue(slow.promise)
+      mocks.listActions.mockResolvedValue({ data: [{ id: 'a1', summary: 'x', status: 'PENDING' }] })
+      const { result } = setup()
+
+      let openA!: Promise<void>
+      act(() => {
+        openA = result.current.openConversation('cA')
+      })
+      act(() => result.current.newChat())
+      await act(async () => {
+        slow.resolve(history('old'))
+        await openA
+      })
+
+      expect(result.current.conversationId).toBeNull()
+      expect(result.current.messages).toEqual([])
+      expect(result.current.pendingActions).toEqual([])
+    })
+
+    it('keeps the chat picked when a chat created by an earlier message arrives late', async () => {
+      const slowCreate = deferred<{ data: { id: string } }>()
+      mocks.create.mockReturnValue(slowCreate.promise)
+      mocks.getMessages.mockResolvedValue(history('from B'))
+      const { result } = setup()
+
+      let sending!: Promise<void>
+      act(() => {
+        sending = result.current.send('Hi', null)
+      })
+      await act(() => result.current.openConversation('cB'))
+      await act(async () => {
+        slowCreate.resolve({ data: { id: 'cNew' } })
+        await sending
+      })
+
+      expect(result.current.conversationId).toBe('cB')
+      expect(localStorage.getItem('assistant:conversation')).toBe('cB')
+      expect(mocks.stream).not.toHaveBeenCalled()
+    })
+
+    it('keeps the chat open when loading it fails for a moment, and says so', async () => {
+      mocks.getMessages.mockRejectedValue(new ApiError('Bad gateway', 502))
+      const { result } = setup()
+
+      await act(() => result.current.openConversation('c9'))
+
+      expect(result.current.conversationId).toBe('c9')
+      expect(localStorage.getItem('assistant:conversation')).toBe('c9')
+      expect(result.current.error).toMatch(/couldn.t load/i)
+    })
+
+    it('starts fresh when the chat no longer exists', async () => {
+      mocks.getMessages.mockRejectedValue(new ApiError('Conversation not found', 404))
+      const { result } = setup()
+
+      await act(() => result.current.openConversation('c9'))
+
+      expect(result.current.conversationId).toBeNull()
+      expect(localStorage.getItem('assistant:conversation')).toBeNull()
+    })
+
+    it('does not put an action’s result into a chat opened meanwhile', async () => {
+      mocks.events = [{ type: 'action', id: 'a1', summary: 'Save Week 1' }]
+      const slowConfirm = deferred<unknown>()
+      mocks.confirm.mockReturnValue(slowConfirm.promise)
+      mocks.getMessages.mockResolvedValue({ data: [] })
+      const { result } = setup()
+      await act(() => result.current.send('Save it', null))
+
+      let confirming!: Promise<void>
+      act(() => {
+        confirming = result.current.confirm('a1')
+      })
+      await act(() => result.current.openConversation('cB'))
+      await act(async () => {
+        slowConfirm.resolve({ data: { id: 'a1', status: 'CONFIRMED' } })
+        await confirming
+      })
+
+      expect(result.current.actionNotes).toEqual([])
+    })
+
+    it('puts the card back when the answer never reached the server and it is still waiting', async () => {
+      mocks.events = [{ type: 'action', id: 'a1', summary: 'Save Week 1' }]
+      mocks.confirm.mockRejectedValue(new TypeError('Failed to fetch'))
+      const { result } = setup()
+      await act(() => result.current.send('Save it', null))
+      mocks.listActions.mockResolvedValue({
+        data: [{ id: 'a1', summary: 'Save Week 1', status: 'PENDING' }],
+      })
+
+      await act(() => result.current.confirm('a1'))
+
+      expect(mocks.listActions).toHaveBeenLastCalledWith('c1')
+      expect(mocks.confirm).toHaveBeenCalledTimes(1)
+      expect(result.current.pendingActions).toEqual([{ id: 'a1', summary: 'Save Week 1' }])
+    })
+
+    it('leaves the card gone when the action went through though the answer was lost', async () => {
+      mocks.events = [{ type: 'action', id: 'a1', summary: 'Save Week 1' }]
+      mocks.confirm.mockRejectedValue(new TypeError('Failed to fetch'))
+      const { result } = setup()
+      await act(() => result.current.send('Save it', null))
+      mocks.listActions.mockResolvedValue({
+        data: [{ id: 'a1', summary: 'Save Week 1', status: 'CONFIRMED' }],
+      })
+
+      await act(() => result.current.confirm('a1'))
+
+      expect(result.current.pendingActions).toEqual([])
+      expect(result.current.actionNotes).toEqual([{ id: 'a1', text: 'Done.' }])
+    })
+  })
 })

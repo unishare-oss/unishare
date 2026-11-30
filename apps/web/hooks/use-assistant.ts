@@ -91,6 +91,12 @@ export function useAssistant({ active }: { active: boolean }) {
   const [pointTarget, setPointTarget] = useState<string | null>(null)
   const abortRef = useRef<AbortController | null>(null)
   const turnCount = useRef(0)
+  /**
+   * Goes up whenever the student picks another chat, starts a new one or sends. A request that
+   * finishes after that belongs to a chat no longer on screen, so it leaves the state alone.
+   */
+  const selection = useRef(0)
+  const nextSelection = () => ++selection.current
 
   const refresh = useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: getAssistantControllerStatusQueryKey() })
@@ -99,13 +105,17 @@ export function useAssistant({ active }: { active: boolean }) {
     })
   }, [queryClient])
 
-  /** Fetches a conversation's messages and waiting actions. Sets state only once they arrive. */
-  const load = useCallback(async (id: string) => {
+  /**
+   * Fetches a conversation's messages and waiting actions. Sets state only once they arrive, and
+   * only while `token` is still the current selection.
+   */
+  const load = useCallback(async (id: string, token: number) => {
     try {
       const [history, actions] = await Promise.all([
         assistantControllerGetMessages(id),
         assistantControllerListActions(id),
       ])
+      if (selection.current !== token) return
       setMessages(
         history.data.map((m) => ({
           key: m.id,
@@ -120,23 +130,29 @@ export function useAssistant({ active }: { active: boolean }) {
           .filter((a) => a.status === 'PENDING')
           .map((a) => ({ id: a.id, summary: a.summary })),
       )
-    } catch {
-      // A conversation deleted elsewhere: start fresh instead of showing a broken one.
-      setConversationId(null)
-      remember(null)
-      setMessages([])
-      setPendingActions([])
+    } catch (err) {
+      if (selection.current !== token) return
+      if (err instanceof ApiError && err.status === 404) {
+        // Deleted elsewhere: start fresh instead of showing a broken one.
+        setConversationId(null)
+        remember(null)
+        setMessages([])
+        setPendingActions([])
+      } else {
+        setError('Couldn’t load this chat. Open it again from Past chats.')
+      }
     }
   }, [])
 
   const openConversation = useCallback(
     async (id: string) => {
       abortRef.current?.abort()
+      const token = nextSelection()
       setConversationId(id)
       remember(id)
       setError(null)
       setActionNotes([])
-      await load(id)
+      await load(id, token)
     },
     [load],
   )
@@ -148,13 +164,14 @@ export function useAssistant({ active }: { active: boolean }) {
     if (!active || !restored.current) return
     const id = restored.current
     restored.current = null
-    void load(id)
+    void load(id, selection.current)
   }, [active, load])
 
   useEffect(() => () => abortRef.current?.abort(), [])
 
   const newChat = useCallback(() => {
     abortRef.current?.abort()
+    nextSelection()
     setConversationId(null)
     remember(null)
     setMessages([])
@@ -170,6 +187,7 @@ export function useAssistant({ active }: { active: boolean }) {
       setUnavailable(false)
       setPointTarget(null)
       setIsPending(true)
+      const token = nextSelection()
       const turn = ++turnCount.current
       setMessages((prev) => [
         ...prev,
@@ -202,6 +220,8 @@ export function useAssistant({ active }: { active: boolean }) {
         let id = conversationId
         if (!id) {
           const created = await assistantControllerCreateConversation()
+          // The student picked another chat while this one was being made: leave theirs open.
+          if (controller.signal.aborted || selection.current !== token) return
           id = created.data.id
           setConversationId(id)
           remember(id)
@@ -238,26 +258,52 @@ export function useAssistant({ active }: { active: boolean }) {
     [conversationId, refresh],
   )
 
-  const decide = useCallback(async (id: string, choice: 'confirm' | 'cancel') => {
-    setPendingActions((prev) => prev.filter((a) => a.id !== id))
-    let text: string
-    try {
-      const res =
-        choice === 'confirm'
-          ? await assistantControllerConfirmAction(id)
-          : await assistantControllerCancelAction(id)
-      const outcome = res.data as { status: string; error?: string }
-      text =
+  const decide = useCallback(
+    async (id: string, choice: 'confirm' | 'cancel') => {
+      // Notes belong to the chat the card was in. One that answers after the student moved on is
+      // dropped; the server has still done it.
+      const token = selection.current
+      const owner = conversationId
+      setPendingActions((prev) => prev.filter((a) => a.id !== id))
+      let outcome: { status: string; error?: string }
+      try {
+        const res =
+          choice === 'confirm'
+            ? await assistantControllerConfirmAction(id)
+            : await assistantControllerCancelAction(id)
+        outcome = res.data as { status: string; error?: string }
+      } catch (err) {
+        // The answer may be lost although the server acted, so ask what happened instead of
+        // trying again, and put the card back if it is still waiting.
+        const fallback =
+          err instanceof ApiError ? err.message : 'Couldn’t reach Unishare. Try again.'
+        const saved = owner
+          ? await assistantControllerListActions(owner).then(
+              (res) => res.data.find((a) => a.id === id),
+              () => undefined,
+            )
+          : undefined
+        if (selection.current !== token) return
+        if (saved?.status === 'PENDING') {
+          setPendingActions((prev) => [...prev, { id, summary: saved.summary }])
+          setActionNotes((prev) => [...prev, { id, text: fallback }])
+          return
+        }
+        outcome = saved ? { status: saved.status } : { status: 'FAILED', error: fallback }
+      }
+      if (selection.current !== token) return
+      const text =
         outcome.status === 'CONFIRMED'
           ? 'Done.'
           : outcome.status === 'CANCELLED'
             ? 'Cancelled.'
-            : (outcome.error ?? 'That didn’t work. Nothing changed.')
-    } catch (err) {
-      text = err instanceof Error ? err.message : 'That didn’t work. Nothing changed.'
-    }
-    setActionNotes((prev) => [...prev, { id, text }])
-  }, [])
+            : outcome.status === 'RUNNING'
+              ? 'Still working on it.'
+              : (outcome.error ?? 'That didn’t work. Nothing changed.')
+      setActionNotes((prev) => [...prev, { id, text }])
+    },
+    [conversationId],
+  )
 
   const removeConversation = useCallback(
     async (id: string) => {

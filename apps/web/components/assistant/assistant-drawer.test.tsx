@@ -113,6 +113,24 @@ describe('AssistantDrawer', () => {
     expect(mocks.assistant.send).toHaveBeenCalledWith('Explain recursion', null)
   })
 
+  it('uses the page again after the student moves away and comes back', () => {
+    mocks.pathname = '/posts/p1'
+    const { rerender } = render(<AssistantDrawer />)
+    open()
+    fireEvent.click(screen.getByRole('button', { name: /don.t use this page/i }))
+
+    mocks.pathname = '/posts/p2'
+    rerender(<AssistantDrawer />)
+    mocks.pathname = '/posts/p1'
+    rerender(<AssistantDrawer />)
+    type('Explain this')
+
+    expect(mocks.assistant.send).toHaveBeenCalledWith('Explain this', {
+      route: '/posts/p1',
+      postId: 'p1',
+    })
+  })
+
   it('offers starter questions in a new chat and sends the one picked', () => {
     render(<AssistantDrawer />)
     open()
@@ -200,6 +218,7 @@ describe('AssistantDrawer', () => {
 
     expect(screen.getByText(/42 messages left today/)).toBeTruthy()
     expect(screen.getByText(/Google may use what you type/)).toBeTruthy()
+    expect(screen.getByText(/your name and university/)).toBeTruthy()
   })
 
   it('lists past chats and opens the one picked', () => {
@@ -230,6 +249,23 @@ describe('AssistantDrawer', () => {
     fireEvent.keyDown(box, { key: 'Enter' })
 
     expect(mocks.assistant.renameConversation).toHaveBeenCalledWith('c9', 'Recursion basics')
+  })
+
+  it('does not rename on the Enter that finishes an IME character', () => {
+    mocks.assistant = assistant({
+      conversations: [{ id: 'c9', title: 'Recursion help', updatedAt: '2026-11-29T10:00:00Z' }],
+    })
+    render(<AssistantDrawer />)
+    open()
+    fireEvent.click(screen.getByRole('button', { name: 'Past chats' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Rename Recursion help' }))
+
+    const box = screen.getByRole('textbox', { name: 'Chat name' })
+    fireEvent.change(box, { target: { value: 'ทบทวน' } })
+    fireEvent.keyDown(box, { key: 'Enter', isComposing: true })
+
+    expect(mocks.assistant.renameConversation).not.toHaveBeenCalled()
+    expect(screen.getByRole('textbox', { name: 'Chat name' })).toBeTruthy()
   })
 
   it('leaves the name alone when renaming is cancelled with Escape', () => {
