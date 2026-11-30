@@ -35,6 +35,8 @@ interface StreamChunk {
 }
 
 const SAFETY_REFUSAL = "I can't help with that."
+/** Said when Gemini ends with no words, card or pointing (it ran out of steps, or gave up). */
+const NO_ANSWER = "I couldn't find an answer to that. Try asking it a different way."
 
 /**
  * Gemini for the Assistant only. Separate from `LlmService` (summaries, quizzes) on purpose: it has
@@ -85,6 +87,8 @@ export class GeminiAgentService {
     const produced: Content[] = []
     let runs = 0
     let sentText = false
+    // A card or a ring on the page is an answer too, even without words.
+    let showedSomething = false
     let blocked = false
     const seenSources = new Set<string>()
 
@@ -158,6 +162,7 @@ export class GeminiAgentService {
         const outcome = await toolset.run(name, args ?? {})
         if (outcome.action) yield { type: 'action', ...outcome.action }
         if (outcome.point) yield { type: 'point', target: outcome.point }
+        if (outcome.action || outcome.point) showedSomething = true
         for (const post of outcome.sources) {
           if (seenSources.has(post.id)) continue
           seenSources.add(post.id)
@@ -175,6 +180,12 @@ export class GeminiAgentService {
     }
 
     if (!sentText && blocked) yield { type: 'text', delta: SAFETY_REFUSAL }
+    // Ending with nothing would leave the student an empty reply, and an empty bubble once the
+    // chat is reopened. Say so instead, and save it as the model's turn.
+    if (!sentText && !blocked && !showedSomething) {
+      produced.push({ role: 'model', parts: [{ text: NO_ANSWER }] })
+      yield { type: 'text', delta: NO_ANSWER }
+    }
     if (toolset) yield { type: 'turns', contents: produced }
   }
 

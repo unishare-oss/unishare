@@ -1,6 +1,7 @@
 import { ConfigService } from '@nestjs/config'
 import { ServiceUnavailableException } from '@nestjs/common'
 import { GoogleGenAI } from '@google/genai'
+import type { Content } from '@google/genai'
 import { GeminiAgentService } from './gemini-agent.service'
 
 jest.mock('@google/genai', () => {
@@ -200,6 +201,24 @@ describe('GeminiAgentService', () => {
 
     const turns = events.find((e) => e.type === 'turns') as { contents: { parts: unknown[] }[] }
     expect(turns.contents.every((c) => c.parts.length > 0)).toBe(true)
+  })
+
+  it('says it could not answer when Gemini ends without any words, instead of an empty reply', async () => {
+    generateContentStream.mockResolvedValueOnce(chunks({ candidates: [{ finishReason: 'STOP' }] }))
+    const service = new GeminiAgentService(config({ ASSISTANT_GEMINI_API_KEY: 'k' }))
+
+    const events = await collect(
+      service.stream([{ role: 'user', parts: [{ text: 'q' }] }], 'p', undefined, {
+        declarations: [],
+        run: jest.fn(),
+        label: () => '',
+      }),
+    )
+
+    const text = events.filter((e) => e.type === 'text') as { delta: string }[]
+    expect(text.map((t) => t.delta).join('')).toMatch(/couldn.t find an answer/i)
+    const turns = events.find((e) => e.type === 'turns') as { contents: Content[] }
+    expect(turns.contents.at(-1)).toEqual({ role: 'model', parts: [{ text: text[0].delta }] })
   })
 
   describe('function calling', () => {

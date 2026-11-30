@@ -347,6 +347,16 @@ function Conversation({
     <div className="grid gap-2">
       {messages.map((turn, i) => {
         const streaming = isPending && i === last && turn.role === 'assistant'
+        // A saved reply with no words and nothing under them (an older empty answer) would be an
+        // empty bubble; its cards and notes still show.
+        const empty =
+          turn.role === 'assistant' &&
+          !streaming &&
+          !turn.content.trim() &&
+          turn.steps.length === 0 &&
+          turn.sources.length === 0 &&
+          turn.points.length === 0
+        if (empty) return <Fragment key={turn.key}>{actionsFor(turn.key)}</Fragment>
         return (
           <Fragment key={turn.key}>
             <AiMessage

@@ -272,6 +272,20 @@ describe('AssistantDrawer', () => {
     expect(screen.getByRole('link', { name: 'Week 1' }).getAttribute('href')).toBe('/posts/p1')
   })
 
+  it('draws no empty bubble for a saved reply that has nothing to show', () => {
+    mocks.assistant = assistant({
+      messages: [
+        { key: 'q1', role: 'user', content: 'Save Week 1', steps: [], sources: [], points: [] },
+        { key: 'a1', role: 'assistant', content: '', steps: [], sources: [], points: [] },
+      ],
+    })
+    render(<AssistantDrawer />)
+    open()
+
+    const bubbles = drawer().querySelectorAll('.overscroll-contain .rounded-lg')
+    expect([...bubbles].map((b) => b.textContent?.trim())).toEqual(['Save Week 1'])
+  })
+
   it('shows a step Noto repeated once, with how many times', () => {
     mocks.assistant = assistant({
       messages: [
