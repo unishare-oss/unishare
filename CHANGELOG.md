@@ -1,3 +1,32 @@
+# [0.44.0](https://github.com/unishare-oss/unishare/compare/v0.43.0...v0.44.0) (2026-11-30)
+
+### Bug Fixes
+
+- **api:** answer 401 when uniauth refuses the theme sync token ([6bb55ab](https://github.com/unishare-oss/unishare/commit/6bb55ab3ad660b5ee023b653721f83406bce77eb))
+- **api:** cap the size of link previews before caching them ([1e3a81c](https://github.com/unishare-oss/unishare/commit/1e3a81c596eff359cfa43acb0e723514338561d0))
+- **api:** leave /mcp to its per-account limit ([7b5c6ca](https://github.com/unishare-oss/unishare/commit/7b5c6ca64ba8c8375a478792dd83cc7108584630))
+- **api:** rate-limit auth routes per visitor ([8eaf57a](https://github.com/unishare-oss/unishare/commit/8eaf57a90f79e07901839152b558d8c6c644c85e))
+- **api:** record the visitor's address in the audit log, not an internal hop ([2cf3740](https://github.com/unishare-oss/unishare/commit/2cf3740aa2ef6e89c61c11cd59a473cfd91c63e3))
+- **api:** report every config problem and keep blank variables unset ([10283a3](https://github.com/unishare-oss/unishare/commit/10283a3e0bd5fb0ecb47d2cb5825d62a5d3902c5))
+- **web:** count characters as the API does, and enforce limits where they apply ([d3b5f64](https://github.com/unishare-oss/unishare/commit/d3b5f6416147c9e7dd5bbfc3878d397924f98d1d))
+- **web:** hide cached link previews when link previews are off ([e2898a9](https://github.com/unishare-oss/unishare/commit/e2898a9c3bfcc61abae813fc38e27b0de0eb3b64))
+- **web:** stop syncing the theme after the server answers 401 ([bc8e276](https://github.com/unishare-oss/unishare/commit/bc8e276d87302107a268a8bafcd4d1473efb7d8e))
+- **web:** truncate long preview file names and pin the page rail ([#275](https://github.com/unishare-oss/unishare/issues/275)) ([37951bb](https://github.com/unishare-oss/unishare/commit/37951bb535155d7026cd53a7172387e562e87d0b))
+
+### Features
+
+- add @unishare/config, the limits the web and the API share ([967d140](https://github.com/unishare-oss/unishare/commit/967d14029ea4e8d6e954f558d888e96b0bc0c52f))
+- **api:** check every environment variable at startup ([89986ef](https://github.com/unishare-oss/unishare/commit/89986efc7b9aa6daf0c8ea901ee6064847fc8978))
+- **api:** rate-limit every route per visitor ([ba05a93](https://github.com/unishare-oss/unishare/commit/ba05a9339d88d3b497ac7e8e992ac7fe3c12443a))
+- **api:** switch features off with flags, and serve them at GET /api/config ([460d312](https://github.com/unishare-oss/unishare/commit/460d312d2509b1d7590ed215361335c80a1c505f))
+- link copies and Reading view for PDF and Word files ([#276](https://github.com/unishare-oss/unishare/issues/276)) ([55b5581](https://github.com/unishare-oss/unishare/commit/55b55817a595a3983a82af218008b6c8a93c82b4))
+- **web:** enforce the API's limits in every form ([a42ff6e](https://github.com/unishare-oss/unishare/commit/a42ff6eb2aa251187ed01049e9288601fe5b8a8a))
+- **web:** hide features this deployment has switched off ([00cccda](https://github.com/unishare-oss/unishare/commit/00cccdad2a6503129d8576722868f634ee65dfd9))
+
+### Reverts
+
+- undo the dev-dependency group bump ([#274](https://github.com/unishare-oss/unishare/issues/274)) ([e13b7cf](https://github.com/unishare-oss/unishare/commit/e13b7cf1eaf142679ad6e0b099ab1094bdfac0f4))
+
 # [0.43.0](https://github.com/unishare-oss/unishare/compare/v0.42.0...v0.43.0) (2026-11-29)
 
 ### Features
