@@ -56,7 +56,7 @@ export interface ActionNote {
 function outcomeText(status: string, error?: string) {
   if (status === 'CONFIRMED') return 'Done.'
   if (status === 'CANCELLED') return 'Cancelled.'
-  if (status === 'RUNNING') return 'Still working on it.'
+  if (status === 'RUNNING') return 'Not sure this went through yet. Check before trying again.'
   return error ?? 'That didn’t work. Nothing changed.'
 }
 
@@ -124,6 +124,13 @@ export function useAssistant({ active }: { active: boolean }) {
    */
   const selection = useRef(0)
   const nextSelection = () => ++selection.current
+  /**
+   * Goes up only when the student opens another chat or starts a new one, not on a send. A card's
+   * result belongs to its chat, so it is kept through a send and dropped after a switch.
+   */
+  const chat = useRef(0)
+  /** The open chat, read by work that finishes later (a delete). */
+  const openId = useRef<string | null>(conversationId)
 
   const refresh = useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: getAssistantControllerStatusQueryKey() })
@@ -181,6 +188,7 @@ export function useAssistant({ active }: { active: boolean }) {
       if (err instanceof ApiError && err.status === 404) {
         // Deleted elsewhere: start fresh instead of showing a broken one.
         setConversationId(null)
+        openId.current = null
         remember(null)
         setMessages([])
         setPendingActions([])
@@ -195,10 +203,15 @@ export function useAssistant({ active }: { active: boolean }) {
     async (id: string) => {
       abortRef.current?.abort()
       const token = nextSelection()
+      chat.current += 1
+      openId.current = id
       setConversationId(id)
       remember(id)
       setError(null)
       setFailedLoad(null)
+      // The old chat goes at once, so it never shows under the new one while that loads.
+      setMessages([])
+      setPendingActions([])
       setActionNotes([])
       await load(id, token)
     },
@@ -220,6 +233,8 @@ export function useAssistant({ active }: { active: boolean }) {
   const newChat = useCallback(() => {
     abortRef.current?.abort()
     nextSelection()
+    chat.current += 1
+    openId.current = null
     setConversationId(null)
     remember(null)
     setMessages([])
@@ -275,6 +290,7 @@ export function useAssistant({ active }: { active: boolean }) {
           if (controller.signal.aborted || selection.current !== token) return
           id = created.data.id
           setConversationId(id)
+          openId.current = id
           remember(id)
         }
 
@@ -329,11 +345,15 @@ export function useAssistant({ active }: { active: boolean }) {
 
   const decide = useCallback(
     async (id: string, choice: 'confirm' | 'cancel') => {
-      // Notes belong to the chat the card was in. One that answers after the student moved on is
-      // dropped; the server has still done it.
-      const token = selection.current
+      // Notes belong to the chat the card was in. One that answers after the student opened
+      // another chat is dropped; the server has still done it.
+      const token = chat.current
       const owner = conversationId
-      const turnKey = pendingActions.find((a) => a.id === id)?.turnKey
+      const card = pendingActions.find((a) => a.id === id)
+      const turnKey = card?.turnKey
+      // One line per card: a second answer replaces the first.
+      const note = (text: string) =>
+        setActionNotes((prev) => [...prev.filter((n) => n.id !== id), { id, text, turnKey }])
       setPendingActions((prev) => prev.filter((a) => a.id !== id))
       let outcome: { status: string; error?: string }
       try {
@@ -347,23 +367,31 @@ export function useAssistant({ active }: { active: boolean }) {
         // trying again, and put the card back if it is still waiting.
         const fallback =
           err instanceof ApiError ? err.message : 'Couldn’t reach Unishare. Try again.'
-        const saved = owner
+        const lookup = owner
           ? await assistantControllerListActions(owner).then(
-              (res) => res.data.find((a) => a.id === id),
-              () => undefined,
+              (res) => ({ ok: true as const, saved: res.data.find((a) => a.id === id) }),
+              () => ({ ok: false as const }),
             )
-          : undefined
-        if (selection.current !== token) return
-        if (saved?.status === 'PENDING') {
-          setPendingActions((prev) => [...prev, { id, summary: saved.summary, turnKey }])
-          setActionNotes((prev) => [...prev, { id, text: fallback, turnKey }])
+          : { ok: false as const }
+        if (chat.current !== token) return
+        // Still waiting, or the server couldn't be asked either: the card comes back, so the
+        // student can try again. A second click is safe, since the server runs it only once.
+        if (!lookup.ok || lookup.saved?.status === 'PENDING') {
+          const summary = (lookup.ok && lookup.saved?.summary) || card?.summary
+          if (summary) setPendingActions((prev) => [...prev, { id, summary, turnKey }])
+          note(
+            lookup.ok
+              ? fallback
+              : 'Couldn’t reach Unishare, so this may not have gone through. Try again.',
+          )
           return
         }
-        outcome = saved ? { status: saved.status } : { status: 'FAILED', error: fallback }
+        outcome = lookup.saved
+          ? { status: lookup.saved.status }
+          : { status: 'FAILED', error: fallback }
       }
-      if (selection.current !== token) return
-      const text = outcomeText(outcome.status, outcome.error)
-      setActionNotes((prev) => [...prev, { id, text, turnKey }])
+      if (chat.current !== token) return
+      note(outcomeText(outcome.status, outcome.error))
     },
     [conversationId, pendingActions],
   )
@@ -376,10 +404,11 @@ export function useAssistant({ active }: { active: boolean }) {
         setError('Couldn’t delete that chat. Try again.')
         return
       }
-      if (id === conversationId) newChat()
+      // The chat open now, not when the delete started: the student may have moved on.
+      if (id === openId.current) newChat()
       refresh()
     },
-    [conversationId, newChat, refresh],
+    [newChat, refresh],
   )
 
   const renameConversation = useCallback(

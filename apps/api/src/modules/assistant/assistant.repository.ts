@@ -54,10 +54,14 @@ export class AssistantRepository {
    * Renames a conversation. `updatedAt` is passed back unchanged: the list is ordered by it, and a
    * new name is not new activity.
    */
-  renameConversation(id: string, title: string, updatedAt: Date) {
-    return this.prisma.assistantConversation.update({
+  async renameConversation(id: string, title: string) {
+    // Raw SQL so Prisma's @updatedAt is left alone: the list is ordered by last activity, and a
+    // new name is not activity. Passing the old value back instead could undo a message saved
+    // at the same moment.
+    await this.prisma
+      .$executeRaw`UPDATE "assistant_conversation" SET "title" = ${title} WHERE "id" = ${id}`
+    return this.prisma.assistantConversation.findUniqueOrThrow({
       where: { id },
-      data: { title, updatedAt },
       select: CONVERSATION_FIELDS,
     })
   }
@@ -83,7 +87,7 @@ export class AssistantRepository {
       where: { conversationId, createdAt: { lte: until } },
       orderBy: { createdAt: 'desc' },
       take,
-      select: { role: true, content: true, parts: true, createdAt: true },
+      select: { id: true, role: true, content: true, parts: true, createdAt: true },
     })
     return rows.reverse()
   }
@@ -206,7 +210,9 @@ export class AssistantRepository {
   ) {
     return this.prisma.assistantAction.update({
       where: { id },
-      data: { status, result: result as Prisma.InputJsonValue },
+      // decidedAt moves to when it finished, so the next turn's note reports the outcome even
+      // when the claim came before the reply that note counts from.
+      data: { status, result: result as Prisma.InputJsonValue, decidedAt: new Date() },
       select: { id: true },
     })
   }

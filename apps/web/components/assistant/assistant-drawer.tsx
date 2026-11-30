@@ -588,7 +588,12 @@ export function AssistantDrawer() {
   // phone the drawer covers the page, so it closes either way.
   const openControl = (target: string) => {
     assistant.clearPoint()
-    if (!guideControl(target)?.href) findGuideElement(target)?.focus()
+    if (!guideControl(target)?.href) {
+      const field = findGuideElement(target)
+      field?.focus()
+      // Closing gives focus back to where it was; here that is the field just focused.
+      if (field) focusBefore.current = field
+    }
     if (window.matchMedia?.('(max-width: 767px)').matches) setOpen(false)
   }
   const turnedOff = assistant.enabled === false

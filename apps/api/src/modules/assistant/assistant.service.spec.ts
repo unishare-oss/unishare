@@ -193,13 +193,16 @@ describe('AssistantService', () => {
       expect(message).not.toHaveProperty('meta')
     })
 
-    it('renames without moving the chat up the list, which is for new messages', async () => {
-      const lastUsed = new Date('2026-11-29T10:00:00Z')
-      repo.findConversation.mockResolvedValue({ ...CONVERSATION, updatedAt: lastUsed })
+    it('renames by title alone, so a message saved at the same moment keeps its place in the list', async () => {
+      repo.findConversation.mockResolvedValue({
+        ...CONVERSATION,
+        updatedAt: new Date('2026-11-29'),
+      })
 
       await service.rename('c1', STUDENT, '  Exam prep ')
 
-      expect(repo.renameConversation).toHaveBeenCalledWith('c1', 'Exam prep', lastUsed)
+      // No updatedAt passed back: writing an earlier value would undo a newer message's bump.
+      expect(repo.renameConversation).toHaveBeenCalledWith('c1', 'Exam prep')
     })
 
     it('renames and deletes the owner’s conversation', async () => {
@@ -553,6 +556,55 @@ describe('AssistantService', () => {
       ])
     })
 
+    it('gives the message back when getting ready to ask Gemini fails', async () => {
+      repo.recentMessages.mockRejectedValue(new Error('db down'))
+
+      await expect(collect(service.sendMessage('c1', STUDENT, 'hi'))).rejects.toThrow('db down')
+
+      expect(repo.deleteMessage).toHaveBeenCalledWith('m-user')
+      expect(repo.releaseMessage).toHaveBeenCalledTimes(1)
+    })
+
+    it('gives the message back when Gemini fails after only looking things up', async () => {
+      agent.stream.mockImplementation(async function* () {
+        yield { type: 'tool_call' as const, name: 'search_posts', label: 'Searching posts…' }
+        yield { type: 'sources' as const, posts: [{ id: 'p1', title: 'Week 1' }] }
+        throw new ServiceUnavailableException('busy')
+      })
+
+      await expect(collect(service.sendMessage('c1', STUDENT, 'hi'))).rejects.toThrow('busy')
+
+      expect(repo.deleteMessage).toHaveBeenCalledWith('m-user')
+      expect(repo.releaseMessage).toHaveBeenCalledTimes(1)
+    })
+
+    it('keeps the message when Gemini proposed an action before failing, since its card is shown', async () => {
+      agent.stream.mockImplementation(async function* () {
+        yield { type: 'action' as const, id: 'a1', summary: 'Save Week 1' }
+        throw new ServiceUnavailableException('busy')
+      })
+
+      await expect(collect(service.sendMessage('c1', STUDENT, 'hi'))).rejects.toThrow('busy')
+
+      expect(repo.deleteMessage).not.toHaveBeenCalled()
+      expect(repo.releaseMessage).not.toHaveBeenCalled()
+    })
+
+    it('ends the history with this question, even when another was saved in the same millisecond', async () => {
+      repo.recentMessages.mockResolvedValue([
+        { id: 'm0', role: 'USER', content: 'earlier', createdAt: new Date('2026-11-30T09:00:00Z') },
+        { id: 'm9', role: 'MODEL', content: 'answer', createdAt: new Date('2026-11-30T09:00:05Z') },
+        { id: 'm-other', role: 'USER', content: 'from the other tab', createdAt: QUESTION_AT },
+        { id: 'm-user', role: 'USER', content: 'Hello', createdAt: QUESTION_AT },
+      ])
+
+      await collect(service.sendMessage('c1', STUDENT, 'Hello'))
+
+      const history = agent.stream.mock.calls[0][0]
+      expect(history.at(-1)).toEqual({ role: 'user', parts: [{ text: 'Hello' }] })
+      expect(JSON.stringify(history)).not.toContain('from the other tab')
+    })
+
     it('gives the message back when Gemini fails before answering', async () => {
       agent.stream.mockImplementation(async function* () {
         yield* []
@@ -759,6 +811,10 @@ describe('AssistantService', () => {
 
         expect(outcome).toMatchObject({ status: 'FAILED' })
         expect(outcome).not.toMatchObject({ error: expect.stringContaining('prisma') })
+        // It may have been saved before the error (a comment, then its mention lookup failing),
+        // so it must not tell the student nothing changed.
+        expect((outcome as { error: string }).error).not.toMatch(/nothing changed/i)
+        expect((outcome as { error: string }).error).toMatch(/check/i)
         expect(repo.finishAction).toHaveBeenCalledWith('a1', 'FAILED', {
           error: (outcome as { error: string }).error,
         })
@@ -775,6 +831,10 @@ describe('AssistantService', () => {
           status: 'CONFIRMED',
         })
         expect(repo.finishAction).not.toHaveBeenCalledWith('a1', 'FAILED', expect.anything())
+        // The audit log does not depend on saving the result.
+        expect(audit.record).toHaveBeenCalledWith(
+          expect.objectContaining({ action: 'assistant.comment_on_post' }),
+        )
       })
 
       it('is not marked done while the write is still running', async () => {
@@ -857,7 +917,9 @@ describe('AssistantService', () => {
       const note: string = lastTurn.parts[1].text
       expect(note).toContain('Comment "Thanks!" on Week 1: confirmed by the student and done')
       expect(note).toContain('Save Week 2: cancelled by the student')
-      expect(note).toContain('React LIKE to Week 3: confirmed by the student, not finished yet')
+      // Running, or stopped midway: Unishare can't tell which, so Gemini must not say either way.
+      expect(note).toContain('React LIKE to Week 3: confirmed by the student')
+      expect(note).toMatch(/React LIKE to Week 3: [^\n]*not known/)
     })
 
     it('lists a conversation’s actions for its owner only', async () => {

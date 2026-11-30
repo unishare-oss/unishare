@@ -635,6 +635,98 @@ describe('useAssistant', () => {
       expect(result.current.actionNotes).toEqual([])
     })
 
+    it('keeps a card’s result when the student sends another message in the same chat meanwhile', async () => {
+      mocks.events = [{ type: 'action', id: 'a1', summary: 'Save Week 1' }]
+      const slowConfirm = deferred<unknown>()
+      mocks.confirm.mockReturnValue(slowConfirm.promise)
+      const { result } = setup()
+      await act(() => result.current.send('Save it', null))
+
+      let confirming!: Promise<void>
+      act(() => {
+        confirming = result.current.confirm('a1')
+      })
+      mocks.events = [{ type: 'done', messageId: 'm2' }]
+      await act(() => result.current.send('Thanks', null))
+      await act(async () => {
+        slowConfirm.resolve({ data: { id: 'a1', status: 'CONFIRMED' } })
+        await confirming
+      })
+
+      expect(result.current.actionNotes).toEqual([
+        expect.objectContaining({ id: 'a1', text: 'Done.' }),
+      ])
+    })
+
+    it('puts the card back when neither the answer nor the check reached the server', async () => {
+      mocks.events = [{ type: 'action', id: 'a1', summary: 'Save Week 1' }]
+      mocks.confirm.mockRejectedValue(new TypeError('Failed to fetch'))
+      const { result } = setup()
+      await act(() => result.current.send('Save it', null))
+      mocks.listActions.mockRejectedValue(new TypeError('Failed to fetch'))
+
+      await act(() => result.current.confirm('a1'))
+
+      expect(result.current.pendingActions).toEqual([expect.objectContaining({ id: 'a1' })])
+      expect(result.current.actionNotes).toEqual([
+        expect.objectContaining({ id: 'a1', text: expect.stringMatching(/couldn.t reach/i) }),
+      ])
+    })
+
+    it('shows one result line per card, the latest, when a card is answered twice', async () => {
+      mocks.events = [{ type: 'action', id: 'a1', summary: 'Save Week 1' }]
+      mocks.confirm.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      const { result } = setup()
+      await act(() => result.current.send('Save it', null))
+      mocks.listActions.mockResolvedValue({
+        data: [{ id: 'a1', summary: 'Save Week 1', status: 'PENDING' }],
+      })
+      await act(() => result.current.confirm('a1'))
+      mocks.confirm.mockResolvedValue({ data: { id: 'a1', status: 'CONFIRMED' } })
+
+      await act(() => result.current.confirm('a1'))
+
+      expect(result.current.actionNotes).toEqual([
+        expect.objectContaining({ id: 'a1', text: 'Done.' }),
+      ])
+    })
+
+    it('clears the old chat at once when another is opened, before it loads', async () => {
+      mocks.events = [{ type: 'text', delta: 'Old answer' }]
+      const slow = deferred<unknown>()
+      mocks.getMessages.mockReturnValue(slow.promise)
+      const { result } = setup()
+      await act(() => result.current.send('Old question', null))
+
+      act(() => {
+        void result.current.openConversation('cB')
+      })
+
+      expect(result.current.messages).toEqual([])
+      expect(result.current.pendingActions).toEqual([])
+    })
+
+    it('leaves the chat the student moved to alone when deleting another one finishes', async () => {
+      const slowDelete = deferred<unknown>()
+      mocks.remove.mockReturnValue(slowDelete.promise)
+      mocks.getMessages.mockResolvedValue(history('from B'))
+      const { result } = setup()
+      await act(() => result.current.openConversation('cA'))
+
+      let deleting!: Promise<void>
+      act(() => {
+        deleting = result.current.removeConversation('cA')
+      })
+      await act(() => result.current.openConversation('cB'))
+      await act(async () => {
+        slowDelete.resolve({})
+        await deleting
+      })
+
+      expect(result.current.conversationId).toBe('cB')
+      expect(result.current.messages).toEqual([expect.objectContaining({ content: 'from B' })])
+    })
+
     it('puts the card back when the answer never reached the server and it is still waiting', async () => {
       mocks.events = [{ type: 'action', id: 'a1', summary: 'Save Week 1' }]
       mocks.confirm.mockRejectedValue(new TypeError('Failed to fetch'))

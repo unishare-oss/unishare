@@ -47,6 +47,7 @@ export type AssistantStreamEvent =
   Exclude<AgentEvent, { type: 'turns' }> | { type: 'done'; messageId: string }
 
 interface SavedMessage {
+  id?: string
   role: string
   content: string
   parts?: unknown
@@ -72,9 +73,11 @@ function decisionNote(decisions: Decision[]) {
     if (d.status === 'CANCELLED')
       return `- ${d.summary}: cancelled by the student. Nothing changed.`
     if (d.status === 'RUNNING')
-      return `- ${d.summary}: confirmed by the student, not finished yet. Don't say it is done.`
+      // Running, or the server stopped midway: Unishare can't tell which without risking a
+      // second write, so the outcome is reported as unknown.
+      return `- ${d.summary}: confirmed by the student; whether it went through is not known yet. Don't say it is done or that it failed.`
     const error = (d.result as { error?: string } | null)?.error ?? 'unknown error'
-    return `- ${d.summary}: confirmed, but it failed (${error}). Nothing changed.`
+    return `- ${d.summary}: confirmed, but it failed (${error}).`
   })
   return `[Unishare update, not written by the student. Since your last reply:\n${lines.join('\n')}]`
 }
@@ -258,8 +261,8 @@ export class AssistantService {
 
   async rename(id: string, user: AssistantUser, title: string) {
     this.assertStudent(user)
-    const conversation = await this.ownConversation(id, user)
-    return this.repo.renameConversation(id, title.trim(), conversation.updatedAt)
+    await this.ownConversation(id, user)
+    return this.repo.renameConversation(id, title.trim())
   }
 
   async remove(id: string, user: AssistantUser) {
@@ -313,41 +316,50 @@ export class AssistantService {
       await this.repo.releaseMessage(user.id, today)
       throw err
     }
-    if (conversation.title === DEFAULT_TITLE)
-      await this.repo.nameIfUntitled(id, titleFrom(text), DEFAULT_TITLE)
-
-    const recent: SavedMessage[] = await this.repo.recentMessages(
-      id,
-      HISTORY_SIZE,
-      question.createdAt,
-    )
-    const history: Content[] = fromFirstQuestion(recent.flatMap((m) => toContents(m)))
-
-    // Tell Gemini what the student confirmed or cancelled since it last heard from them. A card
-    // can be decided while its reply is still streaming, so this counts from the question that
-    // reply answered, not from when the reply was saved.
-    const newestFirst = [...recent].reverse()
-    const lastReply = newestFirst.findIndex((m) => m.role === 'MODEL')
-    const askedAt =
-      lastReply === -1
-        ? undefined
-        : newestFirst.slice(lastReply + 1).find((m) => m.role === 'USER')?.createdAt
-    const since = askedAt ?? newestFirst[lastReply]?.createdAt
-    if (lastReply !== -1 && since) {
-      const decisions = await this.repo.decidedActionsSince(id, since)
-      const last = history[history.length - 1]
-      if (decisions.length > 0 && last?.role === 'user') {
-        last.parts = [...(last.parts ?? []), { text: decisionNote(decisions) }]
-      }
-    }
-
     let reply = ''
     let turns: Content[] | undefined
     const webSources: WebSource[] = []
     let searchSuggestions: string | undefined
     let finished = false
+    // Only words or an action card count as an answer; looking things up does not.
     let answered = false
+    // Everything after the question is saved is covered, so a failure at any point gives the
+    // question and today's message back instead of leaving a question nobody answered.
     try {
+      if (conversation.title === DEFAULT_TITLE)
+        await this.repo.nameIfUntitled(id, titleFrom(text), DEFAULT_TITLE)
+
+      // A question from another tab saved in the same millisecond is not this one's history.
+      const recent: SavedMessage[] = (
+        await this.repo.recentMessages(id, HISTORY_SIZE, question.createdAt)
+      ).filter(
+        (m) =>
+          !(
+            m.role === 'USER' &&
+            m.id !== question.id &&
+            m.createdAt?.getTime() === question.createdAt.getTime()
+          ),
+      )
+      const history: Content[] = fromFirstQuestion(recent.flatMap((m) => toContents(m)))
+
+      // Tell Gemini what the student confirmed or cancelled since it last heard from them. A card
+      // can be decided while its reply is still streaming, so this counts from the question that
+      // reply answered, not from when the reply was saved.
+      const newestFirst = [...recent].reverse()
+      const lastReply = newestFirst.findIndex((m) => m.role === 'MODEL')
+      const askedAt =
+        lastReply === -1
+          ? undefined
+          : newestFirst.slice(lastReply + 1).find((m) => m.role === 'USER')?.createdAt
+      const since = askedAt ?? newestFirst[lastReply]?.createdAt
+      if (lastReply !== -1 && since) {
+        const decisions = await this.repo.decidedActionsSince(id, since)
+        const last = history[history.length - 1]
+        if (decisions.length > 0 && last?.role === 'user') {
+          last.parts = [...(last.parts ?? []), { text: decisionNote(decisions) }]
+        }
+      }
+
       const events = this.agent.stream(
         history,
         assistantSystemPrompt(user, context, { webSearch: this.webSearch }),
@@ -362,7 +374,8 @@ export class AssistantService {
         if (event.type === 'text') reply += event.delta
         if (event.type === 'web_sources') webSources.push(...event.sources)
         if (event.type === 'search_suggestions') searchSuggestions = event.html
-        answered = true
+        if ((event.type === 'text' && event.delta.trim()) || event.type === 'action')
+          answered = true
         yield event
       }
       finished = true
@@ -418,9 +431,13 @@ export class AssistantService {
     try {
       result = await this.tools.runConfirmed(this.contextFor(user), action.tool, action.args)
     } catch (err) {
-      // A refusal from the service says why (not found, forbidden); anything else is internal.
+      // A refusal from the service says why (not found, forbidden), and nothing was saved. Anything
+      // else may have come after a save (a comment, then its mention lookup failing), so the
+      // student is told to check rather than that nothing changed.
       const error =
-        err instanceof HttpException ? err.message : 'That didn’t work. Nothing changed.'
+        err instanceof HttpException
+          ? err.message
+          : 'Something went wrong, and it may have gone through. Check before trying again.'
       if (!(err instanceof HttpException)) {
         this.logger.warn(`Assistant action ${id} failed: ${String(err)}`)
       }
@@ -428,9 +445,14 @@ export class AssistantService {
       return { id, status: 'FAILED' as const, error }
     }
 
-    // The change is made. Bookkeeping that fails now must not report it as failed.
+    // The change is made. Bookkeeping that fails now must not report it as failed, and the
+    // audit entry does not depend on the result being saved.
     try {
       await this.repo.finishAction(id, 'CONFIRMED', result ?? null)
+    } catch (err) {
+      this.logger.error(`Assistant action ${id} ran but its result was not saved: ${String(err)}`)
+    }
+    try {
       this.audit.record({
         action: `assistant.${action.tool}` as AuditActionValue,
         actorId: user.id,
@@ -439,7 +461,7 @@ export class AssistantService {
         metadata: { via: 'assistant', actionId: id, args: action.args as Prisma.InputJsonValue },
       })
     } catch (err) {
-      this.logger.error(`Assistant action ${id} ran but its result was not saved: ${String(err)}`)
+      this.logger.error(`Assistant action ${id} ran but was not audited: ${String(err)}`)
     }
     return { id, status: 'CONFIRMED' as const, result: result ?? null }
   }

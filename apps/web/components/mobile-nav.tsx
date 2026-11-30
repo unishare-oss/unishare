@@ -126,6 +126,7 @@ export function MobileNav() {
             <Link
               key={tab.href}
               href={tab.href}
+              data-nav-item={tab.label.toLowerCase()}
               aria-current={active ? 'page' : undefined}
               className={cn(
                 'grid justify-items-center gap-0.5 rounded-(--r-s) py-1.5 text-[11px] font-semibold text-muted-foreground outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50',

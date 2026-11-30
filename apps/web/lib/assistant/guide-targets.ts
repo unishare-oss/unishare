@@ -9,7 +9,9 @@ const SELECTORS = {
   share_note: 'a[href="/posts/new"]',
   search_posts: 'input[placeholder="Search posts or #tags"]',
   today: 'a[href="/feed"]',
-  courses: 'a[href^="/courses"]',
+  // The nav item, marked by the sidebar and the phone tab bar: a course's own link also
+  // starts with /courses, and the nav link goes to the student's department.
+  courses: 'a[data-nav-item="courses"]',
   saved: 'a[href="/saved"]',
   calendar: 'a[href="/calendar"]',
   boards: 'a[href="/boards"]',
@@ -40,7 +42,6 @@ export const GUIDE_LABELS: Record<GuideTarget, string> = {
 const HREFS: Partial<Record<GuideTarget, string>> = {
   share_note: '/posts/new',
   today: '/feed',
-  courses: '/courses',
   saved: '/saved',
   calendar: '/calendar',
   boards: '/boards',
@@ -52,7 +53,13 @@ const HREFS: Partial<Record<GuideTarget, string>> = {
 /** A control's name and, when it is a link, where it goes. Null for an unknown target. */
 export function guideControl(target: string) {
   if (!isTarget(target)) return null
-  return { target, label: GUIDE_LABELS[target], href: HREFS[target] ?? null }
+  // Courses goes where the page's own Courses link goes (the student's department), or to the
+  // department list when the page has none.
+  const href =
+    target === 'courses'
+      ? (findGuideElement('courses')?.getAttribute('href') ?? '/departments')
+      : (HREFS[target] ?? null)
+  return { target, label: GUIDE_LABELS[target], href }
 }
 
 export const GUIDE_TARGETS = Object.keys(SELECTORS) as GuideTarget[]

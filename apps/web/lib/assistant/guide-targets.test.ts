@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { findGuideElement, GUIDE_TARGETS } from './guide-targets'
+import { findGuideElement, GUIDE_TARGETS, guideControl } from './guide-targets'
 
 afterEach(() => {
   document.body.innerHTML = ''
@@ -12,10 +12,19 @@ describe('findGuideElement', () => {
     expect(findGuideElement('share_note')?.textContent).toBe('Share a note')
   })
 
-  it('finds the courses link whatever department it opens', () => {
-    document.body.innerHTML = '<a href="/courses?department=d1">Courses</a>'
+  it('finds the Courses nav item, not a link to one course that comes before it', () => {
+    document.body.innerHTML =
+      '<a href="/courses/c1">CSC102</a><a data-nav-item="courses" href="/departments/d1">Courses</a>'
 
     expect(findGuideElement('courses')?.textContent).toBe('Courses')
+  })
+
+  it('opens Courses where the page’s own Courses link goes, or the department list', () => {
+    document.body.innerHTML = '<a data-nav-item="courses" href="/departments/d1">Courses</a>'
+    expect(guideControl('courses')?.href).toBe('/departments/d1')
+
+    document.body.innerHTML = ''
+    expect(guideControl('courses')?.href).toBe('/departments')
   })
 
   it('finds the feed search box', () => {

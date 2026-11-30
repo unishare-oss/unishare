@@ -638,6 +638,40 @@ describe('AssistantDrawer', () => {
       expect(link.getAttribute('href')).toBe('/calendar')
     })
 
+    it('keeps the cursor in the search box on a phone, after the drawer closes', () => {
+      const real = window.matchMedia
+      window.matchMedia = ((q: string) => ({ matches: q.includes('max-width'), media: q })) as never
+      try {
+        const search = document.createElement('input')
+        search.placeholder = 'Search posts or #tags'
+        search.dataset.testTarget = ''
+        document.body.append(search)
+        mocks.assistant = pointedReply({
+          messages: [
+            {
+              key: 'a1',
+              role: 'assistant',
+              content: 'Use search.',
+              steps: [],
+              sources: [],
+              points: ['search_posts'],
+            },
+          ],
+        })
+        render(<AssistantDrawer />)
+        // A tap focuses the Noto button, as in a browser.
+        screen.getByRole('button', { name: /ask noto/i }).focus()
+        open()
+
+        fireEvent.click(screen.getByRole('button', { name: 'Open Search' }))
+
+        expect(screen.queryByRole('complementary', { name: 'Noto' })).toBeNull()
+        expect(document.activeElement).toBe(search)
+      } finally {
+        window.matchMedia = real
+      }
+    })
+
     it('puts the cursor in the search box when Noto pointed at it', () => {
       const search = document.createElement('input')
       search.placeholder = 'Search posts or #tags'
