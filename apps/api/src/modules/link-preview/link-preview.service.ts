@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable, Optional } from '@nestjs/common'
 import { getPreviewFromContent } from 'link-preview-js'
 import { LinkPreviewCache } from './link-preview.cache'
+import { boundPreview, MAX_CACHED_PREVIEW_BYTES } from './bounded-preview'
 import { LinkCopyReason, LinkFetchError } from './link-fetch-error'
 import { safeFetch, validateSafeFetchUrl, type SafeFetchResult } from './safe-fetch'
 
@@ -29,12 +30,17 @@ export class LinkPreviewService {
     const key = parsed.href
 
     const cached = await this.cache?.get(key)
-    if (cached?.ok) return cached.preview as Awaited<ReturnType<typeof getPreviewFromContent>>
+    // Cut on the way out too: entries cached before the limits existed can be up to 1 MB.
+    if (cached?.ok) {
+      return boundPreview(cached.preview as Awaited<ReturnType<typeof getPreviewFromContent>>)
+    }
     if (cached) throw new BadRequestException(cached.message)
 
     try {
-      const preview = await this.fetchPreview(parsed)
-      await this.cache?.set(key, { ok: true, preview })
+      const preview = boundPreview(await this.fetchPreview(parsed))
+      if (Buffer.byteLength(JSON.stringify(preview)) <= MAX_CACHED_PREVIEW_BYTES) {
+        await this.cache?.set(key, { ok: true, preview })
+      }
       return preview
     } catch (err) {
       if (err instanceof BadRequestException) {

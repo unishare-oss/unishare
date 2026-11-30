@@ -28,7 +28,12 @@ describe('Better Auth audit hooks', () => {
 
   function ctx(path: string, body: Record<string, unknown>, returned: unknown = {}) {
     const request = new Request('http://localhost/api/auth' + path, {
-      headers: { 'x-forwarded-for': '203.0.113.9, 10.0.0.1', 'user-agent': 'jest' },
+      // The visitor as Cloudflare saw it; X-Forwarded-For's first entry is an internal hop.
+      headers: {
+        'cf-connecting-ip': '203.0.113.9',
+        'x-forwarded-for': '10.42.0.15, 10.0.0.1',
+        'user-agent': 'jest',
+      },
     })
     return { path, body, request, context: { returned } }
   }

@@ -1,6 +1,8 @@
 import { ExecutionContext, Injectable } from '@nestjs/common'
 import { Reflector } from '@nestjs/core'
 import { ThrottlerGuard } from '@nestjs/throttler'
+import { clientIp } from '@/common/client-ip'
+import { GLOBAL_THROTTLER } from './global-throttler.guard'
 
 /** Handlers sharing a bucket name are counted together rather than each getting their own. */
 export const THROTTLE_BUCKET = 'throttle:bucket'
@@ -11,6 +13,12 @@ export const THROTTLE_BUCKET = 'throttle:bucket'
  */
 @Injectable()
 export class UserThrottlerGuard extends ThrottlerGuard {
+  /** The global throttler is GlobalThrottlerGuard's; counting it here too would charge it twice. */
+  async onModuleInit() {
+    await super.onModuleInit()
+    this.throttlers = this.throttlers.filter((t) => t.name !== GLOBAL_THROTTLER)
+  }
+
   protected async getTracker(req: Record<string, any>): Promise<string> {
     // mcpSession first: it is the identity the request was actually authenticated as on
     // /mcp routes. A cookie session can be present alongside a bearer token (e.g. a
@@ -19,6 +27,8 @@ export class UserThrottlerGuard extends ThrottlerGuard {
     return (
       (req.mcpSession?.userId as string | undefined) ??
       (req.session?.user?.id as string | undefined) ??
+      // req.ip is the web pod every request is proxied through; see clientIp.
+      clientIp(req.headers) ??
       req.ip ??
       'anonymous'
     )
