@@ -12,12 +12,15 @@ import type { AgentTool, SourcePost, ToolContext } from './agent-tool.types'
 import { mcpTools } from './mcp-tools'
 import { readTools } from './read-tools'
 import { writeTools } from './write-tools'
+import { uiTools } from './ui-tools'
 
 export interface ToolOutcome {
   result: unknown
   sources: SourcePost[]
   /** A write proposed for the student to confirm (US-43). */
   action?: { id: string; summary: string }
+  /** A guide target for the page to point at (US-44). */
+  point?: string
 }
 
 export type WriteProposal =
@@ -63,6 +66,7 @@ export class AgentToolsService {
       ...mcpTools(mcpToolsService),
       ...readTools({ posts, postsRepository, courses, exams, academicStartMonth }),
       ...writeTools({ posts, comments, postRequests, courses }),
+      ...uiTools(),
     ]
   }
 
@@ -71,12 +75,12 @@ export class AgentToolsService {
     return this.tools.filter((tool) => tool.surfaces.includes('mcp'))
   }
 
-  /** The tools the Assistant may call: read tools run at once, write tools need a Confirm. */
+  /**
+   * The tools the Assistant may call: read tools run at once, write tools need a Confirm, and ui
+   * tools only tell the page what to show.
+   */
   forAssistant(): AgentTool[] {
-    return this.tools.filter(
-      (tool) =>
-        tool.surfaces.includes('assistant') && (tool.kind === 'read' || tool.kind === 'write'),
-    )
+    return this.tools.filter((tool) => tool.surfaces.includes('assistant'))
   }
 
   isWrite(name: string): boolean {
@@ -117,6 +121,9 @@ export class AgentToolsService {
 
     try {
       const result = await tool.run(ctx, parsed.data)
+      if (tool.kind === 'ui') {
+        return { result, sources: [], point: (parsed.data as { target: string }).target }
+      }
       return { result, sources: tool.sources?.(result) ?? [] }
     } catch (err) {
       if (err instanceof NotFoundException || err instanceof ForbiddenException) {

@@ -268,6 +268,27 @@ describe('GeminiAgentService', () => {
       })
     })
 
+    it('tells the page where to point when Gemini calls point_at', async () => {
+      generateContentStream
+        .mockResolvedValueOnce(chunks(callChunk(callPart('point_at', { target: 'share_note' }))))
+        .mockResolvedValueOnce(chunks(textChunk('Use Share a note, highlighted now.')))
+      const run = jest.fn().mockResolvedValue({
+        result: { pointed: 'share_note' },
+        sources: [],
+        point: 'share_note',
+      })
+
+      const events = await collect(
+        service().stream([{ role: 'user', parts: [{ text: 'q' }] }], 'p', undefined, {
+          declarations: DECLARATIONS,
+          run,
+          label: () => 'Finding it on this page…',
+        }),
+      )
+
+      expect(events).toContainEqual({ type: 'point', target: 'share_note' })
+    })
+
     it('lists each source post once per reply, even when two steps used it', async () => {
       generateContentStream
         .mockResolvedValueOnce(chunks(callChunk(callPart('search_posts', {}))))

@@ -17,6 +17,7 @@ export type AgentEvent =
   | { type: 'tool_call'; name: string; label: string }
   | { type: 'sources'; posts: SourcePost[] }
   | { type: 'action'; id: string; summary: string }
+  | { type: 'point'; target: string }
   | { type: 'turns'; contents: Content[] }
 
 /** The functions Gemini may call during one reply, already bound to the student. */
@@ -146,6 +147,7 @@ export class GeminiAgentService {
         yield { type: 'tool_call', name, label: toolset.label(name, args) }
         const outcome = await toolset.run(name, args ?? {})
         if (outcome.action) yield { type: 'action', ...outcome.action }
+        if (outcome.point) yield { type: 'point', target: outcome.point }
         for (const post of outcome.sources) {
           if (seenSources.has(post.id)) continue
           seenSources.add(post.id)

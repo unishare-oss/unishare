@@ -120,15 +120,20 @@ describe('AgentToolsService', () => {
   })
 
   describe('Assistant', () => {
-    it('offers the 6 read tools and the 5 write tools', () => {
-      expect(service.forAssistant().map((t) => t.name)).toEqual([...READ_NAMES, ...WRITE_NAMES])
+    it('offers the 6 read tools, the 5 write tools and point_at', () => {
+      expect(service.forAssistant().map((t) => t.name)).toEqual([
+        ...READ_NAMES,
+        ...WRITE_NAMES,
+        'point_at',
+      ])
+      expect(service.isWrite('point_at')).toBe(false)
       expect(WRITE_NAMES.every((name) => service.isWrite(name))).toBe(true)
       expect(READ_NAMES.some((name) => service.isWrite(name))).toBe(false)
     })
 
     it('describes each tool to Gemini with a JSON schema of its input', () => {
       const declarations = service.geminiDeclarations()
-      expect(declarations.map((d) => d.name)).toEqual([...READ_NAMES, ...WRITE_NAMES])
+      expect(declarations.map((d) => d.name)).toEqual([...READ_NAMES, ...WRITE_NAMES, 'point_at'])
       for (const d of declarations) {
         expect(d.description).toBeTruthy()
         expect(d.parametersJsonSchema).toMatchObject({ type: 'object' })
@@ -157,6 +162,21 @@ describe('AgentToolsService', () => {
         result: { error: 'Not found, or not visible to this student' },
         sources: [],
       })
+    })
+
+    it('points at a guide target without touching any data', async () => {
+      const outcome = await service.runForAssistant(CTX, 'point_at', { target: 'share_note' })
+
+      expect(outcome.point).toBe('share_note')
+      expect(outcome.result).toEqual({ pointed: 'share_note' })
+      expect(Object.values(posts).every((fn) => fn.mock.calls.length === 0)).toBe(true)
+    })
+
+    it('refuses to point at something that is not a guide target', async () => {
+      const outcome = await service.runForAssistant(CTX, 'point_at', { target: 'delete_account' })
+
+      expect(outcome.point).toBeUndefined()
+      expect(outcome.result).toMatchObject({ error: expect.stringContaining('Invalid input') })
     })
 
     it('returns the tool result and the posts it used', async () => {
