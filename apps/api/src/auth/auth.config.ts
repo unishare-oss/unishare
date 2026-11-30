@@ -81,6 +81,23 @@ export const auth = betterAuth({
     // The prefix renamed them when they stopped being set on .psstee.dev: browsers still
     // holding the old domain-wide cookies simply don't send a name unishare reads.
     cookiePrefix: 'unishare',
+    // The visitor's address for rate limits and session records. X-Forwarded-For, the
+    // default, names an internal hop (every request comes through the Cloudflare tunnel and
+    // the web's /api proxy), which put every visitor in one bucket. See common/client-ip.ts.
+    ipAddress: { ipAddressHeaders: ['cf-connecting-ip'] },
+  },
+  // Better Auth answers /api/auth/* from middleware, before any Nest guard, so the global
+  // per-visitor limit never sees these routes; this limiter covers them. Per address and path,
+  // per pod. Sign-in paths keep Better Auth's own 3 per 10 seconds, except as set below.
+  rateLimit: {
+    window: 60,
+    max: 300,
+    customRules: {
+      // Called on every page, and a campus shares one address.
+      '/get-session': { window: 60, max: 600 },
+      // Each one creates a user, so a far tighter cap than other sign-ins.
+      '/sign-in/anonymous': { window: 3600, max: 30 },
+    },
   },
   database: prismaAdapter(prisma, {
     provider: 'postgresql',
