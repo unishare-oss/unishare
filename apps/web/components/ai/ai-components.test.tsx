@@ -50,6 +50,22 @@ describe('AiMessage', () => {
   })
 })
 
+describe('AiMessage before any text has arrived', () => {
+  it('shows only the footer, with no empty line above it', () => {
+    const { container } = render(
+      <AiMessage
+        message={{ role: 'assistant', content: '' }}
+        streaming
+        footer={<p data-testid="footer">Searching posts…</p>}
+      />,
+    )
+
+    const column = screen.getByTestId('footer').parentElement!
+    expect(column.firstElementChild).toBe(screen.getByTestId('footer'))
+    expect(container.querySelectorAll('[data-testid="footer"]')).toHaveLength(1)
+  })
+})
+
 describe('AiMessage retry and streaming', () => {
   it('offers a retry that calls back, when the host provides one', async () => {
     const onRegenerate = vi.fn()
@@ -161,6 +177,14 @@ describe('AiSuggestedPrompts', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Two?' }))
 
     expect(onSelect).toHaveBeenCalledWith('Two?')
+  })
+
+  it('gives each prompt a 44px touch target on phones', () => {
+    render(<AiSuggestedPrompts prompts={['Explain this']} onSelect={vi.fn()} />)
+
+    expect(screen.getByRole('button', { name: 'Explain this' }).className).toContain(
+      'max-md:min-h-11',
+    )
   })
 
   it('disables every prompt while an answer is on its way', () => {

@@ -108,6 +108,8 @@ export function useAssistant({ active }: { active: boolean }) {
   const [isPending, setIsPending] = useState(false)
   const [unavailable, setUnavailable] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  /** A chat that failed to load for a moment, so the drawer can offer to try again. */
+  const [failedLoad, setFailedLoad] = useState<string | null>(null)
   /** The control Noto last pointed at (US-44), until the next question. */
   const [pointTarget, setPointTarget] = useState<string | null>(null)
   const abortRef = useRef<AbortController | null>(null)
@@ -177,7 +179,8 @@ export function useAssistant({ active }: { active: boolean }) {
         setMessages([])
         setPendingActions([])
       } else {
-        setError('Couldn’t load this chat. Open it again from Past chats.')
+        setError('Couldn’t load this chat.')
+        setFailedLoad(id)
       }
     }
   }, [])
@@ -189,6 +192,7 @@ export function useAssistant({ active }: { active: boolean }) {
       setConversationId(id)
       remember(id)
       setError(null)
+      setFailedLoad(null)
       setActionNotes([])
       await load(id, token)
     },
@@ -216,12 +220,14 @@ export function useAssistant({ active }: { active: boolean }) {
     setPendingActions([])
     setActionNotes([])
     setError(null)
+    setFailedLoad(null)
     setPointTarget(null)
   }, [])
 
   const send = useCallback(
     async (text: string, context: PageContext | null) => {
       setError(null)
+      setFailedLoad(null)
       setUnavailable(false)
       setPointTarget(null)
       setIsPending(true)
@@ -387,6 +393,7 @@ export function useAssistant({ active }: { active: boolean }) {
     isPending,
     unavailable,
     error,
+    retry: failedLoad ? () => openConversation(failedLoad) : null,
     pointTarget,
     clearPoint: () => setPointTarget(null),
     pointAt: (target: string) => setPointTarget(target),

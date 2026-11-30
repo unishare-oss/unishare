@@ -4,9 +4,10 @@ import { Fragment, useEffect, useRef, useState } from 'react'
 import { formatDistanceToNow } from 'date-fns'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import { History, Pencil, Plus, Trash2, X } from 'lucide-react'
+import { AlertTriangle, ArrowUpRight, History, Pencil, Plus, Trash2, X } from 'lucide-react'
 import { Noto } from '@/components/noto/noto'
-import { Button } from '@/components/ui/button'
+import { Button, buttonVariants } from '@/components/ui/button'
+import { AiSuggestedPrompts } from '@/components/ai/ai-suggested-prompts'
 import { AiComposer } from '@/components/ai/ai-composer'
 import { AiMessage, AiThinking } from '@/components/ai/ai-message'
 import { Notice } from '@/components/shared/notice'
@@ -26,6 +27,17 @@ function starterQuestions(onPost: boolean) {
 }
 
 /** What Noto did on the way and the notes it read, under its answer. */
+/** Steps in a row that are the same (Noto searching four times) read as one line with a count. */
+function collapseSteps(steps: string[]) {
+  const out: { step: string; times: number }[] = []
+  for (const step of steps) {
+    const last = out[out.length - 1]
+    if (last?.step === step) last.times += 1
+    else out.push({ step, times: 1 })
+  }
+  return out
+}
+
 function TurnFooter({
   turn,
   streaming,
@@ -52,9 +64,9 @@ function TurnFooter({
   const link =
     'relative text-ink underline decoration-line underline-offset-4 hover:decoration-ink max-md:after:absolute max-md:after:inset-x-0 max-md:after:-inset-y-3.5'
   return (
-    <div className="mt-1 grid gap-0.5 text-[13px] text-muted-foreground">
-      {turn.steps.map((step, i) => (
-        <p key={i}>{step}</p>
+    <div className="grid gap-0.5 text-[13px] text-muted-foreground">
+      {collapseSteps(turn.steps).map(({ step, times }, i) => (
+        <p key={i}>{times > 1 ? `${step} ×${times}` : step}</p>
       ))}
       {turn.sources.length > 0 && (
         <p>
@@ -70,13 +82,14 @@ function TurnFooter({
         </p>
       )}
       {points.length > 0 && (
-        <p>
-          {points.map(({ target, label, href }, i) => {
-            // Hover and focus ring the control on the page; the link opens it.
-            const handlers = {
+        <div className="flex flex-wrap gap-2 pt-1">
+          {points.map(({ target, label, href }) => {
+            // An action, so it looks like a button. Hover and focus ring the control on the page.
+            const props = {
+              'data-variant': 'neutral',
               className: cn(
-                link,
-                'inline-flex min-h-6 items-center rounded-sm focus-visible:ring-2 focus-visible:ring-sky/40 focus-visible:outline-none',
+                buttonVariants({ variant: 'neutral', size: 'sm' }),
+                'gap-1.5 text-ink max-md:h-11',
               ),
               onMouseEnter: () => onPoint(target),
               onMouseLeave: onUnpoint,
@@ -84,22 +97,23 @@ function TurnFooter({
               onBlur: onUnpoint,
               onClick: () => onOpenControl(target),
             }
-            return (
-              <span key={target}>
-                {i > 0 && ', '}
-                {href ? (
-                  <Link href={href} {...handlers}>
-                    Open {label}
-                  </Link>
-                ) : (
-                  <button type="button" {...handlers}>
-                    Open {label}
-                  </button>
-                )}
-              </span>
+            const content = (
+              <>
+                Open {label}
+                <ArrowUpRight aria-hidden className="size-4" />
+              </>
+            )
+            return href ? (
+              <Link key={target} href={href} {...props}>
+                {content}
+              </Link>
+            ) : (
+              <button key={target} type="button" {...props}>
+                {content}
+              </button>
             )
           })}
-        </p>
+        </div>
       )}
     </div>
   )
@@ -123,12 +137,7 @@ function ActionCard({
         <Button size="sm" className="max-md:h-11" variant="brand" onClick={onConfirm}>
           Do it
         </Button>
-        <Button
-          size="sm"
-          variant="ghost"
-          className="text-muted-foreground max-md:h-11"
-          onClick={onCancel}
-        >
+        <Button size="sm" variant="neutral" className="max-md:h-11" onClick={onCancel}>
           Not now
         </Button>
       </div>
@@ -144,7 +153,7 @@ function PastChats({ assistant, onPicked }: { assistant: Assistant; onPicked: ()
   if (assistant.conversations.length === 0) {
     return <p className="text-[15px] text-muted-foreground">No past chats yet.</p>
   }
-  const icon = 'text-muted-foreground hover:text-ink'
+  const icon = 'text-ink/80 hover:bg-surface-2 hover:text-ink'
   return (
     <ul className="grid divide-y divide-line">
       {assistant.conversations.map((c) => {
@@ -172,7 +181,7 @@ function PastChats({ assistant, onPicked }: { assistant: Assistant; onPicked: ()
                 <Button
                   size="sm"
                   className="max-md:h-11"
-                  variant="ghost"
+                  variant="neutral"
                   onClick={() => setDeleting(null)}
                 >
                   Keep
@@ -308,28 +317,21 @@ function Conversation({
     </>
   )
 
+  // A chat that failed to load is not a new chat: no welcome or starters over it.
+  if (messages.length === 0 && assistant.retry) return <div>{actions}</div>
   if (messages.length === 0) {
     return (
       <div className="grid gap-6">
         <p className="text-[15px] leading-relaxed text-ink">
           Hi! I can find notes, explain them and check your exams. What should we work on?
         </p>
-        <div className="-mx-2 grid gap-1">
-          <p className="px-2 text-[13px] text-muted-foreground">Try asking</p>
-          <ul className="grid divide-y divide-line">
-            {starterQuestions(onPost).map((q) => (
-              <li key={q}>
-                <button
-                  type="button"
-                  disabled={isPending}
-                  onClick={() => onAsk(q)}
-                  className="w-full rounded-lg px-2 py-2.5 text-left text-[15px] text-ink transition-colors hover:bg-surface-2 focus-visible:bg-surface-2 active:scale-[0.99] disabled:opacity-50"
-                >
-                  {q}
-                </button>
-              </li>
-            ))}
-          </ul>
+        <div className="grid gap-2">
+          <p className="text-[13px] text-muted-foreground">Try asking</p>
+          <AiSuggestedPrompts
+            prompts={starterQuestions(onPost)}
+            onSelect={onAsk}
+            disabled={isPending}
+          />
         </div>
         <p className="text-[13px] leading-relaxed text-muted-foreground">
           Noto uses Google Gemini, and each message also sends your name and university. On the free
@@ -554,7 +556,7 @@ export function AssistantDrawer() {
         return (rect.top + rect.bottom) / 2 < window.innerHeight / 2 ? 'top' : 'bottom'
       })()
     : null
-  const icon = 'text-muted-foreground hover:text-ink'
+  const icon = 'text-ink/80 hover:bg-surface-2 hover:text-ink'
 
   return (
     <>
@@ -612,7 +614,14 @@ export function AssistantDrawer() {
             </Button>
           </header>
 
-          <div className="flex-1 overflow-y-auto overscroll-contain px-5 py-6" aria-live="polite">
+          <div
+            className={cn(
+              'flex-1 overflow-y-auto overscroll-contain px-5',
+              // The list's rows bring their own padding; the chat needs room above the first message.
+              showHistory ? 'py-2' : 'py-6',
+            )}
+            aria-live="polite"
+          >
             {turnedOff ? (
               <Notice tone="info">Noto is turned off right now. Check back later.</Notice>
             ) : showHistory ? (
@@ -642,9 +651,18 @@ export function AssistantDrawer() {
                 </p>
               )}
               {assistant.error && !usedUp && (
-                <p role="alert" className="px-1 text-[13px] text-ink">
-                  {assistant.error}
-                </p>
+                <div
+                  role="alert"
+                  className="flex items-center gap-2.5 rounded-(--r-s) bg-brand-soft px-3 py-2 text-[13.5px] leading-snug text-ink"
+                >
+                  <AlertTriangle aria-hidden className="size-4 shrink-0 text-brand-edge" />
+                  <p className="min-w-0 flex-1">{assistant.error}</p>
+                  {assistant.retry && (
+                    <Button size="sm" className="shrink-0 max-md:h-11" onClick={assistant.retry}>
+                      Try again
+                    </Button>
+                  )}
+                </div>
               )}
               {sharedPage && pageLabel && (
                 <p className="flex min-w-0 items-center gap-1.5 px-1 text-[13px] text-muted-foreground">
@@ -652,7 +670,7 @@ export function AssistantDrawer() {
                   <button
                     type="button"
                     aria-label="Don't use this page"
-                    className="grid size-6 shrink-0 place-items-center rounded hover:text-ink"
+                    className="grid size-6 shrink-0 place-items-center rounded text-ink/80 hover:bg-surface-2 hover:text-ink max-md:size-11"
                     onClick={() => setPageLeftOutOn(pathname)}
                   >
                     <X className="size-3.5" aria-hidden />
@@ -674,7 +692,7 @@ export function AssistantDrawer() {
                     value={draft}
                     onValueChange={setDraft}
                   />
-                  <p className="px-1 text-xs text-muted-foreground">
+                  <p className="px-1 text-center text-xs text-muted-foreground">
                     Noto can make mistakes.
                     {assistant.remainingToday !== undefined &&
                       ` ${assistant.remainingToday} ${assistant.remainingToday === 1 ? 'message' : 'messages'} left today.`}

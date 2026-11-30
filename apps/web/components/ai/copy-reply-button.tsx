@@ -39,7 +39,7 @@ export function CopyReplyButton({ text }: { text: string }) {
       type="button"
       onClick={copy}
       aria-label={copied ? 'Copied' : 'Copy reply'}
-      className="relative inline-flex items-center gap-1 rounded px-1 py-0.5 max-md:after:absolute max-md:after:-inset-x-1 max-md:after:-inset-y-3.5 font-mono text-[10px] uppercase tracking-wide text-text-muted transition-colors hover:text-foreground"
+      className="relative inline-flex items-center gap-1 rounded-md border border-line bg-surface px-1.5 py-0.5 hover:bg-surface-2 max-md:after:absolute max-md:after:-inset-x-1 max-md:after:-inset-y-3.5 font-mono text-[10px] uppercase tracking-wide text-ink/75 transition-colors hover:text-ink"
     >
       {copied ? (
         <Check className="size-3" strokeWidth={1.5} aria-hidden="true" />

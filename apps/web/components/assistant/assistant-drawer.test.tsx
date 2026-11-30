@@ -32,6 +32,7 @@ function assistant(overrides: Record<string, unknown> = {}) {
     isPending: false,
     unavailable: false,
     error: null,
+    retry: null,
     send: vi.fn(),
     openConversation: vi.fn(),
     newChat: vi.fn(),
@@ -91,9 +92,52 @@ describe('AssistantDrawer', () => {
     render(<AssistantDrawer />)
     open()
 
-    for (const name of ['Week 1', 'Open Calendar']) {
-      expect(screen.getByRole('link', { name }).className).toContain('max-md:after:-inset-y-3.5')
-    }
+    expect(screen.getByRole('link', { name: 'Week 1' }).className).toContain(
+      'max-md:after:-inset-y-3.5',
+    )
+  })
+
+  it('shows opening a control Noto pointed at as a button, not a text link', () => {
+    mocks.assistant = assistant({
+      messages: [
+        {
+          key: 'a1',
+          role: 'assistant',
+          content: 'Use Calendar.',
+          steps: [],
+          sources: [],
+          points: ['calendar'],
+        },
+      ],
+    })
+    render(<AssistantDrawer />)
+    open()
+
+    const open_ = screen.getByRole('link', { name: 'Open Calendar' })
+    expect(open_.getAttribute('data-variant')).toBe('neutral')
+    expect(open_.className).toContain('max-md:h-11')
+  })
+
+  it('centres the line under the message box', () => {
+    render(<AssistantDrawer />)
+    open()
+
+    expect(screen.getByText(/Noto can make mistakes/).className).toContain('text-center')
+  })
+
+  it('starts the past chats list right under the header, without the chat’s top padding', () => {
+    mocks.assistant = assistant({
+      conversations: [{ id: 'c9', title: 'Recursion help', updatedAt: '2026-11-29T10:00:00Z' }],
+    })
+    render(<AssistantDrawer />)
+    open()
+    const scroller = drawer().querySelector('.overscroll-contain')!
+    expect(scroller.className).toContain('py-6')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Past chats' }))
+
+    expect(scroller.className).not.toContain('py-6')
+    expect(scroller.className).toContain('py-2')
   })
 
   it('keeps scrolling inside the chat instead of moving the page behind it', () => {
@@ -187,6 +231,14 @@ describe('AssistantDrawer', () => {
     })
   })
 
+  it('shows the starter questions as the shared suggestion chips', () => {
+    render(<AssistantDrawer />)
+    open()
+
+    const chips = screen.getByLabelText('Suggested questions')
+    expect(within(chips).getAllByRole('button')).toHaveLength(3)
+  })
+
   it('offers starter questions in a new chat and sends the one picked', () => {
     render(<AssistantDrawer />)
     open()
@@ -218,6 +270,28 @@ describe('AssistantDrawer', () => {
     expect(screen.getByText('Convert it first.')).toBeTruthy()
     expect(screen.getByText('Reading this note…')).toBeTruthy()
     expect(screen.getByRole('link', { name: 'Week 1' }).getAttribute('href')).toBe('/posts/p1')
+  })
+
+  it('shows a step Noto repeated once, with how many times', () => {
+    mocks.assistant = assistant({
+      messages: [
+        {
+          key: 'a1',
+          role: 'assistant',
+          content: '',
+          steps: ['Searching posts…', 'Searching posts…', 'Searching posts…', 'Preparing to save…'],
+          sources: [],
+          points: [],
+        },
+      ],
+      isPending: true,
+    })
+    render(<AssistantDrawer />)
+    open()
+
+    expect(screen.getAllByText(/Searching posts…/)).toHaveLength(1)
+    expect(screen.getByText('Searching posts… ×3')).toBeTruthy()
+    expect(screen.getByText('Preparing to save…')).toBeTruthy()
   })
 
   it('asks before an action runs and passes on the answer', () => {
@@ -293,6 +367,45 @@ describe('AssistantDrawer', () => {
 
     expect(screen.getByText(/turned off/i)).toBeTruthy()
     expect(within(drawer()).queryByRole('textbox')).toBeNull()
+  })
+
+  it('shows an error as a warning that stands out, with a way to try again', () => {
+    const retry = vi.fn()
+    mocks.assistant = assistant({ error: 'Couldn’t load this chat.', retry })
+    render(<AssistantDrawer />)
+    open()
+
+    const alert = screen.getByRole('alert')
+    expect(alert.textContent).toContain('Couldn’t load this chat.')
+    expect(alert.className).toMatch(/bg-brand-soft/)
+    expect(alert.className).toMatch(/items-center/)
+    expect(alert.lastElementChild?.textContent).toBe('Try again')
+    fireEvent.click(within(alert).getByRole('button', { name: 'Try again' }))
+    expect(retry).toHaveBeenCalled()
+  })
+
+  it('does not greet the student as in a new chat when their chat failed to load', () => {
+    mocks.assistant = assistant({
+      conversationId: 'c9',
+      error: 'Couldn’t load this chat.',
+      retry: vi.fn(),
+    })
+    render(<AssistantDrawer />)
+    open()
+
+    expect(screen.queryByText(/what should we work on/i)).toBeNull()
+    expect(screen.queryByRole('button', { name: 'What exams do I have soon?' })).toBeNull()
+  })
+
+  it('makes the quiet buttons look like buttons, not plain text', () => {
+    mocks.assistant = assistant({ pendingActions: [{ id: 'a1', summary: 'Save Week 1' }] })
+    render(<AssistantDrawer />)
+    open()
+
+    expect(screen.getByRole('button', { name: 'Not now' }).className).toContain('border-line')
+    expect(screen.getByRole('button', { name: 'Past chats' }).className).not.toContain(
+      'text-muted-foreground',
+    )
   })
 
   it('shows the error from a refused message, such as the daily limit', () => {

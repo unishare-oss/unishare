@@ -545,6 +545,20 @@ describe('useAssistant', () => {
       expect(result.current.error).toMatch(/couldn.t load/i)
     })
 
+    it('offers to try loading the chat again, and clears the error once it loads', async () => {
+      mocks.getMessages.mockRejectedValueOnce(new ApiError('Bad gateway', 502))
+      const { result } = setup()
+      await act(() => result.current.openConversation('c9'))
+      expect(result.current.retry).toBeTypeOf('function')
+
+      mocks.getMessages.mockResolvedValue({ data: [] })
+      await act(() => result.current.retry!())
+
+      expect(mocks.getMessages).toHaveBeenLastCalledWith('c9')
+      expect(result.current.error).toBeNull()
+      expect(result.current.retry).toBeNull()
+    })
+
     it('starts fresh when the chat no longer exists', async () => {
       mocks.getMessages.mockRejectedValue(new ApiError('Conversation not found', 404))
       const { result } = setup()
