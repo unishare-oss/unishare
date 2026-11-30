@@ -27,6 +27,7 @@ function assistant(overrides: Record<string, unknown> = {}) {
     pendingActions: [],
     pointTarget: null,
     clearPoint: vi.fn(),
+    pointAt: vi.fn(),
     actionNotes: [],
     isPending: false,
     unavailable: false,
@@ -66,6 +67,16 @@ describe('AssistantDrawer', () => {
 
     fireEvent.keyDown(window, { key: 'Escape' })
     expect(screen.queryByRole('complementary', { name: 'Noto' })).toBeNull()
+  })
+
+  it('gives focus back to the Noto button when the drawer closes', () => {
+    render(<AssistantDrawer />)
+    screen.getByRole('button', { name: /ask noto/i }).focus()
+    open()
+
+    fireEvent.keyDown(window, { key: 'Escape' })
+
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: /ask noto/i }))
   })
 
   it('only starts talking to the server once the drawer is opened', () => {
@@ -145,13 +156,14 @@ describe('AssistantDrawer', () => {
   it('shows the reply with what Noto did and the notes it used', () => {
     mocks.assistant = assistant({
       messages: [
-        { key: 'q1', role: 'user', content: 'Why?', steps: [], sources: [] },
+        { key: 'q1', role: 'user', content: 'Why?', steps: [], sources: [], points: [] },
         {
           key: 'a1',
           role: 'assistant',
           content: 'Convert it first.',
           steps: ['Reading this note…'],
           sources: [{ id: 'p1', title: 'Week 1' }],
+          points: [],
         },
       ],
     })
@@ -177,6 +189,40 @@ describe('AssistantDrawer', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Not now' }))
     expect(mocks.assistant.cancel).toHaveBeenCalledWith('a1')
+  })
+
+  it('shows a card and an answered action under the reply that proposed them', () => {
+    mocks.assistant = assistant({
+      messages: [
+        {
+          key: 'a1',
+          role: 'assistant',
+          content: 'First reply',
+          steps: [],
+          sources: [],
+          points: [],
+        },
+        {
+          key: 'a2',
+          role: 'assistant',
+          content: 'Second reply',
+          steps: [],
+          sources: [],
+          points: [],
+        },
+      ],
+      pendingActions: [{ id: 'x2', summary: 'Save Week 2', turnKey: 'a1' }],
+      actionNotes: [{ id: 'x1', text: 'Cancelled.', turnKey: 'a1' }],
+    })
+    render(<AssistantDrawer />)
+    open()
+
+    const order = (text: string) => screen.getByText(text)
+    const before = (a: HTMLElement, b: HTMLElement) =>
+      Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(before(order('First reply'), order('Cancelled.'))).toBe(true)
+    expect(before(order('Save Week 2'), order('Second reply'))).toBe(true)
+    expect(before(order('Cancelled.'), order('Second reply'))).toBe(true)
   })
 
   it('says what happened to an answered action', () => {
@@ -210,6 +256,15 @@ describe('AssistantDrawer', () => {
     open()
 
     expect(screen.getByText('You have used all 50 messages for today')).toBeTruthy()
+  })
+
+  it('says when Noto is back instead of offering a box that will be refused, at 0 left', () => {
+    mocks.assistant = assistant({ remainingToday: 0 })
+    render(<AssistantDrawer />)
+    open()
+
+    expect(within(drawer()).queryByRole('textbox')).toBeNull()
+    expect(screen.getByText(/used today.s messages\. noto is back tomorrow/i)).toBeTruthy()
   })
 
   it('shows how many messages are left today and that Google may use prompts', () => {
@@ -284,6 +339,42 @@ describe('AssistantDrawer', () => {
     expect(drawer()).toBeTruthy()
   })
 
+  it('marks the open chat and says when each chat was last used', () => {
+    mocks.assistant = assistant({
+      conversationId: 'c9',
+      conversations: [
+        { id: 'c9', title: 'Recursion help', updatedAt: new Date().toISOString() },
+        { id: 'c8', title: 'Recursion help', updatedAt: '2026-11-01T10:00:00Z' },
+      ],
+    })
+    render(<AssistantDrawer />)
+    open()
+    fireEvent.click(screen.getByRole('button', { name: 'Past chats' }))
+
+    const [current, older] = screen.getAllByRole('button', { name: 'Recursion help' })
+    expect(current.getAttribute('aria-current')).toBe('true')
+    expect(older.getAttribute('aria-current')).toBeNull()
+    expect(current.textContent).toMatch(/ago|less than/i)
+  })
+
+  it('asks before deleting a chat, and keeps it when the student says keep', () => {
+    mocks.assistant = assistant({
+      conversations: [{ id: 'c9', title: 'Recursion help', updatedAt: '2026-11-29T10:00:00Z' }],
+    })
+    render(<AssistantDrawer />)
+    open()
+    fireEvent.click(screen.getByRole('button', { name: 'Past chats' }))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete Recursion help' }))
+    expect(mocks.assistant.removeConversation).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Keep' }))
+    expect(screen.getByRole('button', { name: 'Recursion help' })).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete Recursion help' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Delete chat' }))
+    expect(mocks.assistant.removeConversation).toHaveBeenCalledWith('c9')
+  })
+
   it('starts a new chat', () => {
     render(<AssistantDrawer />)
     open()
@@ -311,12 +402,117 @@ describe('AssistantDrawer', () => {
       expect(screen.getByTestId('point-at')).toBeTruthy()
     })
 
+    const pointedReply = (overrides: Record<string, unknown> = {}) =>
+      assistant({
+        messages: [
+          {
+            key: 'q1',
+            role: 'user',
+            content: 'Where is the calendar?',
+            steps: [],
+            sources: [],
+            points: [],
+          },
+          {
+            key: 'a1',
+            role: 'assistant',
+            content: 'It is the Calendar link in the sidebar.',
+            steps: [],
+            sources: [],
+            points: ['calendar'],
+          },
+        ],
+        ...overrides,
+      })
+
+    it('names the control Noto pointed at, and rings it on the page on hover', () => {
+      mocks.assistant = pointedReply()
+      render(<AssistantDrawer />)
+      open()
+
+      const chip = screen.getByRole('link', { name: 'Open Calendar' })
+      fireEvent.mouseEnter(chip)
+      expect(mocks.assistant.pointAt).toHaveBeenCalledWith('calendar')
+      fireEvent.mouseLeave(chip)
+      expect(mocks.assistant.clearPoint).toHaveBeenCalled()
+    })
+
+    it('links to the page of the control, so it opens like any link', () => {
+      mocks.assistant = pointedReply()
+      render(<AssistantDrawer />)
+      open()
+
+      const link = screen.getByRole('link', { name: 'Open Calendar' })
+      expect(link.getAttribute('href')).toBe('/calendar')
+    })
+
+    it('puts the cursor in the search box when Noto pointed at it', () => {
+      const search = document.createElement('input')
+      search.placeholder = 'Search posts or #tags'
+      search.dataset.testTarget = ''
+      document.body.append(search)
+      mocks.assistant = pointedReply({
+        messages: [
+          {
+            key: 'a1',
+            role: 'assistant',
+            content: 'Use the search box.',
+            steps: [],
+            sources: [],
+            points: ['search_posts'],
+          },
+        ],
+      })
+      render(<AssistantDrawer />)
+      open()
+
+      fireEvent.click(screen.getByRole('button', { name: 'Open Search' }))
+
+      expect(document.activeElement).toBe(search)
+    })
+
+    it('labels the link by what it does, true whether or not the control is on this page', () => {
+      mocks.assistant = pointedReply()
+      render(<AssistantDrawer />)
+      open()
+
+      expect(screen.getByRole('link', { name: 'Open Calendar' }).textContent).toBe('Open Calendar')
+      expect(screen.queryByText(/on this page:/i)).toBeNull()
+    })
+
+    it('waits for the reply to finish before showing the chip', () => {
+      mocks.assistant = pointedReply({ isPending: true })
+      render(<AssistantDrawer />)
+      open()
+
+      expect(screen.queryByRole('link', { name: 'Open Calendar' })).toBeNull()
+    })
+
+    it('keeps the drawer off the half of a phone screen where the control is', () => {
+      const plus = document.createElement('a')
+      plus.href = '/posts/new'
+      plus.dataset.testTarget = ''
+      plus.getBoundingClientRect = () =>
+        ({ top: 10, bottom: 50, left: 300, right: 340, width: 40, height: 40 }) as DOMRect
+      document.body.append(plus)
+      mocks.assistant = assistant({ pointTarget: 'share_note' })
+      render(<AssistantDrawer />)
+      open()
+
+      expect(drawer().className).toContain('max-md:top-1/2')
+      expect(drawer().className).not.toContain('max-md:bottom-1/2')
+    })
+
     it('says so when the control is not on this page', () => {
       mocks.assistant = assistant({ pointTarget: 'calendar' })
       render(<AssistantDrawer />)
       open()
 
-      expect(screen.getByText(/couldn.t find that on this page/i)).toBeTruthy()
+      expect(
+        screen.getByText(
+          'Calendar isn’t on this screen. Open Calendar in the reply takes you there.',
+        ),
+      ).toBeTruthy()
       expect(screen.queryByTestId('point-at')).toBeNull()
     })
   })

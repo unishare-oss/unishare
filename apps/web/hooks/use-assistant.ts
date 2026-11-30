@@ -30,17 +30,38 @@ export interface AssistantTurn {
   /** What Noto did on the way to this answer, such as "Reading this note…". */
   steps: string[]
   sources: { id: string; title: string }[]
+  /** Controls this reply pointed at (US-44), so the drawer can point at them again. */
+  points: string[]
 }
 
 export interface PendingAction {
   id: string
   summary: string
+  /** The reply that proposed it, so its card shows under that reply. */
+  turnKey?: string
 }
 
-/** What happened to an action after the student answered it. */
+/** What happened to an action after the student answered it, under the reply that proposed it. */
 export interface ActionNote {
   id: string
   text: string
+  turnKey?: string
+}
+
+/** The words for an answered action, the same live and after a reload. */
+function outcomeText(status: string, error?: string) {
+  if (status === 'CONFIRMED') return 'Done.'
+  if (status === 'CANCELLED') return 'Cancelled.'
+  if (status === 'RUNNING') return 'Still working on it.'
+  return error ?? 'That didn’t work. Nothing changed.'
+}
+
+/**
+ * The reply that proposed each saved action: the first reply saved after it, since a reply is
+ * saved when it ends and its actions while it runs.
+ */
+function replyFor(createdAt: string, replies: { key: string; createdAt: string }[]) {
+  return replies.find((r) => r.createdAt >= createdAt)?.key
 }
 
 interface ConversationSummary {
@@ -116,6 +137,9 @@ export function useAssistant({ active }: { active: boolean }) {
         assistantControllerListActions(id),
       ])
       if (selection.current !== token) return
+      const replies = history.data
+        .filter((m) => m.role === 'MODEL')
+        .map((m) => ({ key: m.id, createdAt: String(m.createdAt) }))
       setMessages(
         history.data.map((m) => ({
           key: m.id,
@@ -123,12 +147,26 @@ export function useAssistant({ active }: { active: boolean }) {
           content: m.content,
           steps: [],
           sources: [],
+          points: m.pointedAt ?? [],
         })),
       )
+      const saved = actions.data.map((a) => ({
+        ...a,
+        turnKey: replyFor(String(a.createdAt), replies),
+      }))
       setPendingActions(
-        actions.data
+        saved
           .filter((a) => a.status === 'PENDING')
-          .map((a) => ({ id: a.id, summary: a.summary })),
+          .map((a) => ({ id: a.id, summary: a.summary, turnKey: a.turnKey })),
+      )
+      setActionNotes(
+        saved
+          .filter((a) => a.status !== 'PENDING')
+          .map((a) => ({
+            id: a.id,
+            text: outcomeText(a.status, (a.result as { error?: string } | null)?.error),
+            turnKey: a.turnKey,
+          })),
       )
     } catch (err) {
       if (selection.current !== token) return
@@ -191,7 +229,7 @@ export function useAssistant({ active }: { active: boolean }) {
       const turn = ++turnCount.current
       setMessages((prev) => [
         ...prev,
-        { key: `q${turn}`, role: 'user', content: text, steps: [], sources: [] },
+        { key: `q${turn}`, role: 'user', content: text, steps: [], sources: [], points: [] },
       ])
 
       const controller = new AbortController()
@@ -209,6 +247,7 @@ export function useAssistant({ active }: { active: boolean }) {
               content: '',
               steps: [],
               sources: [],
+              points: [],
             }
             return [...prev, change(empty)]
           }
@@ -242,8 +281,16 @@ export function useAssistant({ active }: { active: boolean }) {
             }))
           } else if (event.type === 'point') {
             setPointTarget(event.target)
+            updateReply((turn) =>
+              turn.points.includes(event.target)
+                ? turn
+                : { ...turn, points: [...turn.points, event.target] },
+            )
           } else if (event.type === 'action') {
-            setPendingActions((prev) => [...prev, { id: event.id, summary: event.summary }])
+            setPendingActions((prev) => [
+              ...prev,
+              { id: event.id, summary: event.summary, turnKey: replyKey },
+            ])
           }
         }
       } catch (err) {
@@ -264,6 +311,7 @@ export function useAssistant({ active }: { active: boolean }) {
       // dropped; the server has still done it.
       const token = selection.current
       const owner = conversationId
+      const turnKey = pendingActions.find((a) => a.id === id)?.turnKey
       setPendingActions((prev) => prev.filter((a) => a.id !== id))
       let outcome: { status: string; error?: string }
       try {
@@ -285,29 +333,27 @@ export function useAssistant({ active }: { active: boolean }) {
           : undefined
         if (selection.current !== token) return
         if (saved?.status === 'PENDING') {
-          setPendingActions((prev) => [...prev, { id, summary: saved.summary }])
-          setActionNotes((prev) => [...prev, { id, text: fallback }])
+          setPendingActions((prev) => [...prev, { id, summary: saved.summary, turnKey }])
+          setActionNotes((prev) => [...prev, { id, text: fallback, turnKey }])
           return
         }
         outcome = saved ? { status: saved.status } : { status: 'FAILED', error: fallback }
       }
       if (selection.current !== token) return
-      const text =
-        outcome.status === 'CONFIRMED'
-          ? 'Done.'
-          : outcome.status === 'CANCELLED'
-            ? 'Cancelled.'
-            : outcome.status === 'RUNNING'
-              ? 'Still working on it.'
-              : (outcome.error ?? 'That didn’t work. Nothing changed.')
-      setActionNotes((prev) => [...prev, { id, text }])
+      const text = outcomeText(outcome.status, outcome.error)
+      setActionNotes((prev) => [...prev, { id, text, turnKey }])
     },
-    [conversationId],
+    [conversationId, pendingActions],
   )
 
   const removeConversation = useCallback(
     async (id: string) => {
-      await assistantControllerRemove(id)
+      try {
+        await assistantControllerRemove(id)
+      } catch {
+        setError('Couldn’t delete that chat. Try again.')
+        return
+      }
       if (id === conversationId) newChat()
       refresh()
     },
@@ -343,6 +389,7 @@ export function useAssistant({ active }: { active: boolean }) {
     error,
     pointTarget,
     clearPoint: () => setPointTarget(null),
+    pointAt: (target: string) => setPointTarget(target),
     send,
     openConversation,
     newChat,

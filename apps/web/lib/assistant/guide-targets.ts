@@ -20,20 +20,64 @@ const SELECTORS = {
 
 export type GuideTarget = keyof typeof SELECTORS
 
-export const GUIDE_TARGETS = Object.keys(SELECTORS) as GuideTarget[]
-
 const isTarget = (name: string): name is GuideTarget => name in SELECTORS
 
+/** The control's name as the page shows it, for the drawer's "Show me" button. */
+export const GUIDE_LABELS: Record<GuideTarget, string> = {
+  share_note: 'Share a note',
+  search_posts: 'Search',
+  today: 'Today',
+  courses: 'Courses',
+  saved: 'Saved',
+  calendar: 'Calendar',
+  boards: 'Boards',
+  chat: 'Chat',
+  notifications: 'Notifications',
+  profile: 'Profile',
+}
+
+/** Where each control leads. The search box leads nowhere: it is used where it is. */
+const HREFS: Partial<Record<GuideTarget, string>> = {
+  share_note: '/posts/new',
+  today: '/feed',
+  courses: '/courses',
+  saved: '/saved',
+  calendar: '/calendar',
+  boards: '/boards',
+  chat: '/chat',
+  notifications: '/notifications',
+  profile: '/profile',
+}
+
+/** A control's name and, when it is a link, where it goes. Null for an unknown target. */
+export function guideControl(target: string) {
+  if (!isTarget(target)) return null
+  return { target, label: GUIDE_LABELS[target], href: HREFS[target] ?? null }
+}
+
+export const GUIDE_TARGETS = Object.keys(SELECTORS) as GuideTarget[]
+
 /**
- * The element for a target, preferring one that is on screen: the sidebar and the phone tab bar
- * both have a Calendar link, and only one of them shows at a time. Null when the page has none.
+ * The element for a target that is on screen: the sidebar and the phone tab bar both have a
+ * Calendar link, and only one of them shows at a time. Null when none is shown.
  */
 export function findGuideElement(target: string): HTMLElement | null {
   if (!isTarget(target)) return null
-  const matches = Array.from(document.querySelectorAll<HTMLElement>(SELECTORS[target]))
-  const shown = matches.find((el) => {
+  // Noto's own replies link to these pages too; only the page's controls count.
+  const matches = Array.from(document.querySelectorAll<HTMLElement>(SELECTORS[target])).filter(
+    (el) => !el.closest('[data-noto]'),
+  )
+  // A hidden control (the desktop sidebar on a phone) can't be pointed at. Browsers answer
+  // checkVisibility; where it is missing, size tells, and a page with no layout at all (tests)
+  // takes the first match.
+  const shown = (el: HTMLElement) => {
+    if (typeof el.checkVisibility === 'function') return el.checkVisibility()
     const rect = el.getBoundingClientRect()
     return rect.width > 0 && rect.height > 0
-  })
-  return shown ?? matches[0] ?? null
+  }
+  const visible = matches.filter(shown)
+  if (visible.length > 0) return visible[0]
+  return matches.some((el) => typeof el.checkVisibility === 'function')
+    ? null
+    : (matches[0] ?? null)
 }

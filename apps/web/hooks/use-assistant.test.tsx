@@ -132,7 +132,7 @@ describe('useAssistant', () => {
 
     await act(() => result.current.send('Save it', null))
     expect(result.current.pendingActions).toEqual([
-      { id: 'a1', summary: 'Save Week 1 to your saved posts' },
+      expect.objectContaining({ id: 'a1', summary: 'Save Week 1 to your saved posts' }),
     ])
     expect(mocks.confirm).not.toHaveBeenCalled()
 
@@ -140,7 +140,84 @@ describe('useAssistant', () => {
 
     expect(mocks.confirm).toHaveBeenCalledWith('a1')
     expect(result.current.pendingActions).toEqual([])
-    expect(result.current.actionNotes).toEqual([{ id: 'a1', text: 'Done.' }])
+    expect(result.current.actionNotes).toEqual([
+      expect.objectContaining({ id: 'a1', text: 'Done.' }),
+    ])
+  })
+
+  it('ties an action and what happened to it to the reply that proposed it', async () => {
+    mocks.events = [
+      { type: 'text', delta: 'Waiting for your OK.' },
+      { type: 'action', id: 'a1', summary: 'Save Week 1' },
+      { type: 'done', messageId: 'm1' },
+    ]
+    mocks.cancel.mockResolvedValue({ data: { id: 'a1', status: 'CANCELLED' } })
+    const { result } = setup()
+
+    await act(() => result.current.send('Save it', null))
+    const reply = result.current.messages[1]
+    expect(result.current.pendingActions).toEqual([
+      { id: 'a1', summary: 'Save Week 1', turnKey: reply.key },
+    ])
+
+    await act(() => result.current.cancel('a1'))
+    expect(result.current.actionNotes).toEqual([
+      { id: 'a1', text: 'Cancelled.', turnKey: reply.key },
+    ])
+  })
+
+  it('puts saved actions back under their replies, with what happened to them', async () => {
+    mocks.getMessages.mockResolvedValue({
+      data: [
+        {
+          id: 'm1',
+          role: 'USER',
+          content: 'Save it',
+          createdAt: '2026-11-30T10:00:00Z',
+          pointedAt: [],
+        },
+        {
+          id: 'm2',
+          role: 'MODEL',
+          content: 'Waiting.',
+          createdAt: '2026-11-30T10:00:05Z',
+          pointedAt: [],
+        },
+        {
+          id: 'm3',
+          role: 'USER',
+          content: 'And this',
+          createdAt: '2026-11-30T10:01:00Z',
+          pointedAt: [],
+        },
+        {
+          id: 'm4',
+          role: 'MODEL',
+          content: 'Waiting.',
+          createdAt: '2026-11-30T10:01:05Z',
+          pointedAt: [],
+        },
+      ],
+    })
+    mocks.listActions.mockResolvedValue({
+      data: [
+        {
+          id: 'a1',
+          summary: 'Save Week 1',
+          status: 'CANCELLED',
+          createdAt: '2026-11-30T10:00:03Z',
+        },
+        { id: 'a2', summary: 'Save Week 2', status: 'PENDING', createdAt: '2026-11-30T10:01:03Z' },
+      ],
+    })
+    const { result } = setup()
+
+    await act(() => result.current.openConversation('c9'))
+
+    expect(result.current.actionNotes).toEqual([{ id: 'a1', text: 'Cancelled.', turnKey: 'm2' }])
+    expect(result.current.pendingActions).toEqual([
+      { id: 'a2', summary: 'Save Week 2', turnKey: 'm4' },
+    ])
   })
 
   it('cancels an action without running it', async () => {
@@ -154,7 +231,9 @@ describe('useAssistant', () => {
     expect(mocks.cancel).toHaveBeenCalledWith('a1')
     expect(mocks.confirm).not.toHaveBeenCalled()
     expect(result.current.pendingActions).toEqual([])
-    expect(result.current.actionNotes).toEqual([{ id: 'a1', text: 'Cancelled.' }])
+    expect(result.current.actionNotes).toEqual([
+      expect.objectContaining({ id: 'a1', text: 'Cancelled.' }),
+    ])
   })
 
   it('says when an action failed', async () => {
@@ -167,7 +246,9 @@ describe('useAssistant', () => {
     await act(() => result.current.send('Save it', null))
     await act(() => result.current.confirm('a1'))
 
-    expect(result.current.actionNotes).toEqual([{ id: 'a1', text: 'That post was deleted' }])
+    expect(result.current.actionNotes).toEqual([
+      expect.objectContaining({ id: 'a1', text: 'That post was deleted' }),
+    ])
   })
 
   it('marks the Assistant unavailable on a 503 and keeps the question', async () => {
@@ -215,7 +296,9 @@ describe('useAssistant', () => {
       expect.objectContaining({ role: 'user', content: 'Hi' }),
       expect.objectContaining({ role: 'assistant', content: 'Hello!' }),
     ])
-    expect(result.current.pendingActions).toEqual([{ id: 'a1', summary: 'Save Week 1' }])
+    expect(result.current.pendingActions).toEqual([
+      expect.objectContaining({ id: 'a1', summary: 'Save Week 1' }),
+    ])
   })
 
   it('asks the server for nothing until the drawer is first opened', () => {
@@ -241,6 +324,15 @@ describe('useAssistant', () => {
     } finally {
       vi.stubGlobal('localStorage', real)
     }
+  })
+
+  it('says so when a chat could not be deleted', async () => {
+    mocks.remove.mockRejectedValue(new ApiError('Something went wrong', 500))
+    const { result } = setup()
+
+    await act(() => result.current.removeConversation('c9'))
+
+    expect(result.current.error).toBe('Couldn’t delete that chat. Try again.')
   })
 
   it('says so when a rename is refused', async () => {
@@ -277,6 +369,43 @@ describe('useAssistant', () => {
     mocks.events = [{ type: 'done', messageId: 'm2' }]
     await act(() => result.current.send('Thanks', null))
     expect(result.current.pointTarget).toBeNull()
+  })
+
+  it('keeps what a reply pointed at on that reply, so it can point again later', async () => {
+    mocks.events = [
+      { type: 'point', target: 'share_note' },
+      { type: 'text', delta: 'It is the Share a note button.' },
+      { type: 'done', messageId: 'm1' },
+    ]
+    const { result } = setup()
+    await act(() => result.current.send('Where do I upload notes?', null))
+    mocks.events = [{ type: 'done', messageId: 'm2' }]
+    await act(() => result.current.send('Thanks', null))
+    expect(result.current.pointTarget).toBeNull()
+
+    expect(result.current.messages[1]).toMatchObject({ role: 'assistant', points: ['share_note'] })
+    act(() => result.current.pointAt('share_note'))
+    expect(result.current.pointTarget).toBe('share_note')
+  })
+
+  it('reads what saved replies pointed at when a chat is opened', async () => {
+    mocks.getMessages.mockResolvedValue({
+      data: [
+        { id: 'm1', role: 'USER', content: 'Where is the calendar?', createdAt: '', pointedAt: [] },
+        {
+          id: 'm2',
+          role: 'MODEL',
+          content: 'It is the Calendar link.',
+          createdAt: '',
+          pointedAt: ['calendar'],
+        },
+      ],
+    })
+    const { result } = setup()
+
+    await act(() => result.current.openConversation('c9'))
+
+    expect(result.current.messages[1]).toMatchObject({ points: ['calendar'] })
   })
 
   it('stops pointing when asked to', async () => {
@@ -460,7 +589,9 @@ describe('useAssistant', () => {
 
       expect(mocks.listActions).toHaveBeenLastCalledWith('c1')
       expect(mocks.confirm).toHaveBeenCalledTimes(1)
-      expect(result.current.pendingActions).toEqual([{ id: 'a1', summary: 'Save Week 1' }])
+      expect(result.current.pendingActions).toEqual([
+        expect.objectContaining({ id: 'a1', summary: 'Save Week 1' }),
+      ])
     })
 
     it('leaves the card gone when the action went through though the answer was lost', async () => {
@@ -475,7 +606,9 @@ describe('useAssistant', () => {
       await act(() => result.current.confirm('a1'))
 
       expect(result.current.pendingActions).toEqual([])
-      expect(result.current.actionNotes).toEqual([{ id: 'a1', text: 'Done.' }])
+      expect(result.current.actionNotes).toEqual([
+        expect.objectContaining({ id: 'a1', text: 'Done.' }),
+      ])
     })
   })
 })

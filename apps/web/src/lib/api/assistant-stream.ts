@@ -42,6 +42,7 @@ export async function* streamAssistantMessage(
   const reader = response.body.getReader()
   const decoder = new TextDecoder()
   let buffered = ''
+  let finished = false
 
   try {
     for (;;) {
@@ -56,8 +57,14 @@ export async function* streamAssistantMessage(
         if (event.type === 'error') {
           throw new ApiError(event.message || 'An error occurred', event.status)
         }
+        if (event.type === 'done') finished = true
         yield event
       }
+    }
+    // The connection closed without the closing frame (a proxy timed out, the network dropped).
+    // Say so, or the drawer would just stop with no answer and no way forward.
+    if (!finished && !signal?.aborted) {
+      throw new ApiError('Noto stopped before it finished. Try asking again.', 0)
     }
   } finally {
     await reader.cancel().catch(() => undefined)

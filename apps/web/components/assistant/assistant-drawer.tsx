@@ -1,6 +1,7 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
+import { formatDistanceToNow } from 'date-fns'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { History, Pencil, Plus, Trash2, X } from 'lucide-react'
@@ -11,7 +12,7 @@ import { AiMessage, AiThinking } from '@/components/ai/ai-message'
 import { Notice } from '@/components/shared/notice'
 import { useAssistant, type AssistantTurn, type PendingAction } from '@/hooks/use-assistant'
 import { pageContextFor } from '@/lib/assistant/page-context'
-import { findGuideElement } from '@/lib/assistant/guide-targets'
+import { findGuideElement, guideControl } from '@/lib/assistant/guide-targets'
 import { cn } from '@/lib/utils'
 
 type Assistant = ReturnType<typeof useAssistant>
@@ -25,8 +26,29 @@ function starterQuestions(onPost: boolean) {
 }
 
 /** What Noto did on the way and the notes it read, under its answer. */
-function TurnFooter({ turn }: { turn: AssistantTurn }) {
-  if (turn.steps.length === 0 && turn.sources.length === 0) return null
+function TurnFooter({
+  turn,
+  streaming,
+  onPoint,
+  onUnpoint,
+  onOpenControl,
+}: {
+  turn: AssistantTurn
+  streaming: boolean
+  onPoint: (target: string) => void
+  onUnpoint: () => void
+  onOpenControl: (target: string) => void
+}) {
+  // What Noto pointed at stays on its reply: hovering rings the control again and clicking
+  // opens it. Shown once the reply is written, so it reads after the words that name it.
+  const points = streaming
+    ? []
+    : turn.points.flatMap((target) => {
+        const control = guideControl(target)
+        return control ? [control] : []
+      })
+  if (turn.steps.length === 0 && turn.sources.length === 0 && points.length === 0) return null
+  const link = 'text-ink underline decoration-line underline-offset-4 hover:decoration-ink'
   return (
     <div className="mt-1 grid gap-0.5 text-[13px] text-muted-foreground">
       {turn.steps.map((step, i) => (
@@ -38,14 +60,43 @@ function TurnFooter({ turn }: { turn: AssistantTurn }) {
           {turn.sources.map((source, i) => (
             <span key={source.id}>
               {i > 0 && ', '}
-              <Link
-                href={`/posts/${source.id}`}
-                className="text-ink underline decoration-line underline-offset-4 hover:decoration-ink"
-              >
+              <Link href={`/posts/${source.id}`} className={link}>
                 {source.title}
               </Link>
             </span>
           ))}
+        </p>
+      )}
+      {points.length > 0 && (
+        <p>
+          {points.map(({ target, label, href }, i) => {
+            // Hover and focus ring the control on the page; the link opens it.
+            const handlers = {
+              className: cn(
+                link,
+                'inline-flex min-h-6 items-center rounded-sm focus-visible:ring-2 focus-visible:ring-sky/40 focus-visible:outline-none',
+              ),
+              onMouseEnter: () => onPoint(target),
+              onMouseLeave: onUnpoint,
+              onFocus: () => onPoint(target),
+              onBlur: onUnpoint,
+              onClick: () => onOpenControl(target),
+            }
+            return (
+              <span key={target}>
+                {i > 0 && ', '}
+                {href ? (
+                  <Link href={href} {...handlers}>
+                    Open {label}
+                  </Link>
+                ) : (
+                  <button type="button" {...handlers}>
+                    Open {label}
+                  </button>
+                )}
+              </span>
+            )
+          })}
         </p>
       )}
     </div>
@@ -80,75 +131,114 @@ function ActionCard({
 
 function PastChats({ assistant, onPicked }: { assistant: Assistant; onPicked: () => void }) {
   const [editing, setEditing] = useState<string | null>(null)
+  const [deleting, setDeleting] = useState<string | null>(null)
   const [name, setName] = useState('')
 
   if (assistant.conversations.length === 0) {
     return <p className="text-[15px] text-muted-foreground">No past chats yet.</p>
   }
+  const icon = 'text-muted-foreground hover:text-ink'
   return (
     <ul className="grid divide-y divide-line">
-      {assistant.conversations.map((c) => (
-        <li key={c.id} className="flex items-center gap-1">
-          {editing === c.id ? (
-            <input
-              autoFocus
-              aria-label="Chat name"
-              value={name}
-              maxLength={80}
-              onChange={(e) => setName(e.target.value)}
-              onBlur={() => setEditing(null)}
-              onKeyDown={(e) => {
-                // The Enter that finishes a character in an IME (Thai, Japanese) is not a rename.
-                if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
-                  e.preventDefault()
-                  void assistant.renameConversation(c.id, name)
-                  setEditing(null)
-                } else if (e.key === 'Escape') {
-                  // Escape closes the drawer everywhere else; here it only stops renaming.
-                  e.stopPropagation()
-                  setEditing(null)
-                }
-              }}
-              className="min-w-0 flex-1 rounded-lg border border-line bg-background px-2 py-2 text-[15px] text-ink outline-none focus:border-muted-foreground"
-            />
-          ) : (
-            <button
-              type="button"
+      {assistant.conversations.map((c) => {
+        const current = c.id === assistant.conversationId
+        // Deleting can't be undone, so the row asks first, in place.
+        if (deleting === c.id) {
+          return (
+            <li key={c.id} className="grid gap-2 py-2.5">
+              <p className="px-2 text-[15px] text-ink">
+                Delete “<span className="font-semibold">{c.title}</span>”? This can’t be undone.
+              </p>
+              <div className="flex gap-2 px-2">
+                <Button
+                  size="sm"
+                  variant="destructive"
+                  autoFocus
+                  onClick={() => {
+                    setDeleting(null)
+                    void assistant.removeConversation(c.id)
+                  }}
+                >
+                  Delete chat
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => setDeleting(null)}>
+                  Keep
+                </Button>
+              </div>
+            </li>
+          )
+        }
+        return (
+          <li key={c.id} className="flex items-center gap-1">
+            {editing === c.id ? (
+              <input
+                autoFocus
+                aria-label="Chat name"
+                value={name}
+                maxLength={80}
+                onChange={(e) => setName(e.target.value)}
+                onBlur={() => setEditing(null)}
+                onKeyDown={(e) => {
+                  // The Enter that finishes a character in an IME (Thai, Japanese) is not a rename.
+                  if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                    e.preventDefault()
+                    void assistant.renameConversation(c.id, name)
+                    setEditing(null)
+                  } else if (e.key === 'Escape') {
+                    // Escape closes the drawer everywhere else; here it only stops renaming.
+                    e.stopPropagation()
+                    setEditing(null)
+                  }
+                }}
+                className="my-1 min-w-0 flex-1 rounded-lg border border-line bg-background px-2 py-2 text-base text-ink outline-none focus:border-muted-foreground md:text-[15px]"
+              />
+            ) : (
+              <button
+                type="button"
+                aria-label={c.title}
+                aria-current={current || undefined}
+                onClick={() => {
+                  void assistant.openConversation(c.id)
+                  onPicked()
+                }}
+                className={cn(
+                  'grid min-w-0 flex-1 rounded-lg px-2 py-2 text-left transition-colors hover:bg-surface-2 focus-visible:bg-surface-2 focus-visible:outline-none',
+                  current && 'bg-surface-2',
+                )}
+              >
+                <span className={cn('truncate text-[15px] text-ink', current && 'font-semibold')}>
+                  {c.title}
+                </span>
+                <span className="text-[13px] text-muted-foreground">
+                  {current ? 'Open now · ' : ''}
+                  {formatDistanceToNow(new Date(c.updatedAt), { addSuffix: true })}
+                </span>
+              </button>
+            )}
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              aria-label={`Rename ${c.title}`}
+              className={icon}
               onClick={() => {
-                void assistant.openConversation(c.id)
-                onPicked()
+                setName(c.title)
+                setEditing(c.id)
               }}
-              className={cn(
-                'min-w-0 flex-1 truncate rounded-lg px-2 py-2.5 text-left text-[15px] text-ink transition-colors hover:bg-surface-2',
-                c.id === assistant.conversationId && 'font-semibold',
-              )}
             >
-              {c.title}
-            </button>
-          )}
-          <Button
-            size="icon-sm"
-            variant="ghost"
-            aria-label={`Rename ${c.title}`}
-            className="text-muted-foreground hover:text-ink"
-            onClick={() => {
-              setName(c.title)
-              setEditing(c.id)
-            }}
-          >
-            <Pencil aria-hidden />
-          </Button>
-          <Button
-            size="icon-sm"
-            variant="ghost"
-            aria-label={`Delete ${c.title}`}
-            className="text-muted-foreground hover:text-ink"
-            onClick={() => void assistant.removeConversation(c.id)}
-          >
-            <Trash2 aria-hidden />
-          </Button>
-        </li>
-      ))}
+              <Pencil aria-hidden />
+            </Button>
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              aria-label={`Delete ${c.title}`}
+              className={icon}
+              onClick={() => setDeleting(c.id)}
+            >
+              <Trash2 aria-hidden />
+            </Button>
+          </li>
+        )
+      })}
     </ul>
   )
 }
@@ -157,10 +247,12 @@ function Conversation({
   assistant,
   onAsk,
   onPost,
+  onOpenControl,
 }: {
   assistant: Assistant
   onAsk: (text: string) => void
   onPost: boolean
+  onOpenControl: (target: string) => void
 }) {
   const bottomRef = useRef<HTMLDivElement>(null)
   const { messages, isPending } = assistant
@@ -169,22 +261,36 @@ function Conversation({
     bottomRef.current?.scrollIntoView({ block: 'nearest' })
   }, [messages, assistant.pendingActions, assistant.actionNotes])
 
+  // Each card and each answered action stays under the reply that proposed it. One whose reply
+  // isn't on screen yet (it arrived before any text) goes at the end until the reply shows.
+  const shownKeys = new Set(messages.map((m) => m.key))
+  const belongsTo = (turnKey: string | undefined, key: string | null) =>
+    key === null ? !turnKey || !shownKeys.has(turnKey) : turnKey === key
+  const actionsFor = (key: string | null) => (
+    <>
+      {assistant.actionNotes
+        .filter((note) => belongsTo(note.turnKey, key))
+        .map((note) => (
+          <p key={note.id} role="status" className="text-[13px] text-muted-foreground">
+            {note.text}
+          </p>
+        ))}
+      {assistant.pendingActions
+        .filter((action) => belongsTo(action.turnKey, key))
+        .map((action) => (
+          <div key={action.id} className="mt-1">
+            <ActionCard
+              action={action}
+              onConfirm={() => void assistant.confirm(action.id)}
+              onCancel={() => void assistant.cancel(action.id)}
+            />
+          </div>
+        ))}
+    </>
+  )
   const actions = (
     <>
-      {assistant.actionNotes.map((note) => (
-        <p key={note.id} role="status" className="text-[13px] text-muted-foreground">
-          {note.text}
-        </p>
-      ))}
-      {assistant.pendingActions.map((action) => (
-        <div key={action.id} className="mt-2">
-          <ActionCard
-            action={action}
-            onConfirm={() => void assistant.confirm(action.id)}
-            onCancel={() => void assistant.cancel(action.id)}
-          />
-        </div>
-      ))}
+      {actionsFor(null)}
       <div ref={bottomRef} />
     </>
   )
@@ -227,16 +333,30 @@ function Conversation({
       {messages.map((turn, i) => {
         const streaming = isPending && i === last && turn.role === 'assistant'
         return (
-          <AiMessage
-            key={turn.key}
-            message={turn}
-            streaming={streaming}
-            showCopy={!streaming}
-            footer={turn.role === 'assistant' ? <TurnFooter turn={turn} /> : undefined}
-            onReveal={
-              i === last ? () => bottomRef.current?.scrollIntoView({ block: 'nearest' }) : undefined
-            }
-          />
+          <Fragment key={turn.key}>
+            <AiMessage
+              message={turn}
+              streaming={streaming}
+              showCopy={!streaming}
+              footer={
+                turn.role === 'assistant' ? (
+                  <TurnFooter
+                    turn={turn}
+                    streaming={streaming}
+                    onPoint={assistant.pointAt}
+                    onUnpoint={assistant.clearPoint}
+                    onOpenControl={onOpenControl}
+                  />
+                ) : undefined
+              }
+              onReveal={
+                i === last
+                  ? () => bottomRef.current?.scrollIntoView({ block: 'nearest' })
+                  : undefined
+              }
+            />
+            {turn.role === 'assistant' && actionsFor(turn.key)}
+          </Fragment>
         )
       })}
       {isPending && messages[last]?.role === 'user' && <AiThinking />}
@@ -304,6 +424,7 @@ function NotoButton({ onOpen, pending }: { onOpen: () => void; pending: number }
       </span>
       <button
         type="button"
+        data-noto-button
         onClick={onOpen}
         aria-label={pending ? `Ask Noto, ${pending} waiting for your OK` : 'Ask Noto'}
         aria-keyshortcuts="Control+J Meta+J"
@@ -334,6 +455,12 @@ function NotoButton({ onOpen, pending }: { onOpen: () => void; pending: number }
  */
 export function AssistantDrawer() {
   const [open, setOpen] = useState(false)
+  // Where focus was when the drawer opened, to give it back on close.
+  const focusBefore = useRef<HTMLElement | null>(null)
+  const openDrawer = () => {
+    focusBefore.current = document.activeElement as HTMLElement | null
+    setOpen(true)
+  }
   // Stays true once opened, so closing the drawer keeps the conversation loaded.
   const [opened, setOpened] = useState(false)
   if (open && !opened) setOpened(true)
@@ -357,21 +484,33 @@ export function AssistantDrawer() {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'j') {
         e.preventDefault()
-        setOpen((o) => !o)
+        setOpen((o) => {
+          if (!o) focusBefore.current = document.activeElement as HTMLElement | null
+          return !o
+        })
       } else if (e.key === 'Escape') setOpen(false)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
-  // Opening puts the cursor in the message box.
+  // Opening puts the cursor in the message box. Closing gives focus back to where it was, or to
+  // the Noto button, so a keyboard user doesn't land at the top of the page.
+  const wasOpen = useRef(false)
   useEffect(() => {
-    if (!open) return
-    const t = setTimeout(
-      () => panelRef.current?.querySelector('textarea')?.focus({ preventScroll: true }),
-      300,
-    )
-    return () => clearTimeout(t)
+    if (open) {
+      wasOpen.current = true
+      const t = setTimeout(
+        () => panelRef.current?.querySelector('textarea')?.focus({ preventScroll: true }),
+        300,
+      )
+      return () => clearTimeout(t)
+    }
+    if (!wasOpen.current) return
+    wasOpen.current = false
+    const back = focusBefore.current
+    if (back?.isConnected && !panelRef.current?.contains(back)) back.focus({ preventScroll: true })
+    else document.querySelector<HTMLElement>('[data-noto-button]')?.focus({ preventScroll: true })
   }, [open])
 
   const sharedPage = usePage && context && context.route !== '/' ? context : null
@@ -380,19 +519,37 @@ export function AssistantDrawer() {
     setShowHistory(false)
     void assistant.send(text, usePage ? context : null)
   }
+  // Uses the control Noto pointed at. On a phone the drawer covers the page, so it closes.
+  // A link opens its page by itself. The search box is used where it is, so it gets focus. On a
+  // phone the drawer covers the page, so it closes either way.
+  const openControl = (target: string) => {
+    assistant.clearPoint()
+    if (!guideControl(target)?.href) findGuideElement(target)?.focus()
+    if (window.matchMedia?.('(max-width: 767px)').matches) setOpen(false)
+  }
   const turnedOff = assistant.enabled === false
+  // Every message would be refused until midnight UTC, so the box makes way for when it's back.
+  const usedUp = assistant.remainingToday === 0
   // Read from the page on each render: the control can come and go as the student moves around.
   const pointed = assistant.pointTarget ? findGuideElement(assistant.pointTarget) : null
+  // Pointed at something this screen doesn't show (the calendar on a phone): name it, and say
+  // where the way there is.
+  const missing = assistant.pointTarget && !pointed ? guideControl(assistant.pointTarget) : null
+  const pointedHalf = pointed
+    ? (() => {
+        const rect = pointed.getBoundingClientRect()
+        return (rect.top + rect.bottom) / 2 < window.innerHeight / 2 ? 'top' : 'bottom'
+      })()
+    : null
   const icon = 'text-muted-foreground hover:text-ink'
 
   return (
     <>
       {pointed && <PointAt element={pointed} />}
-      {!open && (
-        <NotoButton onOpen={() => setOpen(true)} pending={assistant.pendingActions.length} />
-      )}
+      {!open && <NotoButton onOpen={openDrawer} pending={assistant.pendingActions.length} />}
       <aside
         ref={panelRef}
+        data-noto
         aria-label="Noto"
         aria-hidden={!open}
         inert={!open}
@@ -400,8 +557,9 @@ export function AssistantDrawer() {
           'fixed inset-0 z-50 bg-background pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)]',
           'md:inset-y-0 md:right-0 md:left-auto md:w-100 md:border-l md:border-line md:pt-0 md:pb-0 md:shadow-[-16px_0_40px_-20px_rgb(10_16_32/0.35)]',
           open ? 'translate-x-0' : 'pointer-events-none translate-x-full',
-          // On a phone the drawer covers the page, so it makes room for what Noto points at.
-          pointed && 'max-md:bottom-1/2 max-md:border-b max-md:border-line',
+          // On a phone the drawer covers the page, so it takes the half the control isn't in.
+          pointedHalf === 'top' && 'max-md:top-1/2 max-md:border-t max-md:border-line',
+          pointedHalf === 'bottom' && 'max-md:bottom-1/2 max-md:border-b max-md:border-line',
         )}
       >
         <div className="flex h-full min-h-0 flex-col">
@@ -447,7 +605,12 @@ export function AssistantDrawer() {
             ) : showHistory ? (
               <PastChats assistant={assistant} onPicked={() => setShowHistory(false)} />
             ) : (
-              <Conversation assistant={assistant} onAsk={ask} onPost={Boolean(context?.postId)} />
+              <Conversation
+                assistant={assistant}
+                onAsk={ask}
+                onPost={Boolean(context?.postId)}
+                onOpenControl={openControl}
+              />
             )}
           </div>
 
@@ -459,12 +622,13 @@ export function AssistantDrawer() {
                   minutes.
                 </Notice>
               )}
-              {assistant.pointTarget && !pointed && (
+              {missing && (
                 <p role="status" className="px-1 text-[13px] text-muted-foreground">
-                  I couldn&apos;t find that on this page.
+                  {missing.label} isn’t on this screen.
+                  {missing.href && ` Open ${missing.label} in the reply takes you there.`}
                 </p>
               )}
-              {assistant.error && (
+              {assistant.error && !usedUp && (
                 <p role="alert" className="px-1 text-[13px] text-ink">
                   {assistant.error}
                 </p>
@@ -475,26 +639,35 @@ export function AssistantDrawer() {
                   <button
                     type="button"
                     aria-label="Don't use this page"
-                    className="shrink-0 rounded p-0.5 hover:text-ink"
+                    className="grid size-6 shrink-0 place-items-center rounded hover:text-ink"
                     onClick={() => setPageLeftOutOn(pathname)}
                   >
                     <X className="size-3.5" aria-hidden />
                   </button>
                 </p>
               )}
-              <AiComposer
-                onSend={ask}
-                disabled={assistant.isPending}
-                placeholder="Ask Noto"
-                maxLength={4000}
-                value={draft}
-                onValueChange={setDraft}
-              />
-              <p className="px-1 text-xs text-muted-foreground">
-                Noto can make mistakes.
-                {assistant.remainingToday !== undefined &&
-                  ` ${assistant.remainingToday} ${assistant.remainingToday === 1 ? 'message' : 'messages'} left today.`}
-              </p>
+              {usedUp ? (
+                <Notice tone="info">
+                  You’ve used today’s messages. Noto is back tomorrow, and your past chats stay here
+                  to read.
+                </Notice>
+              ) : (
+                <>
+                  <AiComposer
+                    onSend={ask}
+                    disabled={assistant.isPending}
+                    placeholder="Ask Noto"
+                    maxLength={4000}
+                    value={draft}
+                    onValueChange={setDraft}
+                  />
+                  <p className="px-1 text-xs text-muted-foreground">
+                    Noto can make mistakes.
+                    {assistant.remainingToday !== undefined &&
+                      ` ${assistant.remainingToday} ${assistant.remainingToday === 1 ? 'message' : 'messages'} left today.`}
+                  </p>
+                </>
+              )}
             </div>
           )}
         </div>

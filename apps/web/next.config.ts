@@ -7,6 +7,11 @@ const nextConfig: NextConfig = {
   allowedDevOrigins: ['127.0.0.1'],
   output: 'standalone',
   compress: false,
+  experimental: {
+    // /api goes through this proxy, which gives up after 30 s by default. Gemini can think for
+    // longer than that before its first word in a Noto or post AI chat reply.
+    proxyTimeout: 120_000,
+  },
   images: {
     remotePatterns: imageHosts.map((hostname) => ({ protocol: 'https' as const, hostname })),
   },

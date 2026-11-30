@@ -28,6 +28,20 @@ describe('findGuideElement', () => {
     expect(findGuideElement('calendar')).toBeNull()
   })
 
+  it('never points at a link inside Noto itself, only at the page', () => {
+    document.body.innerHTML = '<aside data-noto><a href="/calendar">Open Calendar</a></aside>'
+
+    expect(findGuideElement('calendar')).toBeNull()
+  })
+
+  it('answers null when the only match is hidden, like the sidebar on a phone', () => {
+    document.body.innerHTML = '<nav style="display:none"><a href="/calendar">Calendar</a></nav>'
+    const link = document.querySelector('a')!
+    link.checkVisibility = () => false
+
+    expect(findGuideElement('calendar')).toBeNull()
+  })
+
   it('answers null for a target it does not know', () => {
     document.body.innerHTML = '<a href="/posts/new">Share a note</a>'
 

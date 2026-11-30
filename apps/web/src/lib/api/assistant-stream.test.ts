@@ -89,6 +89,19 @@ describe('streamAssistantMessage', () => {
     )
   })
 
+  it('says so when the stream ends without finishing, instead of going quiet', async () => {
+    respondsWith([frame({ type: 'text', delta: 'Half an ans' })])
+
+    const events: AssistantStreamEvent[] = []
+    const error = await (async () => {
+      for await (const event of streamAssistantMessage('c1', 'q', null)) events.push(event)
+    })().catch((e: unknown) => e)
+
+    expect(events).toEqual([{ type: 'text', delta: 'Half an ans' }])
+    expect(error).toBeInstanceOf(ApiError)
+    expect((error as ApiError).message).toMatch(/stopped before .* finished/i)
+  })
+
   it('throws a refused request with its status and message', async () => {
     respondsWith([], {
       ok: false,
