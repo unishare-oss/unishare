@@ -1,4 +1,5 @@
 'use client'
+import { charCount, clampChars } from '@/lib/text-limit'
 
 import { useEffect, useId, useRef, useState } from 'react'
 import { UserAvatar } from '@/components/shared/user-avatar'
@@ -17,10 +18,13 @@ export function MentionTextarea({
   onValueChange,
   onPick,
   mentionsEnabled = true,
+  maxChars,
   onKeyDown,
   ...props
-}: Omit<React.ComponentProps<'textarea'>, 'value' | 'onChange'> & {
+}: Omit<React.ComponentProps<'textarea'>, 'value' | 'onChange' | 'maxLength'> & {
   value: string
+  /** As the API counts characters (see lib/text-limit). Typing, pasting and mentions stop here. */
+  maxChars?: number
   onValueChange: (value: string) => void
   onPick: (person: MentionPerson) => void
   // Off for signed-out visitors: the mentionable list needs a session and would answer 401.
@@ -53,9 +57,16 @@ export function MentionTextarea({
   function pick(user: (typeof suggestions)[number]) {
     if (!trigger) return
     const inserted = `@${user.name} `
+    const next = value.slice(0, trigger.start) + inserted + value.slice(caret)
+    // A name that does not fit whole is not inserted, and not reported as picked: the parent
+    // sends mentions only for names still in the text.
+    if (maxChars !== undefined && charCount(next) > maxChars) {
+      setDismissed(true)
+      return
+    }
     nextCaret.current = trigger.start + inserted.length
     setCaret(nextCaret.current)
-    onValueChange(value.slice(0, trigger.start) + inserted + value.slice(caret))
+    onValueChange(next)
     onPick({ id: user.id, name: user.name })
   }
 
@@ -74,7 +85,9 @@ export function MentionTextarea({
           setCaret(e.target.selectionStart)
           setActive(0)
           setDismissed(false)
-          onValueChange(e.target.value)
+          onValueChange(
+            maxChars === undefined ? e.target.value : clampChars(e.target.value, maxChars),
+          )
         }}
         onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
         onKeyDown={(e) => {

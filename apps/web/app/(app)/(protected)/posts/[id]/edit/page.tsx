@@ -10,7 +10,8 @@ import { z } from 'zod'
 import { toast } from 'sonner'
 import { PageHeader } from '@/components/shared/page-header'
 import { LoadingSpinner } from '@/components/shared/loading-spinner'
-import { DetailsStep } from '@/components/posts/details-step'
+import { DESCRIPTION_TOO_LONG, DetailsStep, TITLE_TOO_LONG } from '@/components/posts/details-step'
+import { charCount } from '@/lib/text-limit'
 import { FilesStep } from '@/components/posts/files-step'
 import { Button } from '@/components/ui/button'
 import type { CreatePostFormValues } from '@/lib/posts/form-types'
@@ -39,11 +40,11 @@ const baseEditPostSchema = z
       .string()
       .trim()
       .min(POST_LIMITS.titleMin, `Title must be at least ${POST_LIMITS.titleMin} characters`)
-      .max(POST_LIMITS.titleMax, `Keep the title under ${POST_LIMITS.titleMax} characters`),
+      .refine((v) => charCount(v) <= POST_LIMITS.titleMax, TITLE_TOO_LONG),
     description: z
       .string()
       .trim()
-      .max(POST_LIMITS.descriptionMax, `Keep it under ${POST_LIMITS.descriptionMax} characters`),
+      .refine((v) => charCount(v) <= POST_LIMITS.descriptionMax, DESCRIPTION_TOO_LONG),
     year: yearSchema,
     semester: semesterSchema,
     moduleNum: moduleNumberSchema,

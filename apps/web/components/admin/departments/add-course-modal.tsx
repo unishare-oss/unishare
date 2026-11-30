@@ -1,4 +1,5 @@
 'use client'
+import { clampChars } from '@/lib/text-limit'
 
 import { COURSE_LIMITS } from '@unishare/config'
 
@@ -76,8 +77,7 @@ export function AddCourseModal({
                 autoFocus
                 type="text"
                 value={code}
-                maxLength={COURSE_LIMITS.codeMax}
-                onChange={(e) => onCodeChange(e.target.value)}
+                onChange={(e) => onCodeChange(clampChars(e.target.value, COURSE_LIMITS.codeMax))}
                 placeholder="e.g. CS501"
                 className="h-[42px]"
                 disabled={fieldsReadOnly}
@@ -90,8 +90,7 @@ export function AddCourseModal({
               <Input
                 type="text"
                 value={name}
-                maxLength={COURSE_LIMITS.nameMax}
-                onChange={(e) => onNameChange(e.target.value)}
+                onChange={(e) => onNameChange(clampChars(e.target.value, COURSE_LIMITS.nameMax))}
                 placeholder="e.g. Advanced Databases"
                 className="h-[42px]"
                 disabled={fieldsReadOnly}

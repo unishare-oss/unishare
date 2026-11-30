@@ -45,28 +45,34 @@ describe('AddExamModal department picker', () => {
 })
 
 describe('AddExamModal limits', () => {
-  it('stops typing at the lengths the API accepts', () => {
+  function typeInto(placeholder: string, text: string) {
+    const onChange = vi.fn()
     render(
       <AddExamModal
         open
         value={EMPTY_EXAM_FORM}
-        onChange={vi.fn()}
+        onChange={onChange}
         onClose={vi.fn()}
         onSubmit={vi.fn()}
       />,
     )
+    fireEvent.change(screen.getByPlaceholderText(placeholder), { target: { value: text } })
+    return onChange.mock.calls.at(-1)?.[0]
+  }
 
-    expect(screen.getByPlaceholderText('e.g. Midterm Exam')).toHaveAttribute(
-      'maxLength',
-      String(EXAM_LIMITS.titleMax),
-    )
-    expect(screen.getByPlaceholderText('e.g. Room 204')).toHaveAttribute(
-      'maxLength',
-      String(EXAM_LIMITS.roomMax),
-    )
-    expect(screen.getByPlaceholderText('Anything students should know')).toHaveAttribute(
-      'maxLength',
-      String(EXAM_LIMITS.notesMax),
-    )
+  it('keeps a title the API accepts whole, emoji included', () => {
+    // 100 characters to the API, 101 UTF-16 units: a plain maxLength would cut it.
+    const title = 'a'.repeat(EXAM_LIMITS.titleMax - 1) + '😀'
+    expect(typeInto('e.g. Midterm Exam', title).title).toBe(title)
+  })
+
+  it.each([
+    ['title', 'e.g. Midterm Exam', EXAM_LIMITS.titleMax],
+    ['examRoom', 'e.g. Room 204', EXAM_LIMITS.roomMax],
+    ['notes', 'Anything students should know', EXAM_LIMITS.notesMax],
+  ] as const)('stops %s at the API limit, never inside an emoji', (field, placeholder, max) => {
+    const kept: string = typeInto(placeholder, '😀'.repeat(max + 5))[field]
+    expect(Array.from(kept)).toHaveLength(max)
+    expect(kept).toBe('😀'.repeat(max))
   })
 })

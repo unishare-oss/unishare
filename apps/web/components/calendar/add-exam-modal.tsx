@@ -1,4 +1,5 @@
 'use client'
+import { clampChars } from '@/lib/text-limit'
 
 import { EXAM_LIMITS } from '@unishare/config'
 
@@ -95,8 +96,9 @@ export function AddExamModal({
               <Input
                 autoFocus
                 value={value.title}
-                maxLength={EXAM_LIMITS.titleMax}
-                onChange={(e) => onChange({ ...value, title: e.target.value })}
+                onChange={(e) =>
+                  onChange({ ...value, title: clampChars(e.target.value, EXAM_LIMITS.titleMax) })
+                }
                 placeholder="e.g. Midterm Exam"
                 className="h-[42px]"
               />
@@ -172,8 +174,9 @@ export function AddExamModal({
               </label>
               <Input
                 value={value.examRoom}
-                maxLength={EXAM_LIMITS.roomMax}
-                onChange={(e) => onChange({ ...value, examRoom: e.target.value })}
+                onChange={(e) =>
+                  onChange({ ...value, examRoom: clampChars(e.target.value, EXAM_LIMITS.roomMax) })
+                }
                 placeholder="e.g. Room 204"
                 className="h-[42px]"
               />
@@ -185,8 +188,9 @@ export function AddExamModal({
               </label>
               <Textarea
                 value={value.notes}
-                maxLength={EXAM_LIMITS.notesMax}
-                onChange={(e) => onChange({ ...value, notes: e.target.value })}
+                onChange={(e) =>
+                  onChange({ ...value, notes: clampChars(e.target.value, EXAM_LIMITS.notesMax) })
+                }
                 placeholder="Anything students should know"
               />
             </div>

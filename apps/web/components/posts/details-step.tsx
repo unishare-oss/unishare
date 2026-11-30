@@ -1,6 +1,8 @@
 'use client'
 
 import type { UseFormReturn } from 'react-hook-form'
+import { POST_LIMITS } from '@unishare/config'
+import { charCount } from '@/lib/text-limit'
 import type { CreatePostFormValues, PostType } from '@/lib/posts/form-types'
 import {
   Form,
@@ -27,7 +29,9 @@ import { ModuleSelect } from './module-select'
 
 const EMPTY_SELECT_VALUE = '__empty__'
 
-const TITLE_ERROR = 'Title must be at least 3 characters'
+const TITLE_ERROR = `Title must be at least ${POST_LIMITS.titleMin} characters`
+export const TITLE_TOO_LONG = `Keep the title under ${POST_LIMITS.titleMax} characters`
+export const DESCRIPTION_TOO_LONG = `Keep it under ${POST_LIMITS.descriptionMax} characters`
 const SEMESTER_ERROR = 'Semester must be between 1 and 3'
 const MODULE_ERROR = 'Module number must be between 1 and 20'
 const EXAM_YEAR_ERROR = 'Exam year must be between 1900 and 2100'
@@ -71,7 +75,13 @@ export function DetailsStep({ form, postType }: DetailsStepProps) {
             control={form.control}
             name="title"
             rules={{
-              validate: (value) => value.trim().length >= 3 || TITLE_ERROR,
+              // These rules, not the page's schema, are what form.trigger() runs, so the
+              // lengths are checked here too, counted as the API counts them.
+              validate: (value) => {
+                const length = charCount(value.trim())
+                if (length < POST_LIMITS.titleMin) return TITLE_ERROR
+                return length <= POST_LIMITS.titleMax || TITLE_TOO_LONG
+              },
             }}
             render={({ field }) => (
               <FormItem>
@@ -94,6 +104,10 @@ export function DetailsStep({ form, postType }: DetailsStepProps) {
           <FormField
             control={form.control}
             name="description"
+            rules={{
+              validate: (value) =>
+                charCount(value.trim()) <= POST_LIMITS.descriptionMax || DESCRIPTION_TOO_LONG,
+            }}
             render={({ field }) => (
               <FormItem>
                 <FormLabel className="font-mono text-[11px] uppercase tracking-wider text-text-muted">
