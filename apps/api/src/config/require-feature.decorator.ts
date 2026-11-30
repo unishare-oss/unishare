@@ -19,7 +19,6 @@ const FEATURE_LABELS: Record<Feature, string> = {
   aiChat: 'AI chat is',
   linkPreviews: 'Link previews are',
   examReminders: 'Exam reminders are',
-  assistantWebSearch: 'Web search for Noto is',
   mcp: 'MCP is',
 }
 

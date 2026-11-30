@@ -39,13 +39,6 @@ export const FEATURES = {
     public: false,
     description: 'Exam reminder notifications, two weeks and two days before.',
   },
-  assistantWebSearch: {
-    env: 'FEATURE_ASSISTANT_WEB_SEARCH',
-    // Off unless a deployment opts in: each search is billed ($14 per 1,000 after Google's free tier).
-    default: false,
-    public: false,
-    description: 'Lets Noto, the Assistant, search the web with Google Search.',
-  },
   mcp: {
     // Kept on its original variable so existing deployments do not change.
     env: 'MCP_ENABLED',

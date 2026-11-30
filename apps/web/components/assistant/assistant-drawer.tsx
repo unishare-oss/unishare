@@ -38,33 +38,6 @@ function collapseSteps(steps: string[]) {
   return out
 }
 
-/**
- * Google's Search Suggestions for a grounded answer, which its terms require to be shown as given.
- * The HTML comes with its own styles, so it lives in a shadow root where neither side's CSS leaks
- * into the other. innerHTML never runs scripts.
- */
-function SearchSuggestions({ html }: { html: string }) {
-  const host = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    const el = host.current
-    if (!el) return
-    const root = el.shadowRoot ?? el.attachShadow({ mode: 'open' })
-    root.innerHTML = html
-    // A suggestion opens Google Search; a new tab keeps Noto and the page where they are.
-    for (const a of root.querySelectorAll('a')) {
-      a.target = '_blank'
-      a.rel = 'noopener noreferrer'
-    }
-  }, [html])
-  return (
-    <div
-      ref={host}
-      data-testid="search-suggestions"
-      className="min-w-0 max-w-full overflow-x-auto overscroll-x-contain pt-1"
-    />
-  )
-}
-
 function TurnFooter({
   turn,
   streaming,
@@ -86,20 +59,12 @@ function TurnFooter({
         const control = guideControl(target)
         return control ? [control] : []
       })
-  const web = turn.webSources ?? []
-  if (
-    turn.steps.length === 0 &&
-    turn.sources.length === 0 &&
-    points.length === 0 &&
-    web.length === 0 &&
-    !turn.searchSuggestions
-  )
-    return null
+  if (turn.steps.length === 0 && turn.sources.length === 0 && points.length === 0) return null
   // The links are small text; on a phone an invisible area around each takes a 44px tap.
   const link =
     'relative text-ink underline decoration-line underline-offset-4 hover:decoration-ink max-md:after:absolute max-md:after:inset-x-0 max-md:after:-inset-y-3.5'
   return (
-    <div className="grid min-w-0 gap-0.5 text-[13px] text-muted-foreground">
+    <div className="grid gap-0.5 text-[13px] text-muted-foreground">
       {collapseSteps(turn.steps).map(({ step, times }, i) => (
         <p key={i}>{times > 1 ? `${step} ×${times}` : step}</p>
       ))}
@@ -116,20 +81,6 @@ function TurnFooter({
           ))}
         </p>
       )}
-      {web.length > 0 && (
-        <p>
-          From the web:{' '}
-          {web.map((source, i) => (
-            <span key={source.uri}>
-              {i > 0 && ', '}
-              <a href={source.uri} target="_blank" rel="noopener noreferrer" className={link}>
-                {source.title}
-              </a>
-            </span>
-          ))}
-        </p>
-      )}
-      {turn.searchSuggestions && !streaming && <SearchSuggestions html={turn.searchSuggestions} />}
       {points.length > 0 && (
         <div className="flex flex-wrap gap-2 pt-1">
           {points.map(({ target, label, href }) => {

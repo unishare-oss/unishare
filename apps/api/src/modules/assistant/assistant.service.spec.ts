@@ -12,7 +12,6 @@ import { AssistantRepository } from './assistant.repository'
 import { GeminiAgentService } from './gemini-agent.service'
 import { AgentToolsService } from '@/modules/agent-tools/agent-tools.service'
 import { AuditService } from '@/modules/audit/audit.service'
-import { FeaturesService } from '@/config/features.service'
 
 const STUDENT: AssistantUser = {
   id: 'u1',
@@ -44,7 +43,6 @@ describe('AssistantService', () => {
   let agent: { enabled: boolean; stream: jest.Mock }
   let tools: Record<string, jest.Mock>
   let audit: { record: jest.Mock }
-  let features: { isEnabled: jest.Mock }
 
   beforeEach(async () => {
     repo = {
@@ -84,7 +82,6 @@ describe('AssistantService', () => {
       runConfirmed: jest.fn(),
     }
     audit = { record: jest.fn() }
-    features = { isEnabled: jest.fn().mockReturnValue(false) }
 
     const module = await Test.createTestingModule({
       providers: [
@@ -93,7 +90,6 @@ describe('AssistantService', () => {
         { provide: GeminiAgentService, useValue: agent },
         { provide: AgentToolsService, useValue: tools },
         { provide: AuditService, useValue: audit },
-        { provide: FeaturesService, useValue: features },
       ],
     }).compile()
     service = module.get(AssistantService)
@@ -153,8 +149,6 @@ describe('AssistantService', () => {
           content: 'Where is the calendar?',
           createdAt: QUESTION_AT,
           pointedAt: [],
-          webSources: [],
-          searchSuggestions: null,
         },
         {
           id: 'm2',
@@ -162,35 +156,8 @@ describe('AssistantService', () => {
           content: 'It is the Calendar link in the sidebar.',
           createdAt: QUESTION_AT,
           pointedAt: ['calendar'],
-          webSources: [],
-          searchSuggestions: null,
         },
       ])
-    })
-
-    it('gives back the web sources and search suggestions saved with a reply', async () => {
-      repo.findConversation.mockResolvedValue(CONVERSATION)
-      repo.listMessages.mockResolvedValue([
-        {
-          id: 'm2',
-          role: 'MODEL',
-          content: 'Answer',
-          parts: null,
-          meta: {
-            webSources: [{ uri: 'https://a.example', title: 'A' }],
-            searchSuggestions: '<div/>',
-          },
-          createdAt: QUESTION_AT,
-        },
-      ])
-
-      const [message] = await service.getMessages('c1', STUDENT)
-
-      expect(message).toMatchObject({
-        webSources: [{ uri: 'https://a.example', title: 'A' }],
-        searchSuggestions: '<div/>',
-      })
-      expect(message).not.toHaveProperty('meta')
     })
 
     it('renames by title alone, so a message saved at the same moment keeps its place in the list', async () => {
@@ -349,37 +316,6 @@ describe('AssistantService', () => {
 
       await service.remove('c1', STUDENT)
       expect(repo.releaseMessage).not.toHaveBeenCalled()
-    })
-
-    it('lets Gemini search the web only when the assistantWebSearch flag is on', async () => {
-      await collect(service.sendMessage('c1', STUDENT, 'hi'))
-      expect(agent.stream.mock.calls[0][3].webSearch).toBe(false)
-      expect(agent.stream.mock.calls[0][1]).not.toMatch(/search the web/i)
-
-      features.isEnabled.mockImplementation((f: string) => f === 'assistantWebSearch')
-      await collect(service.sendMessage('c1', STUDENT, 'hi'))
-      expect(agent.stream.mock.calls[1][3].webSearch).toBe(true)
-      expect(agent.stream.mock.calls[1][1]).toMatch(/search the web/i)
-    })
-
-    it('saves the web sources and Google’s search suggestions with the reply', async () => {
-      agent.stream.mockImplementation(async function* () {
-        yield { type: 'web_sources' as const, sources: [{ uri: 'https://a.example', title: 'A' }] }
-        yield { type: 'text' as const, delta: 'Answer' }
-        yield { type: 'web_sources' as const, sources: [{ uri: 'https://b.example', title: 'B' }] }
-        yield { type: 'search_suggestions' as const, html: '<div>chips</div>' }
-      })
-
-      const events = await collect(service.sendMessage('c1', STUDENT, 'hi'))
-
-      expect(events).toContainEqual({ type: 'search_suggestions', html: '<div>chips</div>' })
-      expect(repo.addMessage).toHaveBeenLastCalledWith('c1', 'MODEL', 'Answer', undefined, {
-        webSources: [
-          { uri: 'https://a.example', title: 'A' },
-          { uri: 'https://b.example', title: 'B' },
-        ],
-        searchSuggestions: '<div>chips</div>',
-      })
     })
 
     it('streams the reply and saves both messages', async () => {

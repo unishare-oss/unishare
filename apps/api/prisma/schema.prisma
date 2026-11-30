@@ -1110,8 +1110,6 @@ model AssistantMessage {
   content        String
   /// Gemini parts, including function calls and their results (US-42)
   parts          Json?
-  /// What the page shows with a reply besides its text: web sources and Google's search suggestions
-  meta           Json?
   createdAt      DateTime              @default(now())
   conversation   AssistantConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
 

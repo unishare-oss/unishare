@@ -371,51 +371,6 @@ describe('useAssistant', () => {
     expect(result.current.pointTarget).toBeNull()
   })
 
-  it('keeps the web sources and search suggestions on the reply that used them', async () => {
-    mocks.events = [
-      { type: 'web_sources', sources: [{ uri: 'https://a.example', title: 'A' }] },
-      { type: 'text', delta: 'Answer' },
-      { type: 'web_sources', sources: [{ uri: 'https://b.example', title: 'B' }] },
-      { type: 'search_suggestions', html: '<div>chips</div>' },
-      { type: 'done', messageId: 'm1' },
-    ]
-    const { result } = setup()
-
-    await act(() => result.current.send('Latest Python version?', null))
-
-    expect(result.current.messages[1]).toMatchObject({
-      webSources: [
-        { uri: 'https://a.example', title: 'A' },
-        { uri: 'https://b.example', title: 'B' },
-      ],
-      searchSuggestions: '<div>chips</div>',
-    })
-  })
-
-  it('reads the web sources and suggestions saved with a reply when a chat is opened', async () => {
-    mocks.getMessages.mockResolvedValue({
-      data: [
-        {
-          id: 'm2',
-          role: 'MODEL',
-          content: 'Answer',
-          createdAt: '',
-          pointedAt: [],
-          webSources: [{ uri: 'https://a.example', title: 'A' }],
-          searchSuggestions: '<div>chips</div>',
-        },
-      ],
-    })
-    const { result } = setup()
-
-    await act(() => result.current.openConversation('c9'))
-
-    expect(result.current.messages[0]).toMatchObject({
-      webSources: [{ uri: 'https://a.example', title: 'A' }],
-      searchSuggestions: '<div>chips</div>',
-    })
-  })
-
   it('keeps what a reply pointed at on that reply, so it can point again later', async () => {
     mocks.events = [
       { type: 'point', target: 'share_note' },

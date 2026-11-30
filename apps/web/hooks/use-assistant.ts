@@ -32,10 +32,6 @@ export interface AssistantTurn {
   sources: { id: string; title: string }[]
   /** Controls this reply pointed at (US-44), so the drawer can point at them again. */
   points: string[]
-  /** Web pages a Google Search answer used. */
-  webSources?: { uri: string; title: string }[]
-  /** Google's Search Suggestions HTML, which must be shown with a grounded answer. */
-  searchSuggestions?: string | null
 }
 
 export interface PendingAction {
@@ -161,8 +157,6 @@ export function useAssistant({ active }: { active: boolean }) {
           steps: [],
           sources: [],
           points: m.pointedAt ?? [],
-          webSources: m.webSources ?? [],
-          searchSuggestions: m.searchSuggestions ?? null,
         })),
       )
       const saved = actions.data.map((a) => ({
@@ -307,16 +301,6 @@ export function useAssistant({ active }: { active: boolean }) {
                 ...event.posts.filter((p) => !turn.sources.some((s) => s.id === p.id)),
               ],
             }))
-          } else if (event.type === 'web_sources') {
-            updateReply((turn) => ({
-              ...turn,
-              webSources: [
-                ...(turn.webSources ?? []),
-                ...event.sources.filter((s) => !turn.webSources?.some((w) => w.uri === s.uri)),
-              ],
-            }))
-          } else if (event.type === 'search_suggestions') {
-            updateReply((turn) => ({ ...turn, searchSuggestions: event.html }))
           } else if (event.type === 'point') {
             setPointTarget(event.target)
             updateReply((turn) =>
