@@ -174,7 +174,7 @@ describeDb('Link copy reuse (e2e)', () => {
     )
     const sourceId = `${id}-file-race-src`
     const releasing = release.releaseFile(sourceId)
-    let reuse: Promise<unknown> = Promise.resolve()
+    let reuse: Promise<unknown>
     let reuseDone = false
     try {
       await Promise.race([

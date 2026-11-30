@@ -176,7 +176,7 @@ function resolveFilename(
   const disposition = headers['content-disposition'] ?? ''
   const encoded = disposition.match(/filename\*=UTF-8''([^;]+)/i)?.[1]
   const plain = disposition.match(/filename\s*=\s*"?([^";]+)"?/i)?.[1]
-  let candidate = ''
+  let candidate: string
   try {
     candidate = encoded ? decodeURIComponent(encoded.trim()) : (plain ?? '')
   } catch {

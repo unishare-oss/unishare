@@ -11,7 +11,7 @@ export function normalizeLinkUrl(value: string): string | null {
     if (!['http:', 'https:'].includes(url.protocol)) return null
     url.hostname = url.hostname.toLowerCase()
     url.pathname = url.pathname.replace(
-      /\.([^.\/]+)$/,
+      /\.([^./]+)$/,
       (_match, extension: string) => `.${extension.toLowerCase()}`,
     )
     url.hash = ''
