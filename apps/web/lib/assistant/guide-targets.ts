@@ -3,7 +3,8 @@
  * with GUIDE_TARGETS in apps/api/src/modules/agent-tools/ui-tools.ts.
  *
  * Selectors use what the page already has (links by href, the search box by placeholder), so the
- * desktop sidebar and the phone tab bar both match without extra attributes.
+ * desktop sidebar and the phone tab bar both match. Courses is the exception: its link depends on
+ * the student's department, so both navs mark it with data-nav-item="courses".
  */
 const SELECTORS = {
   share_note: 'a[href="/posts/new"]',
