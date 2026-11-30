@@ -13,10 +13,16 @@ import type { Prisma } from '@/generated/prisma/client'
 import { universityScope } from '@/common/university-scope'
 import { AgentToolsService, type ToolOutcome } from '@/modules/agent-tools/agent-tools.service'
 import { AuditService } from '@/modules/audit/audit.service'
+import { FeaturesService } from '@/config/features.service'
 import type { AuditActionValue } from '@/modules/audit/audit.actions'
 import type { ToolContext } from '@/modules/agent-tools/agent-tool.types'
 import { AssistantRepository } from './assistant.repository'
-import { GeminiAgentService, type AgentEvent, type AgentToolset } from './gemini-agent.service'
+import {
+  GeminiAgentService,
+  type AgentEvent,
+  type AgentToolset,
+  type WebSource,
+} from './gemini-agent.service'
 import { assistantSystemPrompt, type PageContext } from './assistant.prompt'
 
 export const DAILY_MESSAGE_LIMIT = 50
@@ -45,6 +51,12 @@ interface SavedMessage {
   content: string
   parts?: unknown
   createdAt?: Date
+}
+
+/** Saved with a reply for the page: the web pages it used and Google's search suggestions. */
+interface ReplyMeta {
+  webSources?: WebSource[]
+  searchSuggestions?: string
 }
 
 interface Decision {
@@ -129,6 +141,7 @@ export class AssistantService {
     private readonly agent: GeminiAgentService,
     private readonly tools: AgentToolsService,
     private readonly audit: AuditService,
+    private readonly features: FeaturesService,
   ) {}
 
   /** The session user plus what the tools and the prompt need, read fresh from the database. */
@@ -169,6 +182,7 @@ export class AssistantService {
   private toolsetFor(user: AssistantUser, conversationId: string): AgentToolset {
     const ctx = this.contextFor(user)
     return {
+      webSearch: this.webSearch,
       declarations: this.tools.geminiDeclarations(),
       run: (name, args) =>
         this.tools.isWrite(name)
@@ -206,6 +220,10 @@ export class AssistantService {
       sources: [],
       action: { id: action.id, summary: proposal.summary },
     }
+  }
+
+  private get webSearch() {
+    return this.features.isEnabled('assistantWebSearch')
   }
 
   private assertStudent(user: AssistantUser) {
@@ -254,7 +272,15 @@ export class AssistantService {
     this.assertStudent(user)
     await this.ownConversation(id, user)
     const messages = await this.repo.listMessages(id)
-    return messages.map(({ parts, ...message }) => ({ ...message, pointedAt: pointedAt(parts) }))
+    return messages.map(({ parts, meta, ...message }) => {
+      const saved = (meta ?? {}) as ReplyMeta
+      return {
+        ...message,
+        pointedAt: pointedAt(parts),
+        webSources: saved.webSources ?? [],
+        searchSuggestions: saved.searchSuggestions ?? null,
+      }
+    })
   }
 
   /**
@@ -317,12 +343,14 @@ export class AssistantService {
 
     let reply = ''
     let turns: Content[] | undefined
+    const webSources: WebSource[] = []
+    let searchSuggestions: string | undefined
     let finished = false
     let answered = false
     try {
       const events = this.agent.stream(
         history,
-        assistantSystemPrompt(user, context),
+        assistantSystemPrompt(user, context, { webSearch: this.webSearch }),
         signal,
         this.toolsetFor(user, id),
       )
@@ -332,13 +360,20 @@ export class AssistantService {
           continue
         }
         if (event.type === 'text') reply += event.delta
+        if (event.type === 'web_sources') webSources.push(...event.sources)
+        if (event.type === 'search_suggestions') searchSuggestions = event.html
         answered = true
         yield event
       }
       finished = true
-      const saved = turns
-        ? await this.repo.addMessage(id, 'MODEL', reply, turns as unknown as Prisma.InputJsonValue)
-        : await this.repo.addMessage(id, 'MODEL', reply)
+      const parts = turns as unknown as Prisma.InputJsonValue | undefined
+      const meta: ReplyMeta | undefined =
+        webSources.length > 0 || searchSuggestions ? { webSources, searchSuggestions } : undefined
+      const saved = meta
+        ? await this.repo.addMessage(id, 'MODEL', reply, parts, meta as Prisma.InputJsonValue)
+        : parts
+          ? await this.repo.addMessage(id, 'MODEL', reply, parts)
+          : await this.repo.addMessage(id, 'MODEL', reply)
       yield { type: 'done', messageId: saved.id }
     } finally {
       // Stopped by the student or failed midway: keep what was written so far.

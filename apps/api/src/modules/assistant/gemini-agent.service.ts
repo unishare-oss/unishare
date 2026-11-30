@@ -18,18 +18,37 @@ export type AgentEvent =
   | { type: 'sources'; posts: SourcePost[] }
   | { type: 'action'; id: string; summary: string }
   | { type: 'point'; target: string }
+  /** Web pages a Google Search answer used, each once per reply. */
+  | { type: 'web_sources'; sources: WebSource[] }
+  /** Google's Search Suggestions, which its terms require to be shown with a grounded answer. */
+  | { type: 'search_suggestions'; html: string }
   | { type: 'turns'; contents: Content[] }
+
+export interface WebSource {
+  uri: string
+  title: string
+}
 
 /** The functions Gemini may call during one reply, already bound to the student. */
 export interface AgentToolset {
   declarations: GeminiDeclaration[]
   run(name: string, args: unknown): Promise<ToolOutcome>
   label(name: string, args: unknown): string
+  /** Let Gemini search the web with Google Search, beside the functions. */
+  webSearch?: boolean
 }
 
 interface StreamChunk {
   text?: string
-  candidates?: { finishReason?: string; content?: { parts?: Part[] } }[]
+  candidates?: {
+    finishReason?: string
+    content?: { parts?: Part[] }
+    groundingMetadata?: {
+      webSearchQueries?: string[]
+      groundingChunks?: { web?: { uri?: string; title?: string } }[]
+      searchEntryPoint?: { renderedContent?: string }
+    }
+  }[]
   /** Set when Gemini refuses the question itself; then there are no candidates. */
   promptFeedback?: { blockReason?: string }
 }
@@ -87,6 +106,9 @@ export class GeminiAgentService {
     let sentText = false
     let blocked = false
     const seenSources = new Set<string>()
+    const seenWeb = new Set<string>()
+    let searched = false
+    let suggestions: string | undefined
 
     for (;;) {
       const useTools = !!toolset && runs < MAX_TOOL_RUNS
@@ -98,7 +120,16 @@ export class GeminiAgentService {
           config: {
             systemInstruction: systemPrompt,
             abortSignal: signal,
-            ...(useTools && { tools: [{ functionDeclarations: toolset.declarations }] }),
+            ...(useTools && {
+              tools: [
+                { functionDeclarations: toolset.declarations },
+                ...(toolset.webSearch ? [{ googleSearch: {} }] : []),
+              ],
+            }),
+            // Needed to combine Google Search with functions; the search steps then come back
+            // as toolCall and toolResponse parts, which are saved and sent back like the rest.
+            ...(useTools &&
+              toolset.webSearch && { toolConfig: { includeServerSideToolInvocations: true } }),
           },
         })
       } catch (err) {
@@ -115,6 +146,21 @@ export class GeminiAgentService {
         if (chunk.text) {
           sentText = true
           yield { type: 'text', delta: chunk.text }
+        }
+        const grounding = chunk.candidates?.[0]?.groundingMetadata
+        if (grounding) {
+          if (!searched && grounding.webSearchQueries?.some((q) => q.trim())) {
+            searched = true
+            yield { type: 'tool_call', name: 'google_search', label: 'Searching the web…' }
+          }
+          const fresh: WebSource[] = []
+          for (const { web } of grounding.groundingChunks ?? []) {
+            if (!web?.uri || seenWeb.has(web.uri)) continue
+            seenWeb.add(web.uri)
+            fresh.push({ uri: web.uri, title: web.title || web.uri })
+          }
+          if (fresh.length > 0) yield { type: 'web_sources', sources: fresh }
+          suggestions = grounding.searchEntryPoint?.renderedContent ?? suggestions
         }
         const reason = chunk.candidates?.[0]?.finishReason
         if (
@@ -175,6 +221,7 @@ export class GeminiAgentService {
     }
 
     if (!sentText && blocked) yield { type: 'text', delta: SAFETY_REFUSAL }
+    if (suggestions) yield { type: 'search_suggestions', html: suggestions }
     if (toolset) yield { type: 'turns', contents: produced }
   }
 

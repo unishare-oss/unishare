@@ -10,7 +10,7 @@ const CONVERSATION_FIELDS = {
   updatedAt: true,
 }
 const MESSAGE_FIELDS = { id: true, role: true, content: true, createdAt: true }
-const HISTORY_FIELDS = { ...MESSAGE_FIELDS, parts: true }
+const HISTORY_FIELDS = { ...MESSAGE_FIELDS, parts: true, meta: true }
 
 @Injectable()
 export class AssistantRepository {
@@ -140,10 +140,17 @@ export class AssistantRepository {
     role: AssistantRole,
     content: string,
     parts?: Prisma.InputJsonValue,
+    meta?: Prisma.InputJsonValue,
   ) {
     const [message] = await this.prisma.$transaction([
       this.prisma.assistantMessage.create({
-        data: { conversationId, role, content, ...(parts !== undefined && { parts }) },
+        data: {
+          conversationId,
+          role,
+          content,
+          ...(parts !== undefined && { parts }),
+          ...(meta !== undefined && { meta }),
+        },
         select: MESSAGE_FIELDS,
       }),
       this.prisma.assistantConversation.update({

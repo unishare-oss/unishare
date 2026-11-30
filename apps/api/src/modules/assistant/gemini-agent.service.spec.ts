@@ -350,6 +350,121 @@ describe('GeminiAgentService', () => {
       expect(events).toContainEqual({ type: 'point', target: 'share_note' })
     })
 
+    describe('web search', () => {
+      const toolset = (webSearch: boolean) => ({
+        declarations: DECLARATIONS,
+        run: jest.fn(),
+        label: () => '',
+        webSearch,
+      })
+      const grounded = (
+        queries: string[],
+        chunks_: { uri: string; title: string }[],
+        html?: string,
+      ) => ({
+        text: 'Answer',
+        candidates: [
+          {
+            content: { role: 'model', parts: [{ text: 'Answer' }] },
+            groundingMetadata: {
+              webSearchQueries: queries,
+              groundingChunks: chunks_.map((web) => ({ web })),
+              ...(html && { searchEntryPoint: { renderedContent: html } }),
+            },
+          },
+        ],
+      })
+
+      it('offers Google Search beside the functions only when web search is on', async () => {
+        generateContentStream.mockResolvedValue(chunks(textChunk('ok')))
+        await collect(
+          service().stream(
+            [{ role: 'user', parts: [{ text: 'q' }] }],
+            'p',
+            undefined,
+            toolset(true),
+          ),
+        )
+        await collect(
+          service().stream(
+            [{ role: 'user', parts: [{ text: 'q' }] }],
+            'p',
+            undefined,
+            toolset(false),
+          ),
+        )
+
+        const [on, off] = generateContentStream.mock.calls.map((c) => c[0].config)
+        expect(on.tools).toEqual([{ functionDeclarations: DECLARATIONS }, { googleSearch: {} }])
+        expect(on.toolConfig).toEqual({ includeServerSideToolInvocations: true })
+        expect(off.tools).toEqual([{ functionDeclarations: DECLARATIONS }])
+        expect(off.toolConfig).toBeUndefined()
+      })
+
+      it('says it searched the web, lists each web source once, and passes on Google’s search suggestions', async () => {
+        generateContentStream.mockResolvedValueOnce(
+          chunks(
+            grounded(['python scope'], [{ uri: 'https://a.example', title: 'a.example' }]),
+            grounded(
+              ['python scope', 'python closures'],
+              [
+                { uri: 'https://a.example', title: 'a.example' },
+                { uri: 'https://b.example', title: 'b.example' },
+              ],
+              '<div class="chips">python scope</div>',
+            ),
+          ),
+        )
+
+        const events = await collect(
+          service().stream(
+            [{ role: 'user', parts: [{ text: 'q' }] }],
+            'p',
+            undefined,
+            toolset(true),
+          ),
+        )
+
+        expect(events.filter((e) => e.type === 'tool_call')).toEqual([
+          { type: 'tool_call', name: 'google_search', label: 'Searching the web…' },
+        ])
+        expect(events.filter((e) => e.type === 'web_sources')).toEqual([
+          { type: 'web_sources', sources: [{ uri: 'https://a.example', title: 'a.example' }] },
+          { type: 'web_sources', sources: [{ uri: 'https://b.example', title: 'b.example' }] },
+        ])
+        expect(events).toContainEqual({
+          type: 'search_suggestions',
+          html: '<div class="chips">python scope</div>',
+        })
+      })
+
+      it('keeps the server-side search steps in the saved turns, to send back next time', async () => {
+        const searchParts = [
+          { toolCall: { id: 's1', toolType: 'GOOGLE_SEARCH_WEB' } },
+          { toolResponse: { id: 's1' } },
+          { text: 'Answer' },
+        ]
+        generateContentStream.mockResolvedValueOnce(
+          chunks({
+            text: 'Answer',
+            candidates: [{ content: { role: 'model', parts: searchParts } }],
+          }),
+        )
+
+        const events = await collect(
+          service().stream(
+            [{ role: 'user', parts: [{ text: 'q' }] }],
+            'p',
+            undefined,
+            toolset(true),
+          ),
+        )
+
+        const turns = events.find((e) => e.type === 'turns') as { contents: unknown[] }
+        expect(turns.contents).toEqual([{ role: 'model', parts: searchParts }])
+      })
+    })
+
     it('lists each source post once per reply, even when two steps used it', async () => {
       generateContentStream
         .mockResolvedValueOnce(chunks(callChunk(callPart('search_posts', {}))))

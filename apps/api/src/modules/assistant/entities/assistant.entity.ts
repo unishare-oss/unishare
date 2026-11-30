@@ -7,6 +7,11 @@ export class AssistantConversationEntity {
   @ApiProperty() updatedAt!: Date
 }
 
+export class WebSourceEntity {
+  @ApiProperty() uri!: string
+  @ApiProperty() title!: string
+}
+
 export class AssistantMessageEntity {
   @ApiProperty() id!: string
   @ApiProperty({ enum: ['USER', 'MODEL'] }) role!: 'USER' | 'MODEL'
@@ -14,6 +19,15 @@ export class AssistantMessageEntity {
   @ApiProperty() createdAt!: Date
   @ApiProperty({ type: [String], description: 'Controls this reply pointed at (point_at)' })
   pointedAt!: string[]
+  @ApiProperty({ type: [WebSourceEntity], description: 'Web pages a Google Search answer used' })
+  webSources!: WebSourceEntity[]
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    description:
+      "Google's Search Suggestions HTML, shown with a grounded answer as its terms require",
+  })
+  searchSuggestions!: string | null
 }
 
 export class AssistantStatusEntity {
