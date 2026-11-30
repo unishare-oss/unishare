@@ -73,7 +73,7 @@ describe('PostFiles attachments', () => {
 })
 
 describe('PostFiles preview header', () => {
-  it('truncates a long file name and keeps the close button', async () => {
+  it('wraps a long file name in full and keeps the close button', async () => {
     const name = 'CSC345_Neural_Networks_Exam_Notes.pdf'
     // Over the text preview limit, so the preview opens without a download.
     const withFile = {
@@ -85,7 +85,9 @@ describe('PostFiles preview header', () => {
     await userEvent.click(screen.getByRole('button', { name: `Preview ${name}` }))
 
     const nameEl = screen.getByRole('heading', { name: /Previewing:/ }).querySelector('[title]')
-    expect(nameEl).toHaveClass('truncate')
+    expect(nameEl).toHaveClass('break-all', 'min-w-0')
+    expect(nameEl).not.toHaveClass('truncate')
+    expect(nameEl).toHaveTextContent(name)
     expect(nameEl).toHaveAttribute('title', name)
     expect(screen.getByRole('button', { name: 'Close preview' })).toBeInTheDocument()
   })

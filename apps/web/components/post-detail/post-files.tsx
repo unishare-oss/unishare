@@ -320,11 +320,11 @@ export function PostFiles({ post }: PostFilesProps) {
 
       {previewFile && (
         <section className="border-t border-line pt-[18px] font-body text-base leading-normal animate-in fade-in slide-in-from-top-4 duration-300">
-          <div className="flex items-center justify-between gap-2 mb-4">
-            <h2 className="min-w-0 flex-1 font-mono text-[11px] uppercase tracking-wider text-text-muted flex items-center gap-2">
+          <div className="flex items-start justify-between gap-2 mb-4">
+            <h2 className="min-w-0 flex-1 font-mono text-[11px] uppercase tracking-wider text-text-muted flex items-start gap-2">
               <span className="shrink-0">Previewing:</span>
               <span
-                className="truncate text-foreground normal-case font-sans text-sm"
+                className="min-w-0 break-all text-foreground normal-case font-sans text-sm"
                 title={previewFile.name}
               >
                 {previewFile.name}
