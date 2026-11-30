@@ -78,6 +78,9 @@ export class PostsController {
   ) {}
 
   @Post()
+  @UseGuards(UserThrottlerGuard)
+  @ThrottleBucket('post-write')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @ApiCreatedResponse({ type: PostDetailEntity })
   @ApiNotFoundResponse({ description: 'Course not found in your university' })
   @ResponseMessage('Post created successfully')
@@ -278,6 +281,9 @@ export class PostsController {
   }
 
   @Patch(':id')
+  @UseGuards(UserThrottlerGuard)
+  @ThrottleBucket('post-write')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @ApiOkResponse({ type: PostDetailEntity })
   @ResponseMessage('Post updated successfully')
   update(

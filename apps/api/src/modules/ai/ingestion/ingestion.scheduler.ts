@@ -5,6 +5,7 @@ import { PrismaService } from '@/prisma/prisma.service'
 import { CronLockService } from '@/common/cron-lock.service'
 import { IngestionService } from './ingestion.service'
 import { EmbeddingService } from '../embedding/embedding.service'
+import { needsReadingDoc } from '@/modules/reading-doc/reading-doc.repository'
 
 /**
  * A PROCESSING file older than this is presumed orphaned by a pod restart.
@@ -64,8 +65,6 @@ export class IngestionScheduler {
 
   @Cron(CronExpression.EVERY_5_MINUTES)
   async sweep(): Promise<void> {
-    if (!this.embedding.enabled) return
-
     // In-process guard: cheap, and covers the common case of one tick overrunning
     // into the next within a single pod. It is set before the first await on purpose --
     // acquireLock yields, and a tick arriving in that window would otherwise sail past
@@ -90,6 +89,7 @@ export class IngestionScheduler {
 
       const files = await this.prisma.file.findMany({
         where: {
+          ...(!this.embedding.enabled && { mimeType: 'application/pdf', AND: needsReadingDoc }),
           OR: [
             { ingestStatus: IngestStatus.PENDING },
             {

@@ -291,6 +291,19 @@ export class StorageService implements OnModuleInit {
     return { key, publicUrl: this.getPublicUrl(key) }
   }
 
+  /** Stores a server-fetched object at the caller's stable, validated key. */
+  async putObject(key: string, buffer: Buffer, contentType: string): Promise<void> {
+    this.assertSafeKey(key)
+    await this.s3Client.send(
+      new PutObjectCommand({
+        Bucket: this.bucket,
+        Key: key,
+        Body: buffer,
+        ContentType: contentType,
+      }),
+    )
+  }
+
   /**
    * Turns a stored `publicUrl` (built by getPublicUrl, e.g. on a chat message or
    * room avatar) into a fresh presigned GET so the browser can actually load it —
@@ -325,29 +338,54 @@ export class StorageService implements OnModuleInit {
     }
   }
 
-  async deleteFile(key: string): Promise<void> {
+  async deleteFile(key: string, signal?: AbortSignal): Promise<void> {
     this.assertSafeKey(key)
+    signal?.throwIfAborted()
     const command = new DeleteObjectCommand({ Bucket: this.bucket, Key: key })
-    await this.s3Client.send(command)
+    await this.s3Client.send(command, { abortSignal: signal })
+  }
+
+  getBucketName(): string {
+    return this.bucket
+  }
+
+  async sumBucketObjectBytes(): Promise<number> {
+    let bytes = 0
+    let continuationToken: string | undefined
+    do {
+      const page = await this.s3Client.send(
+        new ListObjectsV2Command({ Bucket: this.bucket, ContinuationToken: continuationToken }),
+      )
+      for (const object of page.Contents ?? []) bytes += object.Size ?? 0
+      continuationToken = page.IsTruncated ? page.NextContinuationToken : undefined
+    } while (continuationToken)
+    return bytes
   }
 
   /** Deletes every object under a folder prefix, e.g. `boards/{slug}/` on room deletion. */
-  async deleteFolder(prefix: string): Promise<void> {
+  async deleteFolder(prefix: string, signal?: AbortSignal): Promise<void> {
     this.assertSafeKey(prefix)
     let continuationToken: string | undefined
     do {
+      signal?.throwIfAborted()
       const listing = await this.s3Client.send(
         new ListObjectsV2Command({
           Bucket: this.bucket,
           Prefix: `${prefix}/`,
           ContinuationToken: continuationToken,
         }),
+        { abortSignal: signal },
       )
       const keys = (listing.Contents ?? []).flatMap((obj) => (obj.Key ? [{ Key: obj.Key }] : []))
       if (keys.length > 0) {
-        await this.s3Client.send(
+        signal?.throwIfAborted()
+        const deletion = await this.s3Client.send(
           new DeleteObjectsCommand({ Bucket: this.bucket, Delete: { Objects: keys } }),
+          { abortSignal: signal },
         )
+        if (deletion.Errors?.length) {
+          throw new Error(`Failed to delete ${deletion.Errors.length} objects under ${prefix}/`)
+        }
       }
       continuationToken = listing.IsTruncated ? listing.NextContinuationToken : undefined
     } while (continuationToken)

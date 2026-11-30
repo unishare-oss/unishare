@@ -33,6 +33,7 @@ import { ReportsModule } from './modules/reports/reports.module'
 import { AuditModule } from './modules/audit/audit.module'
 import { ChatModule } from './modules/chat/chat.module'
 import { AiSummaryModule } from './modules/ai-summary/ai-summary.module'
+import { ReadingDocModule } from './modules/reading-doc/reading-doc.module'
 import { ReadingListsModule } from './modules/reading-lists/reading-lists.module'
 import { FeedbackModule } from './modules/feedback/feedback.module'
 import { QuizzesModule } from './modules/quizzes/quizzes.module'
@@ -48,6 +49,7 @@ import { MetricsController } from './metrics/metrics.controller'
 import { MetricsModule } from './metrics/metrics.module'
 import { McpModule } from './modules/mcp/mcp.module'
 import { DecksModule } from './modules/decks/decks.module'
+import { LinkCopiesModule } from './modules/link-copies/link-copies.module'
 import { BullMQOtel } from 'bullmq-otel'
 import { CONFIG_MODULE_OPTIONS } from './config/env.schema'
 import { redisUrl } from './config/redis-url'
@@ -122,10 +124,12 @@ import { AppConfigModule } from './config/app-config.module'
     AuditModule,
     ChatModule,
     AiSummaryModule,
+    ReadingDocModule,
     ReadingListsModule,
     FeedbackModule,
     QuizzesModule,
     DecksModule,
+    LinkCopiesModule,
     ExamsModule,
     NoticesModule,
     MyCoursesModule,

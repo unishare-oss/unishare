@@ -62,6 +62,7 @@ const schema = z.looseObject({
   S3_ACCESS_KEY_ID: optionalString(),
   S3_SECRET_ACCESS_KEY: optionalString(),
   STORAGE_PUBLIC_URL: optionalUrl(),
+  S3_BUCKET_QUOTA_BYTES: z.preprocess(blank, int(1).optional()),
 
   // AI: unset provider means the feature answers 503, as before
   AI_SUMMARY_PROVIDER: z.preprocess(blank, z.enum(['gemini', 'groq', 'ollama']).optional()),

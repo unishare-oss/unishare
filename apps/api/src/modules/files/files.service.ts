@@ -12,6 +12,7 @@ import { UniversityScope } from '@/common/university-scope'
 import { AiSummaryService } from '@/modules/ai-summary/ai-summary.service'
 import { IngestionService } from '@/modules/ai/ingestion/ingestion.service'
 import { FilesRepository } from './files.repository'
+import { FileReleaseService } from './file-release.service'
 import { ConfirmFileUploadDto } from './dto/confirm-file-upload.dto'
 import { PendingUploadsService } from '@/modules/storage/pending-uploads.service'
 
@@ -26,6 +27,7 @@ export class FilesService {
     private readonly aiSummaryService: AiSummaryService,
     private readonly ingestionService: IngestionService,
     private readonly pendingUploads: PendingUploadsService,
+    private readonly fileRelease: FileReleaseService,
   ) {}
 
   async confirmUpload(
@@ -64,6 +66,15 @@ export class FilesService {
       await this.postsService.clearSummary(postId)
     }
 
+    this.afterAttach(file, post)
+
+    const { postId: _postId, ...rest } = file
+    return rest
+  }
+
+  /** Shared post-attachment pipeline for uploads and link copies. */
+  afterAttach(file: { id: string; postId?: string }, post: { id: string; status: string }) {
+    const postId = post.id
     // Ingest first, THEN summarise — not both at once.
     //
     // Dispatching them together meant the same S3 object was downloaded and parsed twice
@@ -93,9 +104,20 @@ export class FilesService {
     // pipeline, which takes ~90s for a long document. It reads only the first supported file,
     // so this is one extra extraction rather than one per file.
     void this.aiSummaryService.screenContent(postId)
+  }
 
-    const { postId: _postId, ...rest } = file
-    return rest
+  async getReadingDoc(postId: string, fileId: string, scope: UniversityScope) {
+    await this.postsService.assertPostInScope(postId, scope)
+    const readingDoc = await this.filesRepository.findReadingDoc(postId, fileId)
+    if (!readingDoc) throw new NotFoundException('Reading document not found')
+    const blocks = await Promise.all(
+      readingDoc.blocks.map(async (block) =>
+        block.type === 'image'
+          ? { ...block, url: await this.storageService.generatePresignedDownloadUrl(block.fileKey) }
+          : block,
+      ),
+    )
+    return { ...readingDoc, blocks }
   }
 
   async getDownloadUrl(postId: string, fileId: string, scope: UniversityScope) {
@@ -124,7 +146,6 @@ export class FilesService {
     const isAdmin = userRole === UserRole.ADMIN
     if (!isOwner && !isAdmin) throw new ForbiddenException('You do not own this file')
 
-    await this.storageService.deleteFile(file.key)
-    return this.filesRepository.delete(fileId)
+    return this.fileRelease.releaseFile(fileId)
   }
 }

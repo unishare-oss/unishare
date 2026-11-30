@@ -524,6 +524,32 @@ describe('AiSummaryService.summarizePost', () => {
   })
 
   describe('cost ceilings', () => {
+    it('uses the guarded extractor on the screenContent file path', async () => {
+      prismaMock.post.findUnique.mockResolvedValue({
+        id: 'p1',
+        title: 'A post',
+        description: 'desc',
+        files: [
+          {
+            key: 'k.docx',
+            mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+          },
+        ],
+      })
+      extractorMock.extractFromKey.mockRejectedValue(
+        new Error('ZIP archive exceeds the inflated size limit'),
+      )
+      llmMock.chat.mockResolvedValue('SAFE')
+
+      await expect(service.screenContent('p1')).resolves.toBeUndefined()
+
+      expect(extractorMock.extractFromKey).toHaveBeenCalledWith(
+        'k.docx',
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      )
+      expect(userContentOf(llmMock.chat.mock.calls[0][0])).not.toContain('File content excerpt:')
+    })
+
     it('stops mapping after SUMMARY_MAX_WINDOWS and tells the model it saw only part', async () => {
       // Map-reduce is one LLM call per window, so cost grows with document length while the
       // output stays 3-7 bullets. Measured on dev: a 111-chunk PDF is ~19 windows and ~63k

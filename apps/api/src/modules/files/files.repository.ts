@@ -1,8 +1,12 @@
 import { Injectable } from '@nestjs/common'
+import { Prisma, ReadingStatus } from '@/generated/prisma/client'
+import type { ReadingDoc } from '@/modules/reading-doc/reading-doc.types'
 import { PrismaService } from '@/prisma/prisma.service'
 import { ConfirmFileUploadDto } from './dto/confirm-file-upload.dto'
 import type { PendingUploadFile } from '@/modules/storage/pending-uploads.types'
 import { PendingUploadsRepository } from '@/modules/storage/pending-uploads.repository'
+
+const RELEASE_TIMEOUT_MS = 30_000
 
 @Injectable()
 export class FilesRepository {
@@ -30,11 +34,44 @@ export class FilesRepository {
     })
   }
 
-  incrementDownloads(id: string) {
-    return this.prisma.file.update({ where: { id }, data: { downloads: { increment: 1 } } })
+  async findReadingDoc(postId: string, id: string): Promise<ReadingDoc | null> {
+    const file = await this.prisma.file.findFirst({
+      where: { id, postId, readingStatus: ReadingStatus.READY },
+      select: { readingDoc: true },
+    })
+    return (file?.readingDoc as ReadingDoc | null | undefined) ?? null
   }
 
-  delete(id: string) {
-    return this.prisma.file.delete({ where: { id } })
+  incrementDownloads(id: string) {
+    return this.prisma.file.update({
+      where: { id },
+      data: { downloads: { increment: 1 } },
+    })
+  }
+
+  release(
+    id: string,
+    cleanup: (key: string, remaining: number, signal: AbortSignal) => Promise<void>,
+  ) {
+    return this.prisma.$transaction(
+      async (tx) => {
+        // Stop storage requests before the transaction times out and releases the lock.
+        const signal = AbortSignal.timeout(RELEASE_TIMEOUT_MS - 1_000)
+        const file = await tx.file.findUnique({ where: { id } })
+        if (!file) return null
+
+        await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtext(${file.key}))`
+        const deleted = await tx.file.deleteMany({ where: { id } })
+        if (deleted.count === 0) return null
+
+        const remaining = await tx.file.count({ where: { key: file.key } })
+        await cleanup(file.key, remaining, signal)
+        return file
+      },
+      {
+        isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted,
+        timeout: RELEASE_TIMEOUT_MS,
+      },
+    )
   }
 }

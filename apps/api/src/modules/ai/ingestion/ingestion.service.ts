@@ -7,6 +7,8 @@ import {
 } from '../extraction/document-extractor.service'
 import { EmbeddingService } from '../embedding/embedding.service'
 import { toVectorLiteral } from '../embedding/vector-literal'
+import { ReadingDocService } from '@/modules/reading-doc/reading-doc.service'
+import { DOCX_MIME_TYPE } from '@/modules/reading-doc/reading-doc.types'
 import { Chunk, chunkDocument } from '../chunking/chunker'
 
 const MAX_ERROR_CHARS = 500
@@ -36,16 +38,19 @@ export class IngestionService {
     private readonly prisma: PrismaService,
     private readonly extractor: DocumentExtractorService,
     private readonly embedding: EmbeddingService,
+    private readonly readingDocs: ReadingDocService,
   ) {}
 
   async ingestFile(fileId: string): Promise<void> {
-    if (!this.embedding.enabled) return
-
     const file = await this.prisma.file.findUnique({
       where: { id: fileId },
       select: { id: true, key: true, mimeType: true, postId: true },
     })
     if (!file) return
+    const isPdf = file.mimeType === 'application/pdf'
+    const isDocx = file.mimeType === DOCX_MIME_TYPE
+    const embeddingsEnabled = this.embedding.enabled
+    if (!embeddingsEnabled && !isPdf && !isDocx) return
 
     // Everything below can outlive the File row: FilesService.remove() hard-deletes it,
     // and it cascades away if the parent Post is deleted, both reachable while this
@@ -64,7 +69,16 @@ export class IngestionService {
         ingestStartedAt: new Date(),
       })
 
-      const doc = await this.extractor.extractFromKey(file.key, file.mimeType)
+      const doc = isPdf
+        ? await this.extractPdf(file)
+        : isDocx
+          ? await this.extractDocx(file)
+          : await this.extractor.extractFromKey(file.key, file.mimeType)
+      if (!embeddingsEnabled) {
+        // Keep the file eligible for text indexing when embeddings are enabled again.
+        await this.setStatus(fileId, { ingestStatus: IngestStatus.PENDING, ingestStartedAt: null })
+        return
+      }
       const chunks = chunkDocument(doc)
 
       // Deleted exactly once, up front, before a single embedding is requested.
@@ -109,9 +123,36 @@ export class IngestionService {
       this.logger.log(`Ingested file ${fileId}: ${chunks.length} chunks`)
     } catch (err) {
       const message = (err as Error).message.slice(0, MAX_ERROR_CHARS)
-      await this.setStatus(fileId, { ingestStatus: IngestStatus.FAILED, ingestError: message })
+      await this.setStatus(fileId, {
+        ingestStatus: embeddingsEnabled ? IngestStatus.FAILED : IngestStatus.PENDING,
+        ingestError: message,
+        ingestStartedAt: null,
+      })
       this.logger.warn(`Failed to ingest file ${fileId}: ${message}`)
     }
+  }
+
+  private async extractPdf(file: { id: string; key: string; mimeType: string }) {
+    // A storage failure leaves Reading view eligible for a later build.
+    const buffer = await this.extractor.download(file.key)
+    try {
+      return await this.extractor.extractFromBuffer(buffer, file.mimeType)
+    } finally {
+      // extractFromBuffer has already closed pdf-parse. Use the same download for pdf.js.
+      await this.readingDocs.buildAndStore(file.id, buffer, file.mimeType).catch((err: Error) => {
+        this.logger.warn(`Failed to save reading status for file ${file.id}: ${err.message}`)
+      })
+    }
+  }
+
+  private async extractDocx(file: { id: string; key: string; mimeType: string }) {
+    const buffer = await this.extractor.download(file.key)
+    // The archive guard runs inside extractFromBuffer; a rejected archive is never built.
+    const doc = await this.extractor.extractFromBuffer(buffer, file.mimeType)
+    await this.readingDocs.buildAndStore(file.id, buffer, file.mimeType).catch((err: Error) => {
+      this.logger.warn(`Failed to save reading status for file ${file.id}: ${err.message}`)
+    })
+    return doc
   }
 
   /**

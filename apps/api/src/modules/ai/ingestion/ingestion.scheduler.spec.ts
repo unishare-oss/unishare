@@ -10,6 +10,7 @@ import {
 } from './ingestion.scheduler'
 import { IngestionService } from './ingestion.service'
 import { EmbeddingService } from '../embedding/embedding.service'
+import { READING_DOC_VERSION } from '@/modules/reading-doc/pdf-reading-doc'
 
 /** Lets an in-flight sweep run to its next real await (the lock, then the query). */
 const flush = () => new Promise((resolve) => setImmediate(resolve))
@@ -44,11 +45,23 @@ describe('IngestionScheduler', () => {
     scheduler = module.get(IngestionScheduler)
   })
 
-  it('does nothing when embeddings are disabled', async () => {
+  it('only sweeps PDFs that need Reading view when embeddings are disabled', async () => {
     embeddingMock.enabled = false
+    prismaMock.file.findMany.mockResolvedValue([{ id: 'old-pdf', ingestStatus: 'PENDING' }])
+
     await scheduler.sweep()
-    expect(prismaMock.file.findMany).not.toHaveBeenCalled()
-    expect(cronLockMock.acquire).not.toHaveBeenCalled()
+
+    expect(prismaMock.file.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          mimeType: 'application/pdf',
+          AND: {
+            OR: [{ readingStatus: 'NOT_BUILT' }, { readingVersion: { lt: READING_DOC_VERSION } }],
+          },
+        }),
+      }),
+    )
+    expect(ingestionMock.ingestFile).toHaveBeenCalledWith('old-pdf')
   })
 
   it('selects PENDING files and PROCESSING files that have gone stale', async () => {

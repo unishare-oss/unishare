@@ -10,7 +10,7 @@ type ViewerContext = {
   role?: UserRole
 }
 
-const postInclude = (viewerId?: string): Prisma.PostInclude => ({
+const postInclude = (viewerId?: string, includeLinkCopies = false): Prisma.PostInclude => ({
   author: {
     select: {
       id: true,
@@ -43,8 +43,25 @@ const postInclude = (viewerId?: string): Prisma.PostInclude => ({
       // feed render, so it is served by GET /posts/:id/ai-index-status instead.
       ingestStatus: true,
       ingestedAt: true,
+      readingStatus: true,
+      copiedFromUrl: true,
+      copiedAt: true,
     },
   },
+  ...(includeLinkCopies
+    ? {
+        linkCopies: {
+          select: {
+            id: true,
+            url: true,
+            status: true,
+            reason: true,
+            createdAt: true,
+            fileId: true,
+          },
+        },
+      }
+    : {}),
   reactions: { select: { type: true, userId: true } },
   tags: {
     select: {
@@ -73,6 +90,7 @@ function mapPost<T>(
     savedBy,
     reactions,
     tags,
+    linkCopies,
     author,
     isAnonymous,
     authorId,
@@ -98,6 +116,15 @@ function mapPost<T>(
     tags: (tags ?? []).map((pt: any) => pt.tag),
     isAnonymous: isAnonymousValue,
     isOwner,
+    ...(linkCopies
+      ? {
+          linkCopies: linkCopies.map((copy: any) => {
+            if (isOwner) return copy
+            const { reason: _reason, ...publicCopy } = copy
+            return publicCopy
+          }),
+        }
+      : {}),
     savedByCurrentUser: Array.isArray(savedBy) && savedBy.length > 0,
     reactionCounts,
     userReaction,
@@ -174,7 +201,7 @@ export class PostsRepository {
   async findInScope(id: string, scope: UniversityScope, viewer?: ViewerContext) {
     const post = await this.prisma.post.findUnique({
       where: { id, deletedAt: null, AND: [postInScope(scope)] },
-      include: postInclude(viewer?.id),
+      include: postInclude(viewer?.id, true),
     })
     return post ? mapPost(post, viewer) : null
   }
@@ -182,7 +209,7 @@ export class PostsRepository {
   async findByShortCode(shortCode: string, scope: UniversityScope, viewer?: ViewerContext) {
     const post = await this.prisma.post.findUnique({
       where: { shortCode, deletedAt: null, AND: [postInScope(scope)] },
-      include: postInclude(viewer?.id),
+      include: postInclude(viewer?.id, true),
     })
     return post ? mapPost(post, viewer) : null
   }
@@ -212,7 +239,7 @@ export class PostsRepository {
   update(id: string, data: Prisma.PostUpdateInput, viewer?: ViewerContext) {
     return this.prisma.post
       .update({ where: { id }, data, include: postInclude(viewer?.id) })
-      .then((p) => mapPost(p, viewer))
+      .then((p) => ({ post: mapPost(p, viewer), authorId: p.authorId }))
   }
 
   async recordView(postId: string, userId: string) {

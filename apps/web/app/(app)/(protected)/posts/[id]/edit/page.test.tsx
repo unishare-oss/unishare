@@ -6,7 +6,7 @@ Element.prototype.hasPointerCapture ??= () => false
 Element.prototype.releasePointerCapture ??= () => {}
 Element.prototype.scrollIntoView ??= () => {}
 
-const updatePost = vi.hoisted(() => vi.fn())
+const updatePost = vi.hoisted(() => vi.fn().mockResolvedValue({ data: { files: [] } }))
 
 const post = {
   id: 'p1',

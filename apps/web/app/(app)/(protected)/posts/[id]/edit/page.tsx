@@ -148,7 +148,7 @@ export default function EditPostPage({ params }: { params: Promise<{ id: string 
     }
 
     try {
-      await updatePost({
+      const { data: updatedPost } = await updatePost({
         id,
         data: {
           title: formValues.title.trim(),
@@ -163,10 +163,9 @@ export default function EditPostPage({ params }: { params: Promise<{ id: string 
         },
       })
 
-      const filesToRemove = Array.from(removedFileIds)
-
-      for (const fileId of filesToRemove) {
-        await removeFile({ postId: id, fileId })
+      // The post update may already have removed a copy whose source URL changed.
+      for (const file of updatedPost.files) {
+        if (removedFileIds.has(file.id)) await removeFile({ postId: id, fileId: file.id })
       }
 
       const BG_THRESHOLD = 10 * 1024 * 1024 // 10MB

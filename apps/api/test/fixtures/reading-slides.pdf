@@ -1,0 +1,59 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Count 2 /Kids [4 0 R 6 0 R] >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+4 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >>
+endobj
+5 0 obj
+<< /Length 500 >>
+stream
+BT /F1 9 Tf 60 760 Td (Linear algebra course notes) Tj ET
+BT /F1 24 Tf 60 691 Td (Projection shortcuts) Tj ET
+BT /F1 12 Tf 60 643 Td (First use the orthogonality identities.) Tj ET
+BT /F1 12 Tf 60 629 Td (Then apply them to the target vector.) Tj ET
+BT /F1 12 Tf 60 590 Td (\225 Choose a basis) Tj ET
+BT /F1 12 Tf 60 576 Td (\225 Verify independence) Tj ET
+BT /F1 12 Tf 60 535 Td (1. Square each length) Tj ET
+BT /F1 12 Tf 60 521 Td (2. Add the results) Tj ET
+BT /F1 9 Tf 60 30 Td (Page 1 of 2) Tj ET
+endstream
+endobj
+6 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 7 0 R >>
+endobj
+7 0 obj
+<< /Length 500 >>
+stream
+BT /F1 9 Tf 60 760 Td (Linear algebra course notes) Tj ET
+BT /F1 24 Tf 60 691 Td (Projection exercises) Tj ET
+BT /F1 12 Tf 60 643 Td (First use the orthogonality identities.) Tj ET
+BT /F1 12 Tf 60 629 Td (Then apply them to the target vector.) Tj ET
+BT /F1 12 Tf 60 590 Td (\225 Choose a basis) Tj ET
+BT /F1 12 Tf 60 576 Td (\225 Verify independence) Tj ET
+BT /F1 12 Tf 60 535 Td (1. Square each length) Tj ET
+BT /F1 12 Tf 60 521 Td (2. Add the results) Tj ET
+BT /F1 9 Tf 60 30 Td (Page 2 of 2) Tj ET
+endstream
+endobj
+xref
+0 8
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000121 00000 n 
+0000000218 00000 n 
+0000000344 00000 n 
+0000000895 00000 n 
+0000001021 00000 n 
+trailer
+<< /Size 8 /Root 1 0 R >>
+startxref
+1572
+%%EOF

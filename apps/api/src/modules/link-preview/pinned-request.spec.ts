@@ -21,7 +21,12 @@ describe('fetchPinned', () => {
   })
 
   const target = { address: '127.0.0.1', family: 4 as const }
-  const options = { timeoutMs: 1000, maxBytes: 1024, headers: { 'user-agent': 'test' } }
+  const options = { signal: new AbortController().signal, headers: { 'user-agent': 'test' } }
+  const collect = async (stream: NodeJS.ReadableStream) => {
+    const chunks: Buffer[] = []
+    for await (const chunk of stream) chunks.push(Buffer.from(chunk))
+    return Buffer.concat(chunks)
+  }
 
   it('connects to the given address and keeps the real hostname in the Host header', async () => {
     let host: string | undefined
@@ -38,7 +43,8 @@ describe('fetchPinned', () => {
       options,
     )
 
-    expect(page).toMatchObject({ status: 200, body: '<title>ok</title>' })
+    await expect(collect(page.body)).resolves.toEqual(Buffer.from('<title>ok</title>'))
+    expect(page.status).toBe(200)
     expect(page.headers['content-type']).toBe('text/html')
     expect(host).toBe(`unresolvable.invalid:${port}`)
   })
@@ -51,11 +57,12 @@ describe('fetchPinned', () => {
 
     const page = await fetchPinned(new URL(`http://site.invalid:${port}/`), target, options)
 
+    await collect(page.body)
     expect(page.status).toBe(302)
     expect(page.headers.location).toBe('http://10.0.0.1/')
   })
 
-  it('reads no more than the size cap', async () => {
+  it('streams the complete response body', async () => {
     handler = (_req, res) => {
       res.writeHead(200, { 'content-type': 'text/html' })
       res.end('a'.repeat(10_000))
@@ -63,7 +70,7 @@ describe('fetchPinned', () => {
 
     const page = await fetchPinned(new URL(`http://site.invalid:${port}/`), target, options)
 
-    expect(page.body.length).toBe(1024)
+    expect((await collect(page.body)).length).toBe(10_000)
   })
 
   it('accepts the large headers big sites send', async () => {
@@ -75,7 +82,8 @@ describe('fetchPinned', () => {
 
     const page = await fetchPinned(new URL(`http://site.invalid:${port}/`), target, options)
 
-    expect(page).toMatchObject({ status: 200, body: '<title>ok</title>' })
+    expect(page.status).toBe(200)
+    await expect(collect(page.body)).resolves.toEqual(Buffer.from('<title>ok</title>'))
   })
 
   it('still refuses headers past the cap', async () => {
@@ -97,15 +105,34 @@ describe('fetchPinned', () => {
 
     const page = await fetchPinned(new URL(`http://site.invalid:${port}/`), target, options)
 
-    expect(page.body).toBe('<title>zipped</title>')
+    await expect(collect(page.body)).resolves.toEqual(Buffer.from('<title>zipped</title>'))
   })
 
   it('gives up on a server that never answers', async () => {
     handler = () => undefined
 
-    await expect(
-      fetchPinned(new URL(`http://site.invalid:${port}/`), target, { ...options, timeoutMs: 200 }),
-    ).rejects.toThrow()
+    const controller = new AbortController()
+    const pending = fetchPinned(new URL(`http://site.invalid:${port}/`), target, {
+      ...options,
+      signal: controller.signal,
+    })
+    setTimeout(() => controller.abort(), 200)
+    await expect(pending).rejects.toMatchObject({ reason: 'timeout' })
+  })
+
+  it('times out a response body after headers arrive', async () => {
+    handler = (_req, res) => {
+      res.writeHead(200, { 'content-type': 'text/html' })
+      res.flushHeaders()
+    }
+
+    const controller = new AbortController()
+    const page = await fetchPinned(new URL(`http://site.invalid:${port}/`), target, {
+      ...options,
+      signal: controller.signal,
+    })
+    setTimeout(() => controller.abort(), 200)
+    await expect(collect(page.body)).rejects.toMatchObject({ reason: 'timeout' })
   })
 
   it.each([
@@ -123,14 +150,8 @@ describe('fetchPinned', () => {
       setTimeout(() => res.socket?.destroy(), 20)
     }
 
-    await expect(
-      // A cap above the body, so the cut-off is what ends it, not the size limit.
-      fetchPinned(new URL(`http://site.invalid:${port}/`), target, {
-        ...options,
-        maxBytes: 1_000_000,
-        timeoutMs: 2000,
-      }),
-    ).rejects.toThrow()
+    const page = await fetchPinned(new URL(`http://site.invalid:${port}/`), target, options)
+    await expect(collect(page.body)).rejects.toMatchObject({ reason: 'unreachable' })
   })
 
   it('fails and closes the connection when the compressed bytes are bad', async () => {
@@ -142,9 +163,8 @@ describe('fetchPinned', () => {
       res.write('this is not compressed')
     }
 
-    await expect(
-      fetchPinned(new URL(`http://site.invalid:${port}/`), target, { ...options, timeoutMs: 2000 }),
-    ).rejects.toThrow()
+    const page = await fetchPinned(new URL(`http://site.invalid:${port}/`), target, options)
+    await expect(collect(page.body)).rejects.toMatchObject({ reason: 'unreachable' })
     await new Promise((resolve) => setTimeout(resolve, 50))
     expect(closed).toBe(true)
   })
