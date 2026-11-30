@@ -1,3 +1,4 @@
+import { EXAM_LIMITS } from '@unishare/config'
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger'
 import { IsDateString, IsOptional, IsString, MaxLength, MinLength } from 'class-validator'
 
@@ -6,10 +7,10 @@ export class CreateExamDto {
   @IsString()
   courseId: string
 
-  @ApiProperty({ minLength: 2, maxLength: 100 })
+  @ApiProperty({ minLength: EXAM_LIMITS.titleMin, maxLength: EXAM_LIMITS.titleMax })
   @IsString()
-  @MinLength(2)
-  @MaxLength(100)
+  @MinLength(EXAM_LIMITS.titleMin)
+  @MaxLength(EXAM_LIMITS.titleMax)
   title: string
 
   @ApiProperty()
@@ -21,15 +22,15 @@ export class CreateExamDto {
   @IsDateString()
   endsAt?: string | null
 
-  @ApiPropertyOptional({ nullable: true, type: String, maxLength: 100 })
+  @ApiPropertyOptional({ nullable: true, type: String, maxLength: EXAM_LIMITS.roomMax })
   @IsOptional()
   @IsString()
-  @MaxLength(100)
+  @MaxLength(EXAM_LIMITS.roomMax)
   examRoom?: string | null
 
-  @ApiPropertyOptional({ nullable: true, type: String, maxLength: 1000 })
+  @ApiPropertyOptional({ nullable: true, type: String, maxLength: EXAM_LIMITS.notesMax })
   @IsOptional()
   @IsString()
-  @MaxLength(1000)
+  @MaxLength(EXAM_LIMITS.notesMax)
   notes?: string | null
 }

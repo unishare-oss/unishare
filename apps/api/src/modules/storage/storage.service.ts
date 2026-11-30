@@ -1,3 +1,4 @@
+import { UPLOAD_LIMITS } from '@unishare/config'
 import {
   AbortMultipartUploadCommand,
   CompleteMultipartUploadCommand,
@@ -69,11 +70,11 @@ const FILE_TYPE_CONFIG: Record<UploadType, { allowedMimeTypes: string[]; maxSize
       'image/heic',
       'image/heif',
     ],
-    maxSize: 50 * 1024 * 1024, // 50MB
+    maxSize: UPLOAD_LIMITS.documentBytes,
   },
   image: {
     allowedMimeTypes: ['image/jpeg', 'image/png', 'image/webp'],
-    maxSize: 10 * 1024 * 1024, // 10MB
+    maxSize: UPLOAD_LIMITS.imageBytes,
   },
   video: {
     allowedMimeTypes: [
@@ -84,13 +85,13 @@ const FILE_TYPE_CONFIG: Record<UploadType, { allowedMimeTypes: string[]; maxSize
       'video/x-msvideo',
       'video/x-matroska',
     ],
-    maxSize: 500 * 1024 * 1024, // 500MB
+    maxSize: UPLOAD_LIMITS.videoBytes,
   },
   // Client-side AES-GCM ciphertext (board images — see docs/board-e2e-encryption/planning.md).
   // The real image MIME type is meaningless once encrypted, so only one "type" is allowed.
   'encrypted-blob': {
     allowedMimeTypes: ['application/octet-stream'],
-    maxSize: 10 * 1024 * 1024, // 10MB — matches the plaintext `image` cap plus GCM/base64 overhead
+    maxSize: UPLOAD_LIMITS.encryptedBlobBytes,
   },
 }
 

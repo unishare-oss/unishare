@@ -1,11 +1,12 @@
+import { PROFILE_LIMITS } from '@unishare/config'
 import { ApiPropertyOptional } from '@nestjs/swagger'
 import { IsOptional, IsString, IsUrl, MaxLength } from 'class-validator'
 
 export class UpdateProfileDto {
-  @ApiPropertyOptional({ maxLength: 100 })
+  @ApiPropertyOptional({ maxLength: PROFILE_LIMITS.nameMax })
   @IsOptional()
   @IsString()
-  @MaxLength(100)
+  @MaxLength(PROFILE_LIMITS.nameMax)
   name?: string
 
   @ApiPropertyOptional({ maxLength: 500, format: 'uri' })
@@ -14,9 +15,9 @@ export class UpdateProfileDto {
   @MaxLength(500)
   image?: string
 
-  @ApiPropertyOptional({ maxLength: 300 })
+  @ApiPropertyOptional({ maxLength: PROFILE_LIMITS.bioMax })
   @IsOptional()
   @IsString()
-  @MaxLength(300)
+  @MaxLength(PROFILE_LIMITS.bioMax)
   bio?: string
 }
