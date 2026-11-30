@@ -12,6 +12,8 @@ export class AssistantMessageEntity {
   @ApiProperty({ enum: ['USER', 'MODEL'] }) role!: 'USER' | 'MODEL'
   @ApiProperty() content!: string
   @ApiProperty() createdAt!: Date
+  @ApiProperty({ type: [String], description: 'Controls this reply pointed at (point_at)' })
+  pointedAt!: string[]
 }
 
 export class AssistantStatusEntity {

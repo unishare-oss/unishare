@@ -114,13 +114,68 @@ describe('AssistantService', () => {
       expect(repo.deleteConversation).not.toHaveBeenCalled()
     })
 
+    it('says which controls each saved reply pointed at, so the drawer can point again', async () => {
+      repo.findConversation.mockResolvedValue(CONVERSATION)
+      repo.listMessages.mockResolvedValue([
+        {
+          id: 'm1',
+          role: 'USER',
+          content: 'Where is the calendar?',
+          parts: null,
+          createdAt: QUESTION_AT,
+        },
+        {
+          id: 'm2',
+          role: 'MODEL',
+          content: 'It is the Calendar link in the sidebar.',
+          parts: [
+            {
+              role: 'model',
+              parts: [{ functionCall: { name: 'point_at', args: { target: 'calendar' } } }],
+            },
+            { role: 'user', parts: [{ functionResponse: { name: 'point_at', response: {} } }] },
+            { role: 'model', parts: [{ text: 'It is the Calendar link in the sidebar.' }] },
+          ],
+          createdAt: QUESTION_AT,
+        },
+      ])
+
+      const messages = await service.getMessages('c1', STUDENT)
+
+      expect(messages).toEqual([
+        {
+          id: 'm1',
+          role: 'USER',
+          content: 'Where is the calendar?',
+          createdAt: QUESTION_AT,
+          pointedAt: [],
+        },
+        {
+          id: 'm2',
+          role: 'MODEL',
+          content: 'It is the Calendar link in the sidebar.',
+          createdAt: QUESTION_AT,
+          pointedAt: ['calendar'],
+        },
+      ])
+    })
+
+    it('renames without moving the chat up the list, which is for new messages', async () => {
+      const lastUsed = new Date('2026-11-29T10:00:00Z')
+      repo.findConversation.mockResolvedValue({ ...CONVERSATION, updatedAt: lastUsed })
+
+      await service.rename('c1', STUDENT, '  Exam prep ')
+
+      expect(repo.renameConversation).toHaveBeenCalledWith('c1', 'Exam prep', lastUsed)
+    })
+
     it('renames and deletes the owner’s conversation', async () => {
       repo.findConversation.mockResolvedValue(CONVERSATION)
 
       await service.rename('c1', STUDENT, '  Exam prep  ')
       await service.remove('c1', STUDENT)
 
-      expect(repo.renameConversation).toHaveBeenCalledWith('c1', 'Exam prep')
+      expect(repo.renameConversation.mock.calls[0].slice(0, 2)).toEqual(['c1', 'Exam prep'])
       expect(repo.deleteConversation).toHaveBeenCalledWith('c1')
     })
 

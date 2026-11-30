@@ -16,6 +16,12 @@ describe('assistantSystemPrompt', () => {
     expect(prompt).toContain('point_at')
   })
 
+  it('has Noto name the control but not where it sits, which differs between phone and computer', () => {
+    expect(prompt).toMatch(/never write .click here./i)
+    expect(prompt).toMatch(/name the control/i)
+    expect(prompt).toMatch(/don.t say where it is on the screen/i)
+  })
+
   it('names the student and their university', () => {
     expect(prompt).toContain('You are talking with Dev, a student at KMUTT.')
   })

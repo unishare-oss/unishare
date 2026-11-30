@@ -10,6 +10,7 @@ const CONVERSATION_FIELDS = {
   updatedAt: true,
 }
 const MESSAGE_FIELDS = { id: true, role: true, content: true, createdAt: true }
+const HISTORY_FIELDS = { ...MESSAGE_FIELDS, parts: true }
 
 @Injectable()
 export class AssistantRepository {
@@ -49,10 +50,14 @@ export class AssistantRepository {
     })
   }
 
-  renameConversation(id: string, title: string) {
+  /**
+   * Renames a conversation. `updatedAt` is passed back unchanged: the list is ordered by it, and a
+   * new name is not new activity.
+   */
+  renameConversation(id: string, title: string, updatedAt: Date) {
     return this.prisma.assistantConversation.update({
       where: { id },
-      data: { title },
+      data: { title, updatedAt },
       select: CONVERSATION_FIELDS,
     })
   }
@@ -65,7 +70,7 @@ export class AssistantRepository {
     return this.prisma.assistantMessage.findMany({
       where: { conversationId },
       orderBy: { createdAt: 'asc' },
-      select: MESSAGE_FIELDS,
+      select: HISTORY_FIELDS,
     })
   }
 

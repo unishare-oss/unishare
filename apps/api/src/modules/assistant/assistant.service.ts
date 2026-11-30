@@ -89,6 +89,18 @@ function fromFirstQuestion(history: Content[]): Content[] {
   return start === -1 ? [] : history.slice(start)
 }
 
+/** The controls a saved reply pointed at (US-44), read from its point_at calls. */
+function pointedAt(parts: unknown): string[] {
+  if (!Array.isArray(parts)) return []
+  return (parts as Content[]).flatMap((content) =>
+    (content.parts ?? []).flatMap((part) => {
+      const call = part.functionCall
+      const target = (call?.args as { target?: unknown } | undefined)?.target
+      return call?.name === 'point_at' && typeof target === 'string' ? [target] : []
+    }),
+  )
+}
+
 function startOfTodayUtc(now = new Date()) {
   return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()))
 }
@@ -228,8 +240,8 @@ export class AssistantService {
 
   async rename(id: string, user: AssistantUser, title: string) {
     this.assertStudent(user)
-    await this.ownConversation(id, user)
-    return this.repo.renameConversation(id, title.trim())
+    const conversation = await this.ownConversation(id, user)
+    return this.repo.renameConversation(id, title.trim(), conversation.updatedAt)
   }
 
   async remove(id: string, user: AssistantUser) {
@@ -241,7 +253,8 @@ export class AssistantService {
   async getMessages(id: string, user: AssistantUser) {
     this.assertStudent(user)
     await this.ownConversation(id, user)
-    return this.repo.listMessages(id)
+    const messages = await this.repo.listMessages(id)
+    return messages.map(({ parts, ...message }) => ({ ...message, pointedAt: pointedAt(parts) }))
   }
 
   /**
