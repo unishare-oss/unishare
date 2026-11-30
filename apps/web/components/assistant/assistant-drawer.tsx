@@ -1,10 +1,19 @@
 'use client'
 
-import { Fragment, useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useId, useRef, useState } from 'react'
 import { formatDistanceToNow } from 'date-fns'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import { AlertTriangle, ArrowUpRight, History, Pencil, Plus, Trash2, X } from 'lucide-react'
+import {
+  AlertTriangle,
+  ArrowUpRight,
+  FileText,
+  History,
+  Pencil,
+  Plus,
+  Trash2,
+  X,
+} from 'lucide-react'
 import { Noto } from '@/components/noto/noto'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { AiSuggestedPrompts } from '@/components/ai/ai-suggested-prompts'
@@ -59,28 +68,15 @@ function TurnFooter({
         const control = guideControl(target)
         return control ? [control] : []
       })
-  if (turn.steps.length === 0 && turn.sources.length === 0 && points.length === 0) return null
-  // The links are small text; on a phone an invisible area around each takes a 44px tap.
-  const link =
-    'relative text-ink underline decoration-line underline-offset-4 hover:decoration-ink max-md:after:absolute max-md:after:inset-x-0 max-md:after:-inset-y-3.5'
+  // Status lines are progress, like the post AI chat's thinking dots: once the answer is
+  // written they go, so the reply ends with its words, its actions and its sources.
+  const steps = streaming ? collapseSteps(turn.steps) : []
+  if (steps.length === 0 && turn.sources.length === 0 && points.length === 0) return null
   return (
-    <div className="grid gap-0.5 text-[13px] text-muted-foreground">
-      {collapseSteps(turn.steps).map(({ step, times }, i) => (
+    <div className="grid min-w-0 gap-0.5 text-[13px] text-muted-foreground">
+      {steps.map(({ step, times }, i) => (
         <p key={i}>{times > 1 ? `${step} ×${times}` : step}</p>
       ))}
-      {turn.sources.length > 0 && (
-        <p>
-          From{' '}
-          {turn.sources.map((source, i) => (
-            <span key={source.id}>
-              {i > 0 && ', '}
-              <Link href={`/posts/${source.id}`} className={link}>
-                {source.title}
-              </Link>
-            </span>
-          ))}
-        </p>
-      )}
       {points.length > 0 && (
         <div className="flex flex-wrap gap-2 pt-1">
           {points.map(({ target, label, href }) => {
@@ -115,6 +111,50 @@ function TurnFooter({
           })}
         </div>
       )}
+      {turn.sources.length > 0 && <SourcesConsulted sources={turn.sources} />}
+    </div>
+  )
+}
+
+/** One chip, then "+N more": the sources stay out of the way of the answer. */
+const SOURCES_SHOWN = 1
+
+/**
+ * The posts Noto's lookups returned for this reply, set apart from the answer under a line, as the
+ * post AI chat does with its citations. "Consulted", not "from": the answer may not use them all.
+ */
+function SourcesConsulted({ sources }: { sources: { id: string; title: string }[] }) {
+  const [all, setAll] = useState(false)
+  const labelId = useId()
+  const shown = all ? sources : sources.slice(0, SOURCES_SHOWN)
+  const chip =
+    'inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-md border border-line bg-surface px-2 py-1 text-xs transition-colors hover:bg-surface-2 focus-visible:ring-2 focus-visible:ring-sky/40 focus-visible:outline-none max-md:min-h-11'
+  return (
+    <div data-sources className="mt-2 grid min-w-0 gap-1.5 border-t border-line pt-2">
+      <p id={labelId} className="text-xs text-muted-foreground">
+        Sources consulted
+      </p>
+      <ul aria-labelledby={labelId} className="flex min-w-0 flex-wrap gap-1.5">
+        {shown.map((source) => (
+          <li key={source.id} className="min-w-0 max-w-full">
+            <Link href={`/posts/${source.id}`} className={cn(chip, 'text-ink')}>
+              <FileText aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+              <span className="truncate">{source.title}</span>
+            </Link>
+          </li>
+        ))}
+        {!all && sources.length > SOURCES_SHOWN && (
+          <li>
+            <button
+              type="button"
+              className={cn(chip, 'text-muted-foreground hover:text-ink')}
+              onClick={() => setAll(true)}
+            >
+              +{sources.length - SOURCES_SHOWN} more
+            </button>
+          </li>
+        )}
+      </ul>
     </div>
   )
 }

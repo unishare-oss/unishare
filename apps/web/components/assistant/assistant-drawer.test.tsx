@@ -92,9 +92,8 @@ describe('AssistantDrawer', () => {
     render(<AssistantDrawer />)
     open()
 
-    expect(screen.getByRole('link', { name: 'Week 1' }).className).toContain(
-      'max-md:after:-inset-y-3.5',
-    )
+    // Source chips reach 44px themselves on phones.
+    expect(screen.getByRole('link', { name: 'Week 1' }).className).toContain('max-md:min-h-11')
   })
 
   it('shows opening a control Noto pointed at as a button, not a text link', () => {
@@ -250,7 +249,7 @@ describe('AssistantDrawer', () => {
     })
   })
 
-  it('shows the reply with what Noto did and the notes it used', () => {
+  it('lists the notes Noto consulted under the answer, set apart from it, without its status lines', () => {
     mocks.assistant = assistant({
       messages: [
         { key: 'q1', role: 'user', content: 'Why?', steps: [], sources: [], points: [] },
@@ -268,8 +267,31 @@ describe('AssistantDrawer', () => {
     open()
 
     expect(screen.getByText('Convert it first.')).toBeTruthy()
-    expect(screen.getByText('Reading this note…')).toBeTruthy()
-    expect(screen.getByRole('link', { name: 'Week 1' }).getAttribute('href')).toBe('/posts/p1')
+    // Status lines are progress: once the answer is written they go.
+    expect(screen.queryByText('Reading this note…')).toBeNull()
+    const sources = screen.getByRole('list', { name: 'Sources consulted' })
+    expect(sources.closest('[data-sources]')?.className).toContain('border-t')
+    expect(screen.getByText('Sources consulted')).toBeTruthy()
+    expect(within(sources).getByRole('link', { name: 'Week 1' }).getAttribute('href')).toBe(
+      '/posts/p1',
+    )
+  })
+
+  it('shows one source and the rest behind a "+N more" button', () => {
+    const sources = ['A', 'B', 'C', 'D', 'E'].map((t, i) => ({ id: `p${i}`, title: `Note ${t}` }))
+    mocks.assistant = assistant({
+      messages: [
+        { key: 'a1', role: 'assistant', content: 'Here you go.', steps: [], sources, points: [] },
+      ],
+    })
+    render(<AssistantDrawer />)
+    open()
+
+    const list = screen.getByRole('list', { name: 'Sources consulted' })
+    expect(within(list).getAllByRole('link')).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: '+4 more' }))
+    expect(within(list).getAllByRole('link')).toHaveLength(5)
+    expect(screen.queryByRole('button', { name: '+4 more' })).toBeNull()
   })
 
   it('draws no empty bubble for a saved reply that has nothing to show', () => {
