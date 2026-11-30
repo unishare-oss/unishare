@@ -17,6 +17,8 @@ const mocks = vi.hoisted(() => ({
   cancel: vi.fn(),
   remove: vi.fn(),
   rename: vi.fn(),
+  statusHook: vi.fn(),
+  listHook: vi.fn(),
 }))
 
 vi.mock('@/src/lib/api/assistant-stream', () => ({
@@ -31,10 +33,16 @@ vi.mock('@/src/lib/api/assistant-stream', () => ({
 vi.mock('@/src/lib/api/generated/assistant/assistant', () => ({
   getAssistantControllerStatusQueryKey: () => ['/api/assistant/status'],
   getAssistantControllerListConversationsQueryKey: () => ['/api/assistant/conversations'],
-  useAssistantControllerStatus: () => ({ data: { data: { enabled: true, remainingToday: 42 } } }),
-  useAssistantControllerListConversations: () => ({
-    data: { data: [{ id: 'c9', title: 'Older chat', updatedAt: '2026-11-29T10:00:00Z' }] },
-  }),
+  useAssistantControllerStatus: (options: unknown) => {
+    mocks.statusHook(options)
+    return { data: { data: { enabled: true, remainingToday: 42 } } }
+  },
+  useAssistantControllerListConversations: (options: unknown) => {
+    mocks.listHook(options)
+    return {
+      data: { data: [{ id: 'c9', title: 'Older chat', updatedAt: '2026-11-29T10:00:00Z' }] },
+    }
+  },
   assistantControllerCreateConversation: mocks.create,
   assistantControllerGetMessages: mocks.getMessages,
   assistantControllerListActions: mocks.listActions,
@@ -53,7 +61,7 @@ vi.stubGlobal('localStorage', {
   clear: () => store.clear(),
 })
 
-function setup() {
+function setup(active = true) {
   const client = new QueryClient()
   // StrictMode, as in the app: React runs state updaters twice there, which must not matter.
   const wrapper = ({ children }: { children: ReactNode }) => (
@@ -61,7 +69,7 @@ function setup() {
       <QueryClientProvider client={client}>{children}</QueryClientProvider>
     </StrictMode>
   )
-  return renderHook(() => useAssistant(), { wrapper })
+  return renderHook(() => useAssistant({ active }), { wrapper })
 }
 
 describe('useAssistant', () => {
@@ -208,6 +216,42 @@ describe('useAssistant', () => {
       expect.objectContaining({ role: 'assistant', content: 'Hello!' }),
     ])
     expect(result.current.pendingActions).toEqual([{ id: 'a1', summary: 'Save Week 1' }])
+  })
+
+  it('asks the server for nothing until the drawer is first opened', () => {
+    localStorage.setItem('assistant:conversation', 'c9')
+
+    setup(false)
+
+    expect(mocks.statusHook).toHaveBeenCalledWith({ query: { enabled: false } })
+    expect(mocks.listHook).toHaveBeenCalledWith({ query: { enabled: false } })
+    expect(mocks.getMessages).not.toHaveBeenCalled()
+  })
+
+  it('still works when the browser blocks site storage', () => {
+    const blocked = () => {
+      throw new DOMException('The operation is insecure.', 'SecurityError')
+    }
+    const real = { ...localStorage }
+    vi.stubGlobal('localStorage', { getItem: blocked, setItem: blocked, removeItem: blocked })
+    try {
+      const { result } = setup()
+      expect(result.current.conversationId).toBeNull()
+      act(() => result.current.newChat())
+    } finally {
+      vi.stubGlobal('localStorage', real)
+    }
+  })
+
+  it('says so when a rename is refused', async () => {
+    mocks.rename.mockRejectedValue(
+      new ApiError('title must be shorter than or equal to 80 characters', 400),
+    )
+    const { result } = setup()
+
+    await act(() => result.current.renameConversation('c9', 'x'.repeat(100)))
+
+    expect(result.current.error).toBe('Couldn’t rename that chat. Try a shorter name.')
   })
 
   it('comes back to the last conversation after a reload', async () => {

@@ -49,21 +49,34 @@ interface ConversationSummary {
   updatedAt: string
 }
 
-const readStored = () => (typeof window === 'undefined' ? null : localStorage.getItem(STORAGE_KEY))
+// Storage can throw (blocked site data, some private windows). Noto then just forgets the
+// conversation between visits.
+function readStored() {
+  try {
+    return typeof window === 'undefined' ? null : localStorage.getItem(STORAGE_KEY)
+  } catch {
+    return null
+  }
+}
 
 function remember(id: string | null) {
-  if (id) localStorage.setItem(STORAGE_KEY, id)
-  else localStorage.removeItem(STORAGE_KEY)
+  try {
+    if (id) localStorage.setItem(STORAGE_KEY, id)
+    else localStorage.removeItem(STORAGE_KEY)
+  } catch {
+    // Nothing to do: see readStored.
+  }
 }
 
 /**
  * Everything the Noto drawer needs: the saved conversations, the open one, a streamed reply, and
  * actions that wait for the student's OK before they run.
  */
-export function useAssistant() {
+export function useAssistant({ active }: { active: boolean }) {
   const queryClient = useQueryClient()
-  const status = useAssistantControllerStatus()
-  const list = useAssistantControllerListConversations()
+  // The drawer is on every page, so nothing is fetched until the student first opens it.
+  const status = useAssistantControllerStatus({ query: { enabled: active } })
+  const list = useAssistantControllerListConversations({ query: { enabled: active } })
 
   // Reopens the conversation the student had open last time. The drawer only mounts in the
   // browser, after the page has loaded, so reading storage here cannot cause a hydration mismatch.
@@ -129,10 +142,14 @@ export function useAssistant() {
   )
 
   // Load the reopened conversation once, on mount.
+  // Load the reopened conversation once, the first time the drawer opens.
   const restored = useRef(conversationId)
   useEffect(() => {
-    if (restored.current) void load(restored.current)
-  }, [load])
+    if (!active || !restored.current) return
+    const id = restored.current
+    restored.current = null
+    void load(id)
+  }, [active, load])
 
   useEffect(() => () => abortRef.current?.abort(), [])
 
@@ -255,8 +272,12 @@ export function useAssistant() {
     async (id: string, title: string) => {
       const trimmed = title.trim()
       if (!trimmed) return
-      await assistantControllerRename(id, { title: trimmed })
-      refresh()
+      try {
+        await assistantControllerRename(id, { title: trimmed })
+        refresh()
+      } catch {
+        setError('Couldn’t rename that chat. Try a shorter name.')
+      }
     },
     [refresh],
   )

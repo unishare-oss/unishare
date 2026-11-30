@@ -5,11 +5,17 @@ import { AssistantDrawer } from './assistant-drawer'
 const mocks = vi.hoisted(() => ({
   pathname: '/feed',
   assistant: {} as Record<string, unknown>,
+  active: false,
 }))
 
 vi.mock('next/navigation', () => ({ usePathname: () => mocks.pathname }))
 vi.mock('@/components/noto/noto', () => ({ Noto: () => <span data-testid="noto" /> }))
-vi.mock('@/hooks/use-assistant', () => ({ useAssistant: () => mocks.assistant }))
+vi.mock('@/hooks/use-assistant', () => ({
+  useAssistant: (options: { active: boolean }) => {
+    mocks.active = options.active
+    return mocks.assistant
+  },
+}))
 
 function assistant(overrides: Record<string, unknown> = {}) {
   return {
@@ -60,6 +66,17 @@ describe('AssistantDrawer', () => {
 
     fireEvent.keyDown(window, { key: 'Escape' })
     expect(screen.queryByRole('complementary', { name: 'Noto' })).toBeNull()
+  })
+
+  it('only starts talking to the server once the drawer is opened', () => {
+    render(<AssistantDrawer />)
+    expect(mocks.active).toBe(false)
+
+    open()
+    expect(mocks.active).toBe(true)
+
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(mocks.active).toBe(true)
   })
 
   it('toggles with Ctrl+J', () => {
@@ -208,6 +225,7 @@ describe('AssistantDrawer', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Rename Recursion help' }))
     const box = screen.getByRole('textbox', { name: 'Chat name' })
+    expect(box.getAttribute('maxlength')).toBe('80')
     fireEvent.change(box, { target: { value: 'Recursion basics' } })
     fireEvent.keyDown(box, { key: 'Enter' })
 

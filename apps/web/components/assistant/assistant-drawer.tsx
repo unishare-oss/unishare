@@ -92,7 +92,7 @@ function PastChats({ assistant, onPicked }: { assistant: Assistant; onPicked: ()
               autoFocus
               aria-label="Chat name"
               value={name}
-              maxLength={120}
+              maxLength={80}
               onChange={(e) => setName(e.target.value)}
               onBlur={() => setEditing(null)}
               onKeyDown={(e) => {
@@ -330,10 +330,13 @@ function NotoButton({ onOpen, pending }: { onOpen: () => void; pending: number }
  * and a drawer from the right edge (full screen on phones). It knows the page it was opened on.
  */
 export function AssistantDrawer() {
-  const assistant = useAssistant()
+  const [open, setOpen] = useState(false)
+  // Stays true once opened, so closing the drawer keeps the conversation loaded.
+  const [opened, setOpened] = useState(false)
+  if (open && !opened) setOpened(true)
+  const assistant = useAssistant({ active: open || opened })
   const pathname = usePathname()
   const context = pageContextFor(pathname)
-  const [open, setOpen] = useState(false)
   const [showHistory, setShowHistory] = useState(false)
   // The student can leave the page out; that holds until they move to another page.
   const [pageLeftOutOn, setPageLeftOutOn] = useState<string | null>(null)
