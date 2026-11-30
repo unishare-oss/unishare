@@ -7,6 +7,7 @@ import type {
   ReadingParagraphEntity,
   ReadingTextRunEntity,
 } from '@/src/lib/api/generated/unishareAPI.schemas'
+import { ReadingFigure, ReadingFigureGroup } from './reading-figure'
 import { readingTypographyClassName } from './reading-paper'
 
 type TextBlock = ReadingHeadingEntity | ReadingParagraphEntity | ReadingListBlockEntity
@@ -40,7 +41,17 @@ function ReadingBlock({ block }: { block: TextBlock }) {
   }
 }
 
-export function ReadingView({ postId, fileId }: { postId: string; fileId: string }) {
+export function ReadingView({
+  postId,
+  fileId,
+  loadOriginal,
+  onOpenOriginal,
+}: {
+  postId: string
+  fileId: string
+  loadOriginal: (fileId: string, signal: AbortSignal) => Promise<string>
+  onOpenOriginal: (page: number) => void
+}) {
   const {
     data: doc,
     isPending,
@@ -65,17 +76,25 @@ export function ReadingView({ postId, fileId }: { postId: string; fileId: string
     )
   }
 
-  const blocks = doc.blocks.filter((block) => block.type !== 'figure' && block.type !== 'image')
+  const blocks = doc.blocks.filter((block) => block.type !== 'image')
   return (
-    <div className={`grid max-w-[66ch] gap-[18px] wrap-anywhere ${readingTypographyClassName}`}>
-      {blocks.map((block, index) => (
-        <Fragment key={index}>
-          {blocks[index - 1]?.page !== block.page && (
-            <p className="font-mono text-[11px] leading-normal text-text-muted">p. {block.page}</p>
-          )}
-          <ReadingBlock block={block} />
-        </Fragment>
-      ))}
-    </div>
+    <ReadingFigureGroup fileId={fileId} loadOriginal={loadOriginal} onOpenOriginal={onOpenOriginal}>
+      <div className={`grid max-w-[66ch] gap-[18px] wrap-anywhere ${readingTypographyClassName}`}>
+        {blocks.map((block, index) => (
+          <Fragment key={index}>
+            {blocks[index - 1]?.page !== block.page && (
+              <p className="font-mono text-[11px] leading-normal text-text-muted">
+                p. {block.page}
+              </p>
+            )}
+            {block.type === 'figure' ? (
+              <ReadingFigure key={[block.page, ...block.box].join(':')} block={block} />
+            ) : (
+              <ReadingBlock block={block} />
+            )}
+          </Fragment>
+        ))}
+      </div>
+    </ReadingFigureGroup>
   )
 }

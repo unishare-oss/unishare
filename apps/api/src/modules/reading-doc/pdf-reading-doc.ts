@@ -2,13 +2,15 @@ import { Logger } from '@nestjs/common'
 import type {
   PDFDocumentLoadingTask,
   PDFPageProxy,
+  PDFOperatorList,
   TextItem,
 } from 'pdfjs-dist/types/src/display/api'
 import { stripUnstorableChars } from '@/common/utils/strip-unstorable-chars'
+import { readFigures } from './pdf-reading-figures'
 import type { ReadingBlock, ReadingBuildResult } from './reading-doc.types'
 
 // Rebuild persisted documents when the block-building rules change.
-export const READING_DOC_VERSION = 4
+export const READING_DOC_VERSION = 6
 // Reject long documents before reading their pages.
 const MAX_PAGES = 300
 // Consider the top and bottom tenth of each page for repeated running text.
@@ -63,8 +65,9 @@ const MIN_SCATTERED_X_JUMPS = 3
 const MIN_TABLE_COLUMNS = 2
 // Allow slight horizontal drift when matching cells across rows.
 const TABLE_COLUMN_TOLERANCE_PT = 4
-// Operator lists resolve font objects; the text builder never needs image pixels.
+// The operator list supplies vector geometry and fonts without decoding image pixels.
 const MAX_OPERATOR_LIST_IMAGE_PIXELS = 0
+const FIGURE_PAGE_BUDGET_MS = 500
 // Nimbus Roman No9 L uses the Medium (-Medi) face for bold in some TeX PDFs.
 const BOLD_FONT_NAME = /bold|black|heavy|[-_]bd(?:mt)?$|(?:^|[+_-])cmbx|nimbusrom[^+]*-medi/i
 const LIST_START = /^(?:(\d+[.)])|[•◦▪●‣–-])\s+(.+)$/
@@ -73,11 +76,14 @@ const logger = new Logger(buildPdfReadingDoc.name)
 type Line = {
   text: string
   x: number
+  right: number
   y: number
   size: number
   boldCharacters: number
   margin?: 'top' | 'bottom'
 }
+
+type Figure = Extract<ReadingBlock, { type: 'figure' }>
 
 type FontMetadata = { name?: string; bold?: boolean; black?: boolean }
 
@@ -86,6 +92,7 @@ export async function buildPdfReadingDoc(buffer: Buffer): Promise<ReadingBuildRe
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const pdfjs = require('pdfjs-dist/legacy/build/pdf.mjs') as {
     AnnotationMode: { DISABLE: number }
+    OPS: typeof import('pdfjs-dist').OPS
     getDocument(options: { data: Uint8Array; maxImageSize: number }): PDFDocumentLoadingTask
   }
   const loading = pdfjs.getDocument({
@@ -96,42 +103,43 @@ export async function buildPdfReadingDoc(buffer: Buffer): Promise<ReadingBuildRe
     const document = await loading.promise
     if (document.numPages > MAX_PAGES) return { status: 'TOO_LONG' }
 
-    const pages: Line[][] = []
-    const boldFonts = new Map<string, boolean>()
-    let loggedFontFallback = false
-    const reportFontFallback = () => {
-      if (loggedFontFallback) return
-      loggedFontFallback = true
-      logger.debug(
-        'Could not load a PDF operator list for font metadata. Falling back to font names.',
-      )
-    }
+    const pages: { lines: Line[]; figures: Figure[] }[] = []
+    let hasText = false
+    let loggedFigureFallback = false
     for (let number = 1; number <= document.numPages; number++) {
       const page = await document.getPage(number)
       try {
         const content = await page.getTextContent()
-        const items = content.items.filter(
-          (item): item is TextItem => 'str' in item && isHorizontal(item),
-        )
-        await resolveBoldFonts(
-          page,
-          items,
-          boldFonts,
-          pdfjs.AnnotationMode.DISABLE,
-          reportFontFallback,
-        )
-        pages.push(withoutScatteredLabels(readLines(items, page.view, boldFonts)))
+        const text = content.items.filter((item): item is TextItem => 'str' in item)
+        const items = text.filter(isHorizontal)
+        const deadline = performance.now() + FIGURE_PAGE_BUDGET_MS
+        const operators = await readPageOperators(page, pdfjs.AnnotationMode.DISABLE)
+        if (!operators && !loggedFigureFallback) {
+          loggedFigureFallback = true
+          logger.debug('Could not load a PDF operator list for figures. Keeping the page text.')
+        }
+        const boldFonts = resolveBoldFonts(page, items)
+        const lines = readLines(items, page.view, boldFonts)
+        hasText ||= lines.length > 0
+        pages.push({
+          lines: withoutScatteredLabels(lines),
+          figures: readFigures(operators, pdfjs.OPS, page.view, number, lines, text, deadline),
+        })
       } finally {
         page.cleanup()
       }
     }
 
-    const repeatedMargins = findRepeatedMargins(pages)
-    const bodyPages = pages.map((lines) =>
+    if (!hasText) return { status: 'SCANNED' }
+
+    const repeatedMargins = findRepeatedMargins(pages.map(({ lines }) => lines))
+    const bodyPages = pages.map(({ lines }) =>
       lines.filter((line) => !repeatedMargins.has(marginKey(line))),
     )
     const levels = detectHeadings(bodyPages)
-    const blocks = bodyPages.flatMap((lines, index) => groupBlocks(lines, index + 1, levels))
+    const blocks = bodyPages.flatMap((lines, index) =>
+      groupBlocks(lines, pages[index].figures, index + 1, levels),
+    )
     if (blocks.length === 0) return { status: 'SCANNED' }
     return { status: 'READY', doc: { version: READING_DOC_VERSION, source: 'pdf', blocks } }
   } finally {
@@ -144,29 +152,36 @@ function isHorizontal(item: TextItem): boolean {
   return a > 0 && d > 0 && Math.abs(b) <= a * HORIZONTAL_ROTATION_TOLERANCE
 }
 
-async function resolveBoldFonts(
+async function readPageOperators(
   page: PDFPageProxy,
-  items: TextItem[],
-  cache: Map<string, boolean>,
   annotationMode: number,
-  reportFontFallback: () => void,
-): Promise<void> {
-  const uncached = new Set(
-    items
-      .filter((item) => item.str.trim() && !cache.has(item.fontName))
-      .map((item) => item.fontName),
-  )
-  if ([...uncached].some((name) => !page.commonObjs.has(name))) {
-    // Text extraction alone does not populate commonObjs. Keep the text if metadata fails.
-    await page.getOperatorList({ annotationMode }).catch(reportFontFallback)
+): Promise<PDFOperatorList | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race([
+      page.getOperatorList({ annotationMode }),
+      new Promise<undefined>((resolve) => {
+        timer = setTimeout(() => resolve(undefined), FIGURE_PAGE_BUDGET_MS)
+      }),
+    ])
+  } catch {
+    return undefined
+  } finally {
+    clearTimeout(timer)
   }
-  for (const name of uncached) {
-    const font = page.commonObjs.has(name)
-      ? (page.commonObjs.get(name) as FontMetadata | null)
+}
+
+function resolveBoldFonts(page: PDFPageProxy, items: TextItem[]): Map<string, boolean> {
+  const boldFonts = new Map<string, boolean>()
+  for (const { str, fontName } of items) {
+    if (!str.trim() || boldFonts.has(fontName)) continue
+    const font = page.commonObjs.has(fontName)
+      ? (page.commonObjs.get(fontName) as FontMetadata | null)
       : null
-    const bold = font?.bold || font?.black || BOLD_FONT_NAME.test(font?.name ?? name)
-    cache.set(name, bold)
+    const bold = font?.bold || font?.black || BOLD_FONT_NAME.test(font?.name ?? fontName)
+    boldFonts.set(fontName, bold)
   }
+  return boldFonts
 }
 
 function readLines(items: TextItem[], view: number[], boldFonts: Map<string, boolean>): Line[] {
@@ -194,7 +209,7 @@ function readLines(items: TextItem[], view: number[], boldFonts: Map<string, boo
       ) {
         const margin =
           top - y < marginHeight ? 'top' : y - bottom < marginHeight ? 'bottom' : undefined
-        line = { text: '', x, y, size, margin, boldCharacters: 0 }
+        line = { text: '', x, right: x, y, size, margin, boldCharacters: 0 }
         lines.push(line)
       } else if (
         x - right > size * WORD_GAP_RATIO &&
@@ -207,6 +222,7 @@ function readLines(items: TextItem[], view: number[], boldFonts: Map<string, boo
       if (boldFonts.get(item.fontName)) line.boldCharacters += trimmed.length
       line.size = Math.max(line.size, size)
       right = x + item.width
+      line.right = Math.max(line.right, right)
       ended = false
     } else if (line && !ended && text) {
       line.text += ' '
@@ -376,10 +392,25 @@ function detectHeadings(pages: Line[][]): Map<Line, HeadingLevel> {
   )
 }
 
-function groupBlocks(lines: Line[], page: number, levels: Map<Line, HeadingLevel>): ReadingBlock[] {
+function groupBlocks(
+  lines: Line[],
+  figures: Figure[],
+  page: number,
+  levels: Map<Line, HeadingLevel>,
+): ReadingBlock[] {
   const blocks: ReadingBlock[] = []
   let previous: Line | undefined
-  for (const line of lines) {
+  const entries = [...lines, ...figures].sort((a, b) => {
+    const top = (entry: Line | Figure) => ('box' in entry ? entry.box[1] + entry.box[3] : entry.y)
+    const left = (entry: Line | Figure) => ('box' in entry ? entry.box[0] : entry.x)
+    return top(b) - top(a) || left(a) - left(b)
+  })
+  for (const line of entries) {
+    if ('box' in line) {
+      blocks.push(line)
+      previous = undefined
+      continue
+    }
     const last = blocks[blocks.length - 1]
     const close =
       previous && previous.y - line.y <= Math.max(previous.size, line.size) * PARAGRAPH_GAP_RATIO

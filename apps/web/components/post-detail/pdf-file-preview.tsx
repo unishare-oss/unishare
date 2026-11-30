@@ -1,4 +1,5 @@
 import { useEffect, useId, useState, useSyncExternalStore } from 'react'
+import { PdfEngineProvider } from '@/components/shared/pdf-viewer/pdf-engine-provider'
 import { PdfViewer } from '@/components/shared/pdf-viewer/pdf-viewer'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useUIStore } from '@/lib/store'
@@ -24,7 +25,8 @@ function subscribeToHydration(onChange: () => void) {
 function OriginalPdf({
   fileId,
   loadOriginal,
-}: Pick<PdfFilePreviewProps, 'fileId' | 'loadOriginal'>) {
+  initialPage,
+}: Pick<PdfFilePreviewProps, 'fileId' | 'loadOriginal'> & { initialPage?: number }) {
   const [url, setUrl] = useState<string>()
   const [failed, setFailed] = useState(false)
 
@@ -45,7 +47,7 @@ function OriginalPdf({
   return (
     <div className="bg-card-dark rounded-lg overflow-hidden border border-border">
       {url ? (
-        <PdfViewer key={url} url={url} storageKey={fileId} />
+        <PdfViewer key={url} url={url} storageKey={fileId} initialPage={initialPage} />
       ) : failed ? (
         <p role="alert" className="p-4 text-sm text-text-muted">
           Couldn’t load the original PDF.
@@ -59,12 +61,15 @@ function OriginalPdf({
   )
 }
 
-export function PdfFilePreview({
-  postId,
-  fileId,
-  readingStatus,
-  loadOriginal,
-}: PdfFilePreviewProps) {
+export function PdfFilePreview(props: PdfFilePreviewProps) {
+  return (
+    <PdfEngineProvider>
+      <PdfPreviewTabs {...props} />
+    </PdfEngineProvider>
+  )
+}
+
+function PdfPreviewTabs({ postId, fileId, readingStatus, loadOriginal }: PdfFilePreviewProps) {
   const hydrated = useSyncExternalStore(
     subscribeToHydration,
     useUIStore.persist.hasHydrated,
@@ -73,6 +78,7 @@ export function PdfFilePreview({
   const preference = useUIStore((state) => state.documentView)
   const setDocumentView = useUIStore((state) => state.setDocumentView)
   const messageId = useId()
+  const [originalPage, setOriginalPage] = useState<number>()
 
   const ready = readingStatus === ReadingStatus.READY
   const unavailableMessage =
@@ -81,7 +87,9 @@ export function PdfFilePreview({
       : readingStatus === ReadingStatus.TOO_LONG
         ? 'Too long for Reading view'
         : undefined
-  const original = <OriginalPdf fileId={fileId} loadOriginal={loadOriginal} />
+  const original = (
+    <OriginalPdf fileId={fileId} loadOriginal={loadOriginal} initialPage={originalPage} />
+  )
   if (!ready && !unavailableMessage) return original
 
   const view = ready && hydrated && preference === 'reading' ? 'reading' : 'original'
@@ -92,6 +100,7 @@ export function PdfFilePreview({
       activationMode="manual"
       onValueChange={(value) => {
         if (ready && hydrated && (value === 'reading' || value === 'original')) {
+          setOriginalPage(undefined)
           setDocumentView(value)
         }
       }}
@@ -113,7 +122,17 @@ export function PdfFilePreview({
         )}
       </div>
       <TabsContent value="reading" className="min-w-0">
-        {view === 'reading' && <ReadingView postId={postId} fileId={fileId} />}
+        {view === 'reading' && (
+          <ReadingView
+            postId={postId}
+            fileId={fileId}
+            loadOriginal={loadOriginal}
+            onOpenOriginal={(page) => {
+              setOriginalPage(page)
+              setDocumentView('original')
+            }}
+          />
+        )}
       </TabsContent>
       <TabsContent value="original" className="min-w-0">
         {view === 'original' && original}
