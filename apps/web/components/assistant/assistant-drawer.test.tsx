@@ -294,6 +294,37 @@ describe('AssistantDrawer', () => {
     expect(screen.getByText('Preparing to save…')).toBeTruthy()
   })
 
+  it('lists the web pages an answer used, opening outside Unishare, with Google’s suggestions', () => {
+    mocks.assistant = assistant({
+      messages: [
+        {
+          key: 'a1',
+          role: 'assistant',
+          content: 'Python 3.14 is the latest.',
+          steps: [],
+          sources: [],
+          points: [],
+          webSources: [{ uri: 'https://python.org/downloads', title: 'python.org' }],
+          searchSuggestions:
+            '<div class="chip"><a href="https://www.google.com/search?q=python">latest python version</a></div>',
+        },
+      ],
+    })
+    render(<AssistantDrawer />)
+    open()
+
+    const link = screen.getByRole('link', { name: 'python.org' })
+    expect(link.getAttribute('href')).toBe('https://python.org/downloads')
+    expect(link.getAttribute('target')).toBe('_blank')
+    expect(link.getAttribute('rel')).toContain('noopener')
+    const host = screen.getByTestId('search-suggestions')
+    expect(host.shadowRoot?.innerHTML).toContain('latest python version')
+    const chip = host.shadowRoot!.querySelector('a')!
+    expect(chip.getAttribute('target')).toBe('_blank')
+    expect(chip.getAttribute('rel')).toContain('noopener')
+    expect(screen.getByText(/From the web:/)).toBeTruthy()
+  })
+
   it('asks before an action runs and passes on the answer', () => {
     mocks.assistant = assistant({
       pendingActions: [{ id: 'a1', summary: 'Save Week 1 to your saved posts' }],

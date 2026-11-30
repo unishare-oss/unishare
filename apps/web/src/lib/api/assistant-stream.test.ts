@@ -68,6 +68,8 @@ describe('streamAssistantMessage', () => {
       frame({ type: 'text', delta: 'Hel' }) + frame({ type: 'text', delta: 'lo' }),
       frame({ type: 'sources', posts: [{ id: 'p1', title: 'Week 1' }] }),
       frame({ type: 'action', id: 'a1', summary: 'Save Week 1' }),
+      frame({ type: 'web_sources', sources: [{ uri: 'https://a.example', title: 'A' }] }),
+      frame({ type: 'search_suggestions', html: '<div/>' }),
       frame({ type: 'done', messageId: 'm1' }),
     ])
 
@@ -77,6 +79,8 @@ describe('streamAssistantMessage', () => {
       { type: 'text', delta: 'lo' },
       { type: 'sources', posts: [{ id: 'p1', title: 'Week 1' }] },
       { type: 'action', id: 'a1', summary: 'Save Week 1' },
+      { type: 'web_sources', sources: [{ uri: 'https://a.example', title: 'A' }] },
+      { type: 'search_suggestions', html: '<div/>' },
       { type: 'done', messageId: 'm1' },
     ])
   })

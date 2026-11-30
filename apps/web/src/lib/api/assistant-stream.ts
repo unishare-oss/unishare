@@ -14,6 +14,8 @@ export type AssistantStreamEvent =
   | { type: 'sources'; posts: { id: string; title: string }[] }
   | { type: 'action'; id: string; summary: string }
   | { type: 'point'; target: string }
+  | { type: 'web_sources'; sources: { uri: string; title: string }[] }
+  | { type: 'search_suggestions'; html: string }
   | { type: 'done'; messageId: string }
 
 type WireEvent = AssistantStreamEvent | { type: 'error'; status: number; message: string }
