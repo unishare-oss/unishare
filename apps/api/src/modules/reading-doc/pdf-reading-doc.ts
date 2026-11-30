@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common'
 import type {
   PDFDocumentLoadingTask,
   PDFPageProxy,
@@ -7,7 +8,7 @@ import { stripUnstorableChars } from '@/common/utils/strip-unstorable-chars'
 import type { ReadingBlock, ReadingBuildResult } from './reading-doc.types'
 
 // Rebuild persisted documents when the block-building rules change.
-export const READING_DOC_VERSION = 3
+export const READING_DOC_VERSION = 4
 // Reject long documents before reading their pages.
 const MAX_PAGES = 300
 // Consider the top and bottom tenth of each page for repeated running text.
@@ -58,10 +59,16 @@ const MIN_SCATTERED_X_JUMP_PT = 64
 const MIN_SCATTERED_LABEL_LINES = 5
 // Require several horizontal jumps so a short heading and one offset line are kept.
 const MIN_SCATTERED_X_JUMPS = 3
+// Require multiple aligned columns to preserve a short-text table.
+const MIN_TABLE_COLUMNS = 2
+// Allow slight horizontal drift when matching cells across rows.
+const TABLE_COLUMN_TOLERANCE_PT = 4
 // Operator lists resolve font objects; the text builder never needs image pixels.
 const MAX_OPERATOR_LIST_IMAGE_PIXELS = 0
+// Nimbus Roman No9 L uses the Medium (-Medi) face for bold in some TeX PDFs.
 const BOLD_FONT_NAME = /bold|black|heavy|[-_]bd(?:mt)?$|(?:^|[+_-])cmbx|nimbusrom[^+]*-medi/i
 const LIST_START = /^(?:(\d+[.)])|[•◦▪●‣–-])\s+(.+)$/
+const logger = new Logger(buildPdfReadingDoc.name)
 
 type Line = {
   text: string
@@ -91,6 +98,14 @@ export async function buildPdfReadingDoc(buffer: Buffer): Promise<ReadingBuildRe
 
     const pages: Line[][] = []
     const boldFonts = new Map<string, boolean>()
+    let loggedFontFallback = false
+    const reportFontFallback = () => {
+      if (loggedFontFallback) return
+      loggedFontFallback = true
+      logger.debug(
+        'Could not load a PDF operator list for font metadata. Falling back to font names.',
+      )
+    }
     for (let number = 1; number <= document.numPages; number++) {
       const page = await document.getPage(number)
       try {
@@ -98,7 +113,13 @@ export async function buildPdfReadingDoc(buffer: Buffer): Promise<ReadingBuildRe
         const items = content.items.filter(
           (item): item is TextItem => 'str' in item && isHorizontal(item),
         )
-        await resolveBoldFonts(page, items, boldFonts, pdfjs.AnnotationMode.DISABLE)
+        await resolveBoldFonts(
+          page,
+          items,
+          boldFonts,
+          pdfjs.AnnotationMode.DISABLE,
+          reportFontFallback,
+        )
         pages.push(withoutScatteredLabels(readLines(items, page.view, boldFonts)))
       } finally {
         page.cleanup()
@@ -128,6 +149,7 @@ async function resolveBoldFonts(
   items: TextItem[],
   cache: Map<string, boolean>,
   annotationMode: number,
+  reportFontFallback: () => void,
 ): Promise<void> {
   const uncached = new Set(
     items
@@ -136,7 +158,7 @@ async function resolveBoldFonts(
   )
   if ([...uncached].some((name) => !page.commonObjs.has(name))) {
     // Text extraction alone does not populate commonObjs. Keep the text if metadata fails.
-    await page.getOperatorList({ annotationMode }).catch(() => undefined)
+    await page.getOperatorList({ annotationMode }).catch(reportFontFallback)
   }
   for (const name of uncached) {
     const font = page.commonObjs.has(name)
@@ -195,12 +217,37 @@ function readLines(items: TextItem[], view: number[], boldFonts: Map<string, boo
   return lines.sort((a, b) => b.y - a.y || a.x - b.x)
 }
 
+function hasRepeatedColumns(lines: Line[]): boolean {
+  let previousRow: Line[] = []
+  let row: Line[] = []
+  const matchesPreviousRow = () =>
+    row.length >= MIN_TABLE_COLUMNS &&
+    row.length === previousRow.length &&
+    row.every((cell, index) => Math.abs(cell.x - previousRow[index].x) <= TABLE_COLUMN_TOLERANCE_PT)
+
+  for (const cell of lines) {
+    // Lines are in reading order. A return to the left starts the next row.
+    const previousCell = row[row.length - 1]
+    if (previousCell && cell.x <= previousCell.x) {
+      if (matchesPreviousRow()) return true
+      previousRow = row
+      row = []
+    }
+    row.push(cell)
+  }
+  return matchesPreviousRow()
+}
+
 function withoutScatteredLabels(lines: Line[]): Line[] {
   const kept: Line[] = []
   let shortRun: Line[] = []
   let jumps = 0
   const flush = () => {
-    if (shortRun.length < MIN_SCATTERED_LABEL_LINES || jumps < MIN_SCATTERED_X_JUMPS) {
+    if (
+      shortRun.length < MIN_SCATTERED_LABEL_LINES ||
+      jumps < MIN_SCATTERED_X_JUMPS ||
+      hasRepeatedColumns(shortRun)
+    ) {
       kept.push(...shortRun)
     }
     shortRun = []
@@ -269,6 +316,10 @@ function isShortBold(line: Line): boolean {
   )
 }
 
+function isRepeatedLabel(line: Line, occurrences: ReadonlyMap<string, number>): boolean {
+  return (occurrences.get(line.text) ?? 0) > MAX_HEADING_TEXT_OCCURRENCES
+}
+
 function detectHeadings(pages: Line[][]): Map<Line, HeadingLevel> {
   const charactersBySize = new Map<number, number>()
   const occurrences = new Map<string, number>()
@@ -288,11 +339,10 @@ function detectHeadings(pages: Line[][]): Map<Line, HeadingLevel> {
     // Oversized repeated labels should not hide nearby headings, but repeated body
     // lines still define paragraph boundaries.
     const context = lines.filter(
-      (line) =>
-        line.size <= bodySize || (occurrences.get(line.text) ?? 0) <= MAX_HEADING_TEXT_OCCURRENCES,
+      (line) => line.size <= bodySize || !isRepeatedLabel(line, occurrences),
     )
     for (const [index, line] of context.entries()) {
-      if ((occurrences.get(line.text) ?? 0) > MAX_HEADING_TEXT_OCCURRENCES) continue
+      if (isRepeatedLabel(line, occurrences)) continue
       if (line.size > bodySize && line.size >= bodySize * MIN_HEADING_SIZE_RATIO) {
         candidates.add(line)
         continue
