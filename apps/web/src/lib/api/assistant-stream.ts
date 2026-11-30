@@ -13,6 +13,7 @@ export type AssistantStreamEvent =
   | { type: 'tool_call'; name: string; label: string }
   | { type: 'sources'; posts: { id: string; title: string }[] }
   | { type: 'action'; id: string; summary: string }
+  | { type: 'point'; target: string }
   | { type: 'done'; messageId: string }
 
 type WireEvent = AssistantStreamEvent | { type: 'error'; status: number; message: string }

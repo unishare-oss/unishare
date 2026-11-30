@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { AssistantDrawer } from './assistant-drawer'
 
@@ -19,6 +19,8 @@ function assistant(overrides: Record<string, unknown> = {}) {
     conversationId: null,
     messages: [],
     pendingActions: [],
+    pointTarget: null,
+    clearPoint: vi.fn(),
     actionNotes: [],
     isPending: false,
     unavailable: false,
@@ -29,6 +31,7 @@ function assistant(overrides: Record<string, unknown> = {}) {
     confirm: vi.fn(),
     cancel: vi.fn(),
     removeConversation: vi.fn(),
+    renameConversation: vi.fn(),
     ...overrides,
   }
 }
@@ -195,6 +198,38 @@ describe('AssistantDrawer', () => {
     expect(mocks.assistant.openConversation).toHaveBeenCalledWith('c9')
   })
 
+  it('renames a past chat', () => {
+    mocks.assistant = assistant({
+      conversations: [{ id: 'c9', title: 'Recursion help', updatedAt: '2026-11-29T10:00:00Z' }],
+    })
+    render(<AssistantDrawer />)
+    open()
+    fireEvent.click(screen.getByRole('button', { name: 'Past chats' }))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Rename Recursion help' }))
+    const box = screen.getByRole('textbox', { name: 'Chat name' })
+    fireEvent.change(box, { target: { value: 'Recursion basics' } })
+    fireEvent.keyDown(box, { key: 'Enter' })
+
+    expect(mocks.assistant.renameConversation).toHaveBeenCalledWith('c9', 'Recursion basics')
+  })
+
+  it('leaves the name alone when renaming is cancelled with Escape', () => {
+    mocks.assistant = assistant({
+      conversations: [{ id: 'c9', title: 'Recursion help', updatedAt: '2026-11-29T10:00:00Z' }],
+    })
+    render(<AssistantDrawer />)
+    open()
+    fireEvent.click(screen.getByRole('button', { name: 'Past chats' }))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Rename Recursion help' }))
+    fireEvent.keyDown(screen.getByRole('textbox', { name: 'Chat name' }), { key: 'Escape' })
+
+    expect(mocks.assistant.renameConversation).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: 'Recursion help' })).toBeTruthy()
+    expect(drawer()).toBeTruthy()
+  })
+
   it('starts a new chat', () => {
     render(<AssistantDrawer />)
     open()
@@ -202,5 +237,33 @@ describe('AssistantDrawer', () => {
     fireEvent.click(screen.getByRole('button', { name: 'New chat' }))
 
     expect(mocks.assistant.newChat).toHaveBeenCalled()
+  })
+
+  describe('pointing', () => {
+    afterEach(() => {
+      document.body.querySelectorAll('[data-test-target]').forEach((el) => el.remove())
+    })
+
+    it('highlights the control Noto pointed at', () => {
+      const link = document.createElement('a')
+      link.href = '/calendar'
+      link.textContent = 'Calendar'
+      link.dataset.testTarget = ''
+      document.body.append(link)
+      mocks.assistant = assistant({ pointTarget: 'calendar' })
+
+      render(<AssistantDrawer />)
+
+      expect(screen.getByTestId('point-at')).toBeTruthy()
+    })
+
+    it('says so when the control is not on this page', () => {
+      mocks.assistant = assistant({ pointTarget: 'calendar' })
+      render(<AssistantDrawer />)
+      open()
+
+      expect(screen.getByText(/couldn.t find that on this page/i)).toBeTruthy()
+      expect(screen.queryByTestId('point-at')).toBeNull()
+    })
   })
 })

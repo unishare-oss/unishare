@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import { History, Plus, Trash2, X } from 'lucide-react'
+import { History, Pencil, Plus, Trash2, X } from 'lucide-react'
 import { Noto } from '@/components/noto/noto'
 import { Button } from '@/components/ui/button'
 import { AiComposer } from '@/components/ai/ai-composer'
@@ -11,6 +11,7 @@ import { AiMessage, AiThinking } from '@/components/ai/ai-message'
 import { Notice } from '@/components/shared/notice'
 import { useAssistant, type AssistantTurn, type PendingAction } from '@/hooks/use-assistant'
 import { pageContextFor } from '@/lib/assistant/page-context'
+import { findGuideElement } from '@/lib/assistant/guide-targets'
 import { cn } from '@/lib/utils'
 
 type Assistant = ReturnType<typeof useAssistant>
@@ -76,6 +77,9 @@ function ActionCard({
 }
 
 function PastChats({ assistant, onPicked }: { assistant: Assistant; onPicked: () => void }) {
+  const [editing, setEditing] = useState<string | null>(null)
+  const [name, setName] = useState('')
+
   if (assistant.conversations.length === 0) {
     return <p className="text-[15px] text-muted-foreground">No past chats yet.</p>
   }
@@ -83,19 +87,54 @@ function PastChats({ assistant, onPicked }: { assistant: Assistant; onPicked: ()
     <ul className="grid divide-y divide-line">
       {assistant.conversations.map((c) => (
         <li key={c.id} className="flex items-center gap-1">
-          <button
-            type="button"
+          {editing === c.id ? (
+            <input
+              autoFocus
+              aria-label="Chat name"
+              value={name}
+              maxLength={120}
+              onChange={(e) => setName(e.target.value)}
+              onBlur={() => setEditing(null)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault()
+                  void assistant.renameConversation(c.id, name)
+                  setEditing(null)
+                } else if (e.key === 'Escape') {
+                  // Escape closes the drawer everywhere else; here it only stops renaming.
+                  e.stopPropagation()
+                  setEditing(null)
+                }
+              }}
+              className="min-w-0 flex-1 rounded-lg border border-line bg-background px-2 py-2 text-[15px] text-ink outline-none focus:border-muted-foreground"
+            />
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                void assistant.openConversation(c.id)
+                onPicked()
+              }}
+              className={cn(
+                'min-w-0 flex-1 truncate rounded-lg px-2 py-2.5 text-left text-[15px] text-ink transition-colors hover:bg-surface-2',
+                c.id === assistant.conversationId && 'font-semibold',
+              )}
+            >
+              {c.title}
+            </button>
+          )}
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            aria-label={`Rename ${c.title}`}
+            className="text-muted-foreground hover:text-ink"
             onClick={() => {
-              void assistant.openConversation(c.id)
-              onPicked()
+              setName(c.title)
+              setEditing(c.id)
             }}
-            className={cn(
-              'min-w-0 flex-1 truncate rounded-lg px-2 py-2.5 text-left text-[15px] text-ink transition-colors hover:bg-surface-2',
-              c.id === assistant.conversationId && 'font-semibold',
-            )}
           >
-            {c.title}
-          </button>
+            <Pencil aria-hidden />
+          </Button>
           <Button
             size="icon-sm"
             variant="ghost"
@@ -203,6 +242,53 @@ function Conversation({
   )
 }
 
+/**
+ * Noto pointing at a control (US-44 point_at): a ring around it and a cursor on its corner. It
+ * follows the control while the page scrolls or resizes.
+ */
+function PointAt({ element }: { element: HTMLElement }) {
+  const [rect, setRect] = useState(() => element.getBoundingClientRect())
+  useEffect(() => {
+    const measure = () => setRect(element.getBoundingClientRect())
+    window.addEventListener('scroll', measure, true)
+    window.addEventListener('resize', measure)
+    const timer = setInterval(measure, 500)
+    return () => {
+      window.removeEventListener('scroll', measure, true)
+      window.removeEventListener('resize', measure)
+      clearInterval(timer)
+    }
+  }, [element])
+
+  return (
+    <div data-testid="point-at" aria-hidden className="pointer-events-none">
+      <div
+        className="fixed z-60 rounded-xl ring-4 ring-brand/70 ring-offset-2 ring-offset-background motion-safe:animate-pulse"
+        style={{
+          left: rect.left - 4,
+          top: rect.top - 4,
+          width: rect.width + 8,
+          height: rect.height + 8,
+        }}
+      />
+      <svg
+        className="fixed z-61 drop-shadow-md"
+        style={{ left: rect.right - 18, top: rect.bottom - 10 }}
+        width="28"
+        height="28"
+        viewBox="0 0 24 24"
+      >
+        <path
+          d="M3 2l7 19 2.5-7.5L20 11z"
+          fill="var(--color-brand)"
+          stroke="white"
+          strokeWidth="1.5"
+        />
+      </svg>
+    </div>
+  )
+}
+
 /** Noto in a press-down button, bottom right (above the tab bar on phones). */
 function NotoButton({ onOpen, pending }: { onOpen: () => void; pending: number }) {
   return (
@@ -284,10 +370,13 @@ export function AssistantDrawer() {
     void assistant.send(text, usePage ? context : null)
   }
   const turnedOff = assistant.enabled === false
+  // Read from the page on each render: the control can come and go as the student moves around.
+  const pointed = assistant.pointTarget ? findGuideElement(assistant.pointTarget) : null
   const icon = 'text-muted-foreground hover:text-ink'
 
   return (
     <>
+      {pointed && <PointAt element={pointed} />}
       {!open && (
         <NotoButton onOpen={() => setOpen(true)} pending={assistant.pendingActions.length} />
       )}
@@ -300,6 +389,8 @@ export function AssistantDrawer() {
           'fixed inset-0 z-50 bg-background pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)]',
           'md:inset-y-0 md:right-0 md:left-auto md:w-100 md:border-l md:border-line md:pt-0 md:pb-0 md:shadow-[-16px_0_40px_-20px_rgb(10_16_32/0.35)]',
           open ? 'translate-x-0' : 'pointer-events-none translate-x-full',
+          // On a phone the drawer covers the page, so it makes room for what Noto points at.
+          pointed && 'max-md:bottom-1/2 max-md:border-b max-md:border-line',
         )}
       >
         <div className="flex h-full min-h-0 flex-col">
@@ -356,6 +447,11 @@ export function AssistantDrawer() {
                   Noto is busy or switched off right now. It usually comes back within a few
                   minutes.
                 </Notice>
+              )}
+              {assistant.pointTarget && !pointed && (
+                <p role="status" className="px-1 text-[13px] text-muted-foreground">
+                  I couldn&apos;t find that on this page.
+                </p>
               )}
               {assistant.error && (
                 <p role="alert" className="px-1 text-[13px] text-ink">

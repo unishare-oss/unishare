@@ -12,6 +12,7 @@ import {
   assistantControllerGetMessages,
   assistantControllerListActions,
   assistantControllerRemove,
+  assistantControllerRename,
   getAssistantControllerListConversationsQueryKey,
   getAssistantControllerStatusQueryKey,
   useAssistantControllerListConversations,
@@ -73,6 +74,8 @@ export function useAssistant() {
   const [isPending, setIsPending] = useState(false)
   const [unavailable, setUnavailable] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  /** The control Noto last pointed at (US-44), until the next question. */
+  const [pointTarget, setPointTarget] = useState<string | null>(null)
   const abortRef = useRef<AbortController | null>(null)
   const turnCount = useRef(0)
 
@@ -141,12 +144,14 @@ export function useAssistant() {
     setPendingActions([])
     setActionNotes([])
     setError(null)
+    setPointTarget(null)
   }, [])
 
   const send = useCallback(
     async (text: string, context: PageContext | null) => {
       setError(null)
       setUnavailable(false)
+      setPointTarget(null)
       setIsPending(true)
       const turn = ++turnCount.current
       setMessages((prev) => [
@@ -198,6 +203,8 @@ export function useAssistant() {
                 ...event.posts.filter((p) => !turn.sources.some((s) => s.id === p.id)),
               ],
             }))
+          } else if (event.type === 'point') {
+            setPointTarget(event.target)
           } else if (event.type === 'action') {
             setPendingActions((prev) => [...prev, { id: event.id, summary: event.summary }])
           }
@@ -244,6 +251,16 @@ export function useAssistant() {
     [conversationId, newChat, refresh],
   )
 
+  const renameConversation = useCallback(
+    async (id: string, title: string) => {
+      const trimmed = title.trim()
+      if (!trimmed) return
+      await assistantControllerRename(id, { title: trimmed })
+      refresh()
+    },
+    [refresh],
+  )
+
   const statusData = status.data?.data as { enabled: boolean; remainingToday: number } | undefined
 
   return {
@@ -257,11 +274,14 @@ export function useAssistant() {
     isPending,
     unavailable,
     error,
+    pointTarget,
+    clearPoint: () => setPointTarget(null),
     send,
     openConversation,
     newChat,
     confirm: (id: string) => decide(id, 'confirm'),
     cancel: (id: string) => decide(id, 'cancel'),
     removeConversation,
+    renameConversation,
   }
 }

@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   confirm: vi.fn(),
   cancel: vi.fn(),
   remove: vi.fn(),
+  rename: vi.fn(),
 }))
 
 vi.mock('@/src/lib/api/assistant-stream', () => ({
@@ -40,6 +41,7 @@ vi.mock('@/src/lib/api/generated/assistant/assistant', () => ({
   assistantControllerConfirmAction: mocks.confirm,
   assistantControllerCancelAction: mocks.cancel,
   assistantControllerRemove: mocks.remove,
+  assistantControllerRename: mocks.rename,
 }))
 
 // Node 26's own localStorage can shadow jsdom's, so the test brings a plain one.
@@ -215,6 +217,49 @@ describe('useAssistant', () => {
     setup()
 
     await waitFor(() => expect(mocks.getMessages).toHaveBeenCalledWith('c9'))
+  })
+
+  it('remembers where Noto pointed until the next question', async () => {
+    mocks.events = [
+      { type: 'point', target: 'share_note' },
+      { type: 'text', delta: 'Use Share a note.' },
+      { type: 'done', messageId: 'm1' },
+    ]
+    const { result } = setup()
+
+    await act(() => result.current.send('Where do I upload notes?', null))
+    expect(result.current.pointTarget).toBe('share_note')
+
+    mocks.events = [{ type: 'done', messageId: 'm2' }]
+    await act(() => result.current.send('Thanks', null))
+    expect(result.current.pointTarget).toBeNull()
+  })
+
+  it('stops pointing when asked to', async () => {
+    mocks.events = [{ type: 'point', target: 'calendar' }]
+    const { result } = setup()
+    await act(() => result.current.send('Where is the calendar?', null))
+
+    act(() => result.current.clearPoint())
+
+    expect(result.current.pointTarget).toBeNull()
+  })
+
+  it('renames a conversation with the trimmed title', async () => {
+    mocks.rename.mockResolvedValue({ data: { id: 'c9', title: 'Recursion basics' } })
+    const { result } = setup()
+
+    await act(() => result.current.renameConversation('c9', '  Recursion basics  '))
+
+    expect(mocks.rename).toHaveBeenCalledWith('c9', { title: 'Recursion basics' })
+  })
+
+  it('does not send an empty title', async () => {
+    const { result } = setup()
+
+    await act(() => result.current.renameConversation('c9', '   '))
+
+    expect(mocks.rename).not.toHaveBeenCalled()
   })
 
   it('starts fresh on a new chat', async () => {
