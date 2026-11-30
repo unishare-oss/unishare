@@ -1,5 +1,7 @@
 'use client'
 
+import { COMMENT_LIMITS } from '@unishare/config'
+
 import { Button } from '@/components/ui/button'
 import { MentionTextarea } from '@/components/post-detail/mention-textarea'
 import { Textarea } from '@/components/ui/textarea'
@@ -40,6 +42,7 @@ export function CommentEditor({
     placeholder,
     rows: 3,
     className: 'resize-none',
+    maxLength: COMMENT_LIMITS.contentMax,
   }
 
   return (

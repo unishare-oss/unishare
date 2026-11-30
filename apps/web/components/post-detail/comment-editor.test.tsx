@@ -1,3 +1,4 @@
+import { COMMENT_LIMITS } from '@unishare/config'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -94,6 +95,16 @@ describe('editing a comment with mentions', () => {
       expect.objectContaining({
         data: { content: 'hi @Bea Lee thanks @Kai Ono', mentions: ['b', 'k'] },
       }),
+    )
+  })
+
+  it('stops typing at the length the API accepts', async () => {
+    renderSection()
+    await userEvent.click(screen.getByRole('button', { name: 'Edit comment' }))
+
+    expect(screen.getByDisplayValue('hi @Bea Lee thanks')).toHaveAttribute(
+      'maxLength',
+      String(COMMENT_LIMITS.contentMax),
     )
   })
 })

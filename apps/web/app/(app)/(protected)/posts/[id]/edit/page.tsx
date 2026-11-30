@@ -1,5 +1,7 @@
 'use client'
 
+import { POST_LIMITS } from '@unishare/config'
+
 import { use, useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
@@ -33,8 +35,15 @@ import {
 
 const baseEditPostSchema = z
   .object({
-    title: z.string().trim().min(3, 'Title must be at least 3 characters'),
-    description: z.string().trim(),
+    title: z
+      .string()
+      .trim()
+      .min(POST_LIMITS.titleMin, `Title must be at least ${POST_LIMITS.titleMin} characters`)
+      .max(POST_LIMITS.titleMax, `Keep the title under ${POST_LIMITS.titleMax} characters`),
+    description: z
+      .string()
+      .trim()
+      .max(POST_LIMITS.descriptionMax, `Keep it under ${POST_LIMITS.descriptionMax} characters`),
     year: yearSchema,
     semester: semesterSchema,
     moduleNum: moduleNumberSchema,

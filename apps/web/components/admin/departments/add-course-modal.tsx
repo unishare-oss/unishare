@@ -1,5 +1,7 @@
 'use client'
 
+import { COURSE_LIMITS } from '@unishare/config'
+
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Separator } from '@/components/ui/separator'
@@ -74,6 +76,7 @@ export function AddCourseModal({
                 autoFocus
                 type="text"
                 value={code}
+                maxLength={COURSE_LIMITS.codeMax}
                 onChange={(e) => onCodeChange(e.target.value)}
                 placeholder="e.g. CS501"
                 className="h-[42px]"
@@ -87,6 +90,7 @@ export function AddCourseModal({
               <Input
                 type="text"
                 value={name}
+                maxLength={COURSE_LIMITS.nameMax}
                 onChange={(e) => onNameChange(e.target.value)}
                 placeholder="e.g. Advanced Databases"
                 className="h-[42px]"

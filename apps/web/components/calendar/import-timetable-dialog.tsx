@@ -1,5 +1,7 @@
 'use client'
 
+import { EXAM_LIMITS } from '@unishare/config'
+
 import { useRef, useState } from 'react'
 import { Clock3, FileText, UploadCloud } from 'lucide-react'
 import { toast } from 'sonner'
@@ -35,7 +37,7 @@ import { ImportTimetableReview } from './import-timetable-review'
 import { formatExamDateTime, isResolved } from './import-timetable-rows'
 import type { ReviewRow } from './import-timetable.types'
 
-const MAX_FILE_SIZE = 10 * 1024 * 1024
+const MAX_FILE_SIZE = EXAM_LIMITS.timetableFileBytes
 const MIME_TYPES = [
   'application/pdf',
   'application/msword',

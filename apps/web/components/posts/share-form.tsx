@@ -1,5 +1,7 @@
 'use client'
 
+import { COURSE_LIMITS, POST_LIMITS, UPLOAD_LIMITS } from '@unishare/config'
+
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { useForm } from 'react-hook-form'
@@ -48,7 +50,10 @@ const shareSchema = z
     postType: z.enum(['NOTE', 'EXERCISE']),
     selectedDept: z.string(),
     selectedCourse: z.string().min(1),
-    title: z.string().trim().min(3, 'Give it a title of at least 3 letters.'),
+    title: z
+      .string()
+      .trim()
+      .min(POST_LIMITS.titleMin, `Give it a title of at least ${POST_LIMITS.titleMin} letters.`),
     description: z.string(),
     isAnonymous: z.boolean(),
     year: yearSchema,
@@ -79,7 +84,7 @@ const MISSING_LABELS: Partial<Record<keyof ShareValues, string>> = {
   title: 'a title',
 }
 
-const MAX_FILE_SIZE = 50 * 1024 * 1024
+const MAX_FILE_SIZE = UPLOAD_LIMITS.documentBytes
 const FROM_FILE = 'from the file name'
 
 const defaultValues: ShareValues = {
@@ -98,7 +103,7 @@ const defaultValues: ShareValues = {
 }
 
 const labelClass = 'flex flex-wrap items-baseline gap-x-2.5 gap-y-1 text-sm font-semibold'
-const MAX_MATCH_FILES = 5
+const MAX_MATCH_FILES = COURSE_LIMITS.matchFilesMax
 
 function isCourseMatchSupportedFile(file: File) {
   return COURSE_MATCH_SUPPORTED_MIME_TYPES.includes(getUploadMimeType(file))
@@ -378,7 +383,7 @@ export function ShareForm({
       </label>
       <textarea
         id="sh-desc"
-        maxLength={2000}
+        maxLength={POST_LIMITS.descriptionMax}
         placeholder="What's in it, and what's it good for?"
         className={cn(shareInputClass, 'min-h-[84px] resize-y text-sm')}
         {...register('description')}
@@ -576,7 +581,7 @@ export function ShareForm({
             </label>
             <input
               id="sh-title"
-              maxLength={200}
+              maxLength={POST_LIMITS.titleMax}
               autoComplete="off"
               placeholder="e.g. Heaps and priority queues"
               aria-invalid={!!errors.title}
@@ -598,7 +603,7 @@ export function ShareForm({
               </label>
               <textarea
                 id="sh-desc"
-                maxLength={2000}
+                maxLength={POST_LIMITS.descriptionMax}
                 placeholder="Paste a link, or write it here. Links get a preview on the post."
                 aria-invalid={!!errors.description}
                 aria-describedby="sh-desc-err"
