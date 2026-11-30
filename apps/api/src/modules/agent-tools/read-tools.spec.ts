@@ -119,6 +119,17 @@ describe('read tools', () => {
     })
   })
 
+  it('explain_post does not run post AI chat when FEATURE_AI_CHAT is off', async () => {
+    tools = Object.fromEntries(
+      readTools({ ...deps, aiChatEnabled: () => false } as never).map((t) => [t.name, t]),
+    )
+
+    await expect(tools.explain_post.run(CTX, { postId: 'p1', question: 'q' })).resolves.toEqual({
+      error: 'Explanations are unavailable right now',
+    })
+    expect(deps.posts.chatWithPost).not.toHaveBeenCalled()
+  })
+
   it('list_my_courses lists the department’s courses for the student’s year', async () => {
     deps.courses.findAll.mockResolvedValue({
       items: [

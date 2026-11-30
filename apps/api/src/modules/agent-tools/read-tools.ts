@@ -19,6 +19,8 @@ export interface ReadToolDeps {
   courses: Pick<CoursesService, 'findAll'>
   exams: Pick<ExamsService, 'findInRange'>
   academicStartMonth?: number
+  /** FEATURE_AI_CHAT: explain_post uses the post AI chat, so it follows the same switch. */
+  aiChatEnabled?: () => boolean
 }
 
 interface PostLike {
@@ -116,6 +118,9 @@ export function readTools(deps: ReadToolDeps): AgentTool[] {
       }),
       label: () => 'Reading the document…',
       run: async (ctx, input: { postId: string; question: string }) => {
+        if (deps.aiChatEnabled && !deps.aiChatEnabled()) {
+          return { error: 'Explanations are unavailable right now' }
+        }
         try {
           const reply = await deps.posts.chatWithPost(
             input.postId,
