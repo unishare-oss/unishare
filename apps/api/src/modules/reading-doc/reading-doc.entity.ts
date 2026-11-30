@@ -22,8 +22,8 @@ class ReadingHeadingEntity implements Extract<ReadingBlock, { type: 'heading' }>
   @ApiProperty()
   text: string
 
-  @ApiProperty()
-  page: number
+  @ApiPropertyOptional()
+  page?: number
 }
 
 class ReadingParagraphEntity implements Extract<ReadingBlock, { type: 'paragraph' }> {
@@ -33,8 +33,8 @@ class ReadingParagraphEntity implements Extract<ReadingBlock, { type: 'paragraph
   @ApiProperty({ type: [ReadingTextRunEntity] })
   runs: TextRun[]
 
-  @ApiProperty()
-  page: number
+  @ApiPropertyOptional()
+  page?: number
 }
 
 class ReadingListBlockEntity implements Extract<ReadingBlock, { type: 'list' }> {
@@ -50,8 +50,8 @@ class ReadingListBlockEntity implements Extract<ReadingBlock, { type: 'list' }> 
   })
   items: TextRun[][]
 
-  @ApiProperty()
-  page: number
+  @ApiPropertyOptional()
+  page?: number
 }
 
 class ReadingFigureEntity implements Extract<ReadingBlock, { type: 'figure' }> {
@@ -74,6 +74,9 @@ class ReadingImageEntity implements Extract<ReadingBlock, { type: 'image' }> {
 
   @ApiPropertyOptional()
   alt?: string
+
+  @ApiPropertyOptional({ description: 'Time-limited browser URL for the stored image' })
+  url?: string
 }
 
 const blockEntities = [

@@ -5,10 +5,11 @@ import { Test } from '@nestjs/testing'
 import { EmbeddingService } from '@/modules/ai/embedding/embedding.service'
 import { DocumentExtractorService } from '@/modules/ai/extraction/document-extractor.service'
 import { IngestionService } from '@/modules/ai/ingestion/ingestion.service'
+import { StorageService } from '@/modules/storage/storage.service'
 import { PrismaService } from '@/prisma/prisma.service'
 import { ReadingDocRepository } from './reading-doc.repository'
 import { ReadingDocService } from './reading-doc.service'
-import type { ReadingBlock, ReadingDoc } from './reading-doc.types'
+import { DOCX_MIME_TYPE, type ReadingBlock, type ReadingDoc } from './reading-doc.types'
 
 const fixtures = join(__dirname, '../../../test/fixtures')
 
@@ -36,6 +37,7 @@ describe('Reading doc ingestion', () => {
           ReadingDocService,
           ReadingDocRepository,
           { provide: EmbeddingService, useValue: { enabled: false } },
+          { provide: StorageService, useValue: { putObject: jest.fn() } },
           {
             provide: PrismaService,
             useValue: {
@@ -73,4 +75,67 @@ describe('Reading doc ingestion', () => {
       }
     },
   )
+
+  it('stores READY with a stored image for a Word file and no pages', async () => {
+    const updateMany = jest
+      .fn<
+        Promise<{ count: number }>,
+        [{ data: { readingDoc?: ReadingDoc; readingStatus?: string } }]
+      >()
+      .mockResolvedValue({ count: 1 })
+    const putObject = jest.fn().mockResolvedValue(undefined)
+    const module = await Test.createTestingModule({
+      providers: [
+        ConfigService,
+        DocumentExtractorService,
+        IngestionService,
+        ReadingDocService,
+        ReadingDocRepository,
+        { provide: EmbeddingService, useValue: { enabled: false } },
+        { provide: StorageService, useValue: { putObject } },
+        {
+          provide: PrismaService,
+          useValue: {
+            file: {
+              findUnique: async () => ({
+                id: 'f1',
+                key: 'reading.docx',
+                mimeType: DOCX_MIME_TYPE,
+                postId: 'p1',
+              }),
+              updateMany,
+            },
+          },
+        },
+      ],
+    }).compile()
+
+    try {
+      jest
+        .spyOn(module.get(DocumentExtractorService), 'download')
+        .mockResolvedValue(readFileSync(join(fixtures, 'reading.docx')))
+      await module.get(IngestionService).ingestFile('f1')
+
+      const reading = updateMany.mock.calls.find(([write]) => write.data.readingDoc)?.[0].data
+      expect(reading).toMatchObject({ readingStatus: 'READY', readingDoc: { source: 'docx' } })
+      expect(putObject).toHaveBeenCalledWith('reading/f1/1.png', expect.any(Buffer), 'image/png')
+    } finally {
+      await module.close()
+    }
+  })
+
+  it('leaves the row NOT_BUILT when image storage fails', async () => {
+    const updateMany = jest.fn().mockResolvedValue({ count: 1 })
+    const repository = new ReadingDocRepository({
+      file: { updateMany },
+    } as unknown as PrismaService)
+    const service = new ReadingDocService(repository, {
+      putObject: jest.fn().mockRejectedValue(new Error('storage down')),
+    } as unknown as StorageService)
+
+    await expect(
+      service.buildAndStore('f1', readFileSync(join(fixtures, 'reading.docx')), DOCX_MIME_TYPE),
+    ).rejects.toThrow('storage down')
+    expect(updateMany).not.toHaveBeenCalled()
+  })
 })

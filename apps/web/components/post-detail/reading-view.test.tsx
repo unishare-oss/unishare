@@ -71,6 +71,30 @@ describe('ReadingView', () => {
     expect(screen.queryByRole('img')).not.toBeInTheDocument()
   })
 
+  it('renders Word documents without page markers, with lazy images and script-like text as text', () => {
+    const doc = {
+      version: 6,
+      source: 'docx',
+      blocks: [
+        { type: 'heading', level: 1, text: 'Vectors' },
+        { type: 'paragraph', runs: [{ text: '<script>alert(1)</script>' }] },
+        { type: 'image', fileKey: 'reading/f1/1.png', alt: 'A chart', url: 'https://cdn/1.png' },
+        { type: 'image', fileKey: 'reading/f1/2.png', url: undefined },
+      ],
+    } as ReadingDocEntity
+    useReadingDoc.mockReturnValue({ data: doc } as never)
+
+    const { container } = render(<ReadingView {...readingProps} />)
+
+    expect(screen.queryByText(/^p\. /)).not.toBeInTheDocument()
+    expect(screen.getByText('<script>alert(1)</script>')).toBeVisible()
+    expect(container.querySelector('script')).toBeNull()
+    const image = screen.getByRole('img', { name: 'A chart' })
+    expect(image).toHaveAttribute('src', 'https://cdn/1.png')
+    expect(image).toHaveAttribute('loading', 'lazy')
+    expect(screen.getAllByRole('img')).toHaveLength(1)
+  })
+
   it('keeps text readable while figures load on scroll and opens the tapped figure’s original page', async () => {
     await act(async () => {
       await useUIStore.persist.rehydrate()

@@ -35,6 +35,7 @@ import type { ApiPostDetail } from '@/lib/api-types'
 import {
   LinkCopyReason,
   LinkCopyStatus,
+  ReadingStatus,
   type LinkCopyReason as LinkCopyReasonType,
 } from '@/src/lib/api/generated/unishareAPI.schemas'
 
@@ -43,6 +44,7 @@ import {
   filesControllerRecordDownload,
 } from '@/src/lib/api/generated/files/files'
 import { PdfFilePreview } from './pdf-file-preview'
+import { ReadingView } from './reading-view'
 import { Markdown } from '@/components/shared/markdown'
 import { PostLinkPreview } from '@/components/posts/post-link-preview'
 import { firstLink } from '@/lib/posts/first-link'
@@ -99,6 +101,12 @@ function inferPrismLanguage(fileName: string, mimeType: string): string {
   if (ext === 'yml' || ext === 'yaml') return 'yaml'
 
   return 'none'
+}
+
+const DOCX_MIME_TYPE = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+
+function hasDocxReadingView(file: { mimeType: string; readingStatus?: ReadingStatus }) {
+  return file.mimeType === DOCX_MIME_TYPE && file.readingStatus === ReadingStatus.READY
 }
 
 function fileIcon(mimeType: string) {
@@ -248,13 +256,14 @@ export function PostFiles({ post, onRemoveCopy, isRemovingCopy }: PostFilesProps
     mimeType: string
     name: string
     size: number
+    readingStatus?: ReadingStatus
   }) => {
     if (previewFile?.id === file.id) {
       setPreviewFile(null)
       return
     }
 
-    if (file.mimeType === 'application/pdf') {
+    if (file.mimeType === 'application/pdf' || hasDocxReadingView(file)) {
       setPreviewFile(file)
       return
     }
@@ -313,9 +322,11 @@ export function PostFiles({ post, onRemoveCopy, isRemovingCopy }: PostFilesProps
     }
   }
 
-  const isPreviewable = (mimeType: string) => {
+  const isPreviewable = (file: { mimeType: string; readingStatus?: ReadingStatus }) => {
+    const { mimeType } = file
     return (
       mimeType === 'application/pdf' ||
+      hasDocxReadingView(file) ||
       mimeType.startsWith('image/') ||
       mimeType.startsWith('video/') ||
       isTextMimeType(mimeType)
@@ -324,6 +335,7 @@ export function PostFiles({ post, onRemoveCopy, isRemovingCopy }: PostFilesProps
 
   const activeFile = files.find((file) => file.id === previewFile?.id)
   const pdfPreview = activeFile?.mimeType === 'application/pdf'
+  const docxPreview = activeFile ? hasDocxReadingView(activeFile) : false
   const descriptionLink = firstLink(post.description)
   const queuedLinkCopies = post.linkCopies?.some((copy) => copy.status === LinkCopyStatus.QUEUED)
   const failedLinkCopies =
@@ -404,7 +416,7 @@ export function PostFiles({ post, onRemoveCopy, isRemovingCopy }: PostFilesProps
 
           <div
             className={
-              pdfPreview
+              pdfPreview || docxPreview
                 ? undefined
                 : 'bg-card-dark rounded-lg overflow-hidden border border-border'
             }
@@ -415,6 +427,14 @@ export function PostFiles({ post, onRemoveCopy, isRemovingCopy }: PostFilesProps
                 postId={post.id}
                 fileId={activeFile.id}
                 readingStatus={activeFile.readingStatus}
+                loadOriginal={loadBlobPreviewUrl}
+              />
+            ) : docxPreview && activeFile ? (
+              // Word files have no original viewer, so Reading view is the only view.
+              <ReadingView
+                key={activeFile.id}
+                postId={post.id}
+                fileId={activeFile.id}
                 loadOriginal={loadBlobPreviewUrl}
               />
             ) : previewFile.mimeType.startsWith('image/') && previewFile.url ? (
@@ -556,7 +576,7 @@ export function PostFiles({ post, onRemoveCopy, isRemovingCopy }: PostFilesProps
                     </span>
                   )}
                   <div className="flex items-center gap-1">
-                    {isPreviewable(file.mimeType) && (
+                    {isPreviewable(file) && (
                       <Button
                         variant="ghost"
                         size="icon-xs"

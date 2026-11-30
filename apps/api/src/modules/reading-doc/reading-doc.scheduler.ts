@@ -30,7 +30,7 @@ export class ReadingDocScheduler {
         async () => {
           for (const file of await this.repository.findBackfillBatch()) {
             await this.readingDocs
-              .backfill(file.id, () => this.storage.getObjectBuffer(file.key))
+              .backfill(file.id, file.mimeType, () => this.storage.getObjectBuffer(file.key))
               .catch((err: Error) => {
                 this.logger.warn(
                   `Failed to backfill Reading view for file ${file.id}: ${err.message}`,

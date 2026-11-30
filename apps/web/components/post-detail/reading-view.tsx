@@ -2,6 +2,7 @@ import { Fragment } from 'react'
 import { Button } from '@/components/ui/button'
 import { useFilesControllerGetReadingDoc } from '@/src/lib/api/generated/files/files'
 import type {
+  ReadingDocEntity,
   ReadingHeadingEntity,
   ReadingListBlockEntity,
   ReadingParagraphEntity,
@@ -11,6 +12,10 @@ import { ReadingFigure, ReadingFigureGroup } from './reading-figure'
 import { readingTypographyClassName } from './reading-paper'
 
 type TextBlock = ReadingHeadingEntity | ReadingParagraphEntity | ReadingListBlockEntity
+
+function pageOf(block: ReadingDocEntity['blocks'][number]) {
+  return 'page' in block ? block.page : undefined
+}
 
 function runText(runs: ReadingTextRunEntity[]) {
   return runs.map((run) => run.text).join('')
@@ -50,7 +55,8 @@ export function ReadingView({
   postId: string
   fileId: string
   loadOriginal: (fileId: string, signal: AbortSignal) => Promise<string>
-  onOpenOriginal: (page: number) => void
+  // Word files have no original to open.
+  onOpenOriginal?: (page: number) => void
 }) {
   const {
     data: doc,
@@ -76,19 +82,29 @@ export function ReadingView({
     )
   }
 
-  const blocks = doc.blocks.filter((block) => block.type !== 'image')
+  // Skip an image the API could not turn into a URL.
+  const blocks = doc.blocks.filter((block) => block.type !== 'image' || block.url)
   return (
     <ReadingFigureGroup fileId={fileId} loadOriginal={loadOriginal} onOpenOriginal={onOpenOriginal}>
       <div className={`grid max-w-[66ch] gap-[18px] wrap-anywhere ${readingTypographyClassName}`}>
         {blocks.map((block, index) => (
           <Fragment key={index}>
-            {blocks[index - 1]?.page !== block.page && (
-              <p className="font-mono text-[11px] leading-normal text-text-muted">
-                p. {block.page}
-              </p>
-            )}
+            {pageOf(block) !== undefined &&
+              (index === 0 || pageOf(blocks[index - 1]) !== pageOf(block)) && (
+                <p className="font-mono text-[11px] leading-normal text-text-muted">
+                  p. {pageOf(block)}
+                </p>
+              )}
             {block.type === 'figure' ? (
               <ReadingFigure key={[block.page, ...block.box].join(':')} block={block} />
+            ) : block.type === 'image' ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={block.url}
+                alt={block.alt ?? ''}
+                loading="lazy"
+                className="h-auto max-w-full"
+              />
             ) : (
               <ReadingBlock block={block} />
             )}

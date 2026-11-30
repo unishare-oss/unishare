@@ -110,7 +110,14 @@ export class FilesService {
     await this.postsService.assertPostInScope(postId, scope)
     const readingDoc = await this.filesRepository.findReadingDoc(postId, fileId)
     if (!readingDoc) throw new NotFoundException('Reading document not found')
-    return readingDoc
+    const blocks = await Promise.all(
+      readingDoc.blocks.map(async (block) =>
+        block.type === 'image'
+          ? { ...block, url: await this.storageService.generatePresignedDownloadUrl(block.fileKey) }
+          : block,
+      ),
+    )
+    return { ...readingDoc, blocks }
   }
 
   async getDownloadUrl(postId: string, fileId: string, scope: UniversityScope) {

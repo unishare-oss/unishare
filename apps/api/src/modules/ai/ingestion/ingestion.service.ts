@@ -8,6 +8,7 @@ import {
 import { EmbeddingService } from '../embedding/embedding.service'
 import { toVectorLiteral } from '../embedding/vector-literal'
 import { ReadingDocService } from '@/modules/reading-doc/reading-doc.service'
+import { DOCX_MIME_TYPE } from '@/modules/reading-doc/reading-doc.types'
 import { Chunk, chunkDocument } from '../chunking/chunker'
 
 const MAX_ERROR_CHARS = 500
@@ -47,8 +48,9 @@ export class IngestionService {
     })
     if (!file) return
     const isPdf = file.mimeType === 'application/pdf'
+    const isDocx = file.mimeType === DOCX_MIME_TYPE
     const embeddingsEnabled = this.embedding.enabled
-    if (!embeddingsEnabled && !isPdf) return
+    if (!embeddingsEnabled && !isPdf && !isDocx) return
 
     // Everything below can outlive the File row: FilesService.remove() hard-deletes it,
     // and it cascades away if the parent Post is deleted, both reachable while this
@@ -69,7 +71,9 @@ export class IngestionService {
 
       const doc = isPdf
         ? await this.extractPdf(file)
-        : await this.extractor.extractFromKey(file.key, file.mimeType)
+        : isDocx
+          ? await this.extractDocx(file)
+          : await this.extractor.extractFromKey(file.key, file.mimeType)
       if (!embeddingsEnabled) {
         // Keep the file eligible for text indexing when embeddings are enabled again.
         await this.setStatus(fileId, { ingestStatus: IngestStatus.PENDING, ingestStartedAt: null })
@@ -135,10 +139,20 @@ export class IngestionService {
       return await this.extractor.extractFromBuffer(buffer, file.mimeType)
     } finally {
       // extractFromBuffer has already closed pdf-parse. Use the same download for pdf.js.
-      await this.readingDocs.buildAndStore(file.id, buffer).catch((err: Error) => {
+      await this.readingDocs.buildAndStore(file.id, buffer, file.mimeType).catch((err: Error) => {
         this.logger.warn(`Failed to save reading status for file ${file.id}: ${err.message}`)
       })
     }
+  }
+
+  private async extractDocx(file: { id: string; key: string; mimeType: string }) {
+    const buffer = await this.extractor.download(file.key)
+    // The archive guard runs inside extractFromBuffer; a rejected archive is never built.
+    const doc = await this.extractor.extractFromBuffer(buffer, file.mimeType)
+    await this.readingDocs.buildAndStore(file.id, buffer, file.mimeType).catch((err: Error) => {
+      this.logger.warn(`Failed to save reading status for file ${file.id}: ${err.message}`)
+    })
+    return doc
   }
 
   /**

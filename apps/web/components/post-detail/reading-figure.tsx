@@ -15,7 +15,7 @@ type FigurePdf = { engine: PdfEngine<Blob>; document: PdfDocumentObject }
 type FigureActions = {
   pdf: FigurePdf | undefined
   onVisible: () => void
-  onOpenOriginal: (page: number) => void
+  onOpenOriginal?: (page: number) => void
 }
 
 const FigureContext = createContext<FigureActions | null>(null)
@@ -76,7 +76,7 @@ export function ReadingFigureGroup({
 }: {
   fileId: string
   loadOriginal: (fileId: string, signal: AbortSignal) => Promise<string>
-  onOpenOriginal: (page: number) => void
+  onOpenOriginal?: (page: number) => void
   children: ReactNode
 }) {
   const [requested, setRequested] = useState(false)
@@ -164,7 +164,7 @@ export function ReadingFigure({ block }: { block: ReadingFigureEntity }) {
       aria-label={`Open figure on page ${pageNumber} in Original`}
       className="relative block w-full cursor-pointer overflow-hidden rounded-md bg-muted focus-visible:outline-2 focus-visible:outline-ring"
       style={{ aspectRatio: `${width} / ${height}` }}
-      onClick={() => actions?.onOpenOriginal(pageNumber)}
+      onClick={() => actions?.onOpenOriginal?.(pageNumber)}
     >
       {url && (
         // The source is a short-lived crop from the locally loaded PDF.

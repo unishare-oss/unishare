@@ -12,8 +12,8 @@ function setup() {
   const prisma = {
     file: {
       findMany: jest.fn().mockResolvedValue([
-        { id: 'f1', key: 'first' },
-        { id: 'f2', key: 'second' },
+        { id: 'f1', key: 'first', mimeType: 'application/pdf' },
+        { id: 'f2', key: 'second', mimeType: 'application/pdf' },
       ]),
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
@@ -22,18 +22,47 @@ function setup() {
     acquire: jest.fn().mockResolvedValue(true),
     release: jest.fn().mockResolvedValue(undefined),
   }
-  const storage = { getObjectBuffer: jest.fn() }
+  const storage = { getObjectBuffer: jest.fn(), putObject: jest.fn().mockResolvedValue(undefined) }
   const repository = new ReadingDocRepository(prisma as unknown as PrismaService)
   const scheduler = new ReadingDocScheduler(
     lock as unknown as CronLockService,
     repository,
-    new ReadingDocService(repository),
+    new ReadingDocService(repository, storage as unknown as StorageService),
     storage as unknown as StorageService,
   )
   return { scheduler, prisma, lock, storage }
 }
 
 describe('ReadingDocScheduler', () => {
+  it('backfills a Word file with its images', async () => {
+    const { scheduler, prisma, storage } = setup()
+    const docx = readFileSync(join(__dirname, '../../../test/fixtures/reading.docx'))
+    prisma.file.findMany.mockResolvedValue([
+      {
+        id: 'f1',
+        key: 'first',
+        mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      },
+    ])
+    storage.getObjectBuffer.mockResolvedValue(docx)
+
+    await scheduler.sweep()
+
+    expect(storage.putObject).toHaveBeenCalledWith(
+      'reading/f1/1.png',
+      expect.any(Buffer),
+      'image/png',
+    )
+    expect(prisma.file.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          readingStatus: 'READY',
+          readingDoc: expect.objectContaining({ source: 'docx' }),
+        }),
+      }),
+    )
+  })
+
   it('skips a sweep when another replica holds the lock', async () => {
     const { scheduler, prisma, lock } = setup()
     lock.acquire.mockResolvedValue(false)
@@ -47,7 +76,9 @@ describe('ReadingDocScheduler', () => {
   it('retries a transient storage failure on a later sweep', async () => {
     const { scheduler, prisma, storage } = setup()
     const validPdf = readFileSync(join(__dirname, '../../../test/fixtures/golden/document.pdf'))
-    prisma.file.findMany.mockResolvedValue([{ id: 'f1', key: 'first' }])
+    prisma.file.findMany.mockResolvedValue([
+      { id: 'f1', key: 'first', mimeType: 'application/pdf' },
+    ])
     storage.getObjectBuffer
       .mockRejectedValueOnce(new Error('storage unavailable'))
       .mockResolvedValueOnce(validPdf)
@@ -86,7 +117,12 @@ describe('ReadingDocScheduler', () => {
     expect(prisma.file.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: {
-          mimeType: 'application/pdf',
+          mimeType: {
+            in: [
+              'application/pdf',
+              'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+            ],
+          },
           ingestStatus: { notIn: ['PENDING', 'PROCESSING'] },
           OR: [{ readingStatus: 'NOT_BUILT' }, { readingVersion: { lt: READING_DOC_VERSION } }],
         },

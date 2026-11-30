@@ -255,6 +255,38 @@ describe('PostFiles PDF document view', () => {
     expect(filesControllerGetDownloadUrl).toHaveBeenCalledTimes(1)
   })
 
+  it('opens a ready Word file in Reading view with no switch and no Original', async () => {
+    const user = userEvent.setup()
+    render(
+      <PostFiles
+        post={withPdf(
+          'READY',
+          'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        )}
+      />,
+    )
+    await user.click(screen.getByRole('button', { name: 'Preview a.pdf' }))
+
+    expect(screen.getByRole('status')).toHaveTextContent('Loading Reading view')
+    expect(screen.queryByRole('tab')).not.toBeInTheDocument()
+    expect(useFilesControllerGetReadingDoc).toHaveBeenCalledWith('p1', 'f1', {
+      query: { select: expect.any(Function) },
+    })
+  })
+
+  it('offers no preview for a Word file without a Reading view', () => {
+    render(
+      <PostFiles
+        post={withPdf(
+          'NOT_BUILT',
+          'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        )}
+      />,
+    )
+
+    expect(screen.queryByRole('button', { name: 'Preview a.pdf' })).not.toBeInTheDocument()
+  })
+
   it('opens a ready PDF directly in the remembered Reading view', async () => {
     useUIStore.getState().setDocumentView('reading')
     render(<PostFiles post={withPdf('READY')} />)

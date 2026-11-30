@@ -104,6 +104,30 @@ describe('FilesService', () => {
       expect(filesRepositoryMock.findReadingDoc).toHaveBeenCalledWith('p1', 'f1')
     })
 
+    it('turns image keys into browser URLs and leaves other blocks alone', async () => {
+      storageServiceMock.generatePresignedDownloadUrl.mockResolvedValue('https://cdn/signed')
+      filesRepositoryMock.findReadingDoc.mockResolvedValue({
+        version: 6,
+        source: 'docx',
+        blocks: [
+          { type: 'paragraph', runs: [{ text: 'Hi' }] },
+          { type: 'image', fileKey: 'reading/f1/1.png', alt: 'Chart' },
+        ],
+      })
+
+      await expect(service.getReadingDoc('p1', 'f1', ALL)).resolves.toEqual({
+        version: 6,
+        source: 'docx',
+        blocks: [
+          { type: 'paragraph', runs: [{ text: 'Hi' }] },
+          { type: 'image', fileKey: 'reading/f1/1.png', alt: 'Chart', url: 'https://cdn/signed' },
+        ],
+      })
+      expect(storageServiceMock.generatePresignedDownloadUrl).toHaveBeenCalledWith(
+        'reading/f1/1.png',
+      )
+    })
+
     it('answers 404 when the post has no reading doc for that file', async () => {
       filesRepositoryMock.findReadingDoc.mockResolvedValue(null)
 

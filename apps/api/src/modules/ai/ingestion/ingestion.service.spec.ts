@@ -419,10 +419,46 @@ describe('IngestionService', () => {
 
     await service.ingestFile('f1')
 
-    expect(readingDocsMock.buildAndStore).toHaveBeenCalledWith('f1', buffer)
+    expect(readingDocsMock.buildAndStore).toHaveBeenCalledWith('f1', buffer, 'application/pdf')
     expect(ops).toEqual(['status:PROCESSING', 'extract', 'status:PENDING'])
     expect(prismaMock.postChunk.deleteMany).not.toHaveBeenCalled()
     expect(embeddingMock.embedDocuments).not.toHaveBeenCalled()
+  })
+
+  describe('Word files', () => {
+    const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+
+    beforeEach(() => {
+      prismaMock.file.findUnique.mockResolvedValue({ ...file, mimeType: DOCX })
+      extractorMock.extractFromBuffer = extractorMock.extractFromKey
+    })
+
+    it('builds the Reading view for a .docx with embeddings disabled', async () => {
+      embeddingMock.enabled = false
+      const buffer = Buffer.from('a docx')
+      extractorMock.download = jest.fn().mockResolvedValue(buffer)
+
+      await service.ingestFile('f1')
+
+      expect(readingDocsMock.buildAndStore).toHaveBeenCalledWith('f1', buffer, DOCX)
+    })
+
+    it('does not build when the archive guard rejects the file', async () => {
+      extractorMock.extractFromBuffer = jest.fn().mockRejectedValue(new Error('Archive too large'))
+
+      await service.ingestFile('f1')
+
+      expect(readingDocsMock.buildAndStore).not.toHaveBeenCalled()
+      expect(lastStatusData().ingestStatus).toBe('FAILED')
+    })
+
+    it('leaves an old .doc without a Reading view', async () => {
+      prismaMock.file.findUnique.mockResolvedValue({ ...file, mimeType: 'application/msword' })
+
+      await service.ingestFile('f1')
+
+      expect(readingDocsMock.buildAndStore).not.toHaveBeenCalled()
+    })
   })
 
   it('keeps Reading view eligible for retry when the PDF download fails', async () => {
