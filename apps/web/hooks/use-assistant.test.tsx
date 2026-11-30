@@ -1,0 +1,238 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, renderHook, waitFor } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import type { ReactNode } from 'react'
+import { ApiError } from '@/src/lib/api/fetcher'
+import type { AssistantStreamEvent } from '@/src/lib/api/assistant-stream'
+import { useAssistant } from '@/hooks/use-assistant'
+
+const mocks = vi.hoisted(() => ({
+  events: [] as unknown[],
+  streamError: null as Error | null,
+  stream: vi.fn(),
+  create: vi.fn(),
+  getMessages: vi.fn(),
+  listActions: vi.fn(),
+  confirm: vi.fn(),
+  cancel: vi.fn(),
+  remove: vi.fn(),
+}))
+
+vi.mock('@/src/lib/api/assistant-stream', () => ({
+  streamAssistantMessage: (...args: unknown[]) => {
+    mocks.stream(...args)
+    return (async function* () {
+      for (const event of mocks.events) yield event as AssistantStreamEvent
+      if (mocks.streamError) throw mocks.streamError
+    })()
+  },
+}))
+vi.mock('@/src/lib/api/generated/assistant/assistant', () => ({
+  getAssistantControllerStatusQueryKey: () => ['/api/assistant/status'],
+  getAssistantControllerListConversationsQueryKey: () => ['/api/assistant/conversations'],
+  useAssistantControllerStatus: () => ({ data: { data: { enabled: true, remainingToday: 42 } } }),
+  useAssistantControllerListConversations: () => ({
+    data: { data: [{ id: 'c9', title: 'Older chat', updatedAt: '2026-11-29T10:00:00Z' }] },
+  }),
+  assistantControllerCreateConversation: mocks.create,
+  assistantControllerGetMessages: mocks.getMessages,
+  assistantControllerListActions: mocks.listActions,
+  assistantControllerConfirmAction: mocks.confirm,
+  assistantControllerCancelAction: mocks.cancel,
+  assistantControllerRemove: mocks.remove,
+}))
+
+// Node 26's own localStorage can shadow jsdom's, so the test brings a plain one.
+const store = new Map<string, string>()
+vi.stubGlobal('localStorage', {
+  getItem: (key: string) => store.get(key) ?? null,
+  setItem: (key: string, value: string) => void store.set(key, value),
+  removeItem: (key: string) => void store.delete(key),
+  clear: () => store.clear(),
+})
+
+function setup() {
+  const client = new QueryClient()
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  )
+  return renderHook(() => useAssistant(), { wrapper })
+}
+
+describe('useAssistant', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    localStorage.clear()
+    mocks.events = []
+    mocks.streamError = null
+    mocks.create.mockResolvedValue({ data: { id: 'c1', title: 'New chat' } })
+    mocks.listActions.mockResolvedValue({ data: [] })
+  })
+
+  it('starts a conversation on the first message and sends the page with it', async () => {
+    mocks.events = [{ type: 'done', messageId: 'm1' }]
+    const { result } = setup()
+
+    await act(() => result.current.send('Explain this', { route: '/posts/p1', postId: 'p1' }))
+
+    expect(mocks.create).toHaveBeenCalledTimes(1)
+    expect(mocks.stream).toHaveBeenCalledWith(
+      'c1',
+      'Explain this',
+      { route: '/posts/p1', postId: 'p1' },
+      expect.any(AbortSignal),
+    )
+    expect(result.current.conversationId).toBe('c1')
+  })
+
+  it('builds the reply from the stream, with its steps and sources', async () => {
+    mocks.events = [
+      { type: 'tool_call', name: 'get_post', label: 'Reading this note…' },
+      { type: 'text', delta: 'Convert it ' },
+      { type: 'text', delta: 'first.' },
+      { type: 'sources', posts: [{ id: 'p1', title: 'Week 1' }] },
+      { type: 'done', messageId: 'm1' },
+    ]
+    const { result } = setup()
+
+    await act(() => result.current.send('Why does "5" + 1 fail?', null))
+
+    expect(result.current.messages).toEqual([
+      expect.objectContaining({ role: 'user', content: 'Why does "5" + 1 fail?' }),
+      expect.objectContaining({
+        role: 'assistant',
+        content: 'Convert it first.',
+        steps: ['Reading this note…'],
+        sources: [{ id: 'p1', title: 'Week 1' }],
+      }),
+    ])
+    expect(result.current.isPending).toBe(false)
+  })
+
+  it('waits for the student before an action runs, then confirms it', async () => {
+    mocks.events = [
+      { type: 'action', id: 'a1', summary: 'Save Week 1 to your saved posts' },
+      { type: 'done', messageId: 'm1' },
+    ]
+    mocks.confirm.mockResolvedValue({ data: { id: 'a1', status: 'CONFIRMED' } })
+    const { result } = setup()
+
+    await act(() => result.current.send('Save it', null))
+    expect(result.current.pendingActions).toEqual([
+      { id: 'a1', summary: 'Save Week 1 to your saved posts' },
+    ])
+    expect(mocks.confirm).not.toHaveBeenCalled()
+
+    await act(() => result.current.confirm('a1'))
+
+    expect(mocks.confirm).toHaveBeenCalledWith('a1')
+    expect(result.current.pendingActions).toEqual([])
+    expect(result.current.actionNotes).toEqual([{ id: 'a1', text: 'Done.' }])
+  })
+
+  it('cancels an action without running it', async () => {
+    mocks.events = [{ type: 'action', id: 'a1', summary: 'Delete my post' }]
+    mocks.cancel.mockResolvedValue({ data: { id: 'a1', status: 'CANCELLED' } })
+    const { result } = setup()
+
+    await act(() => result.current.send('Delete it', null))
+    await act(() => result.current.cancel('a1'))
+
+    expect(mocks.cancel).toHaveBeenCalledWith('a1')
+    expect(mocks.confirm).not.toHaveBeenCalled()
+    expect(result.current.pendingActions).toEqual([])
+    expect(result.current.actionNotes).toEqual([{ id: 'a1', text: 'Cancelled.' }])
+  })
+
+  it('says when an action failed', async () => {
+    mocks.events = [{ type: 'action', id: 'a1', summary: 'Save Week 1' }]
+    mocks.confirm.mockResolvedValue({
+      data: { id: 'a1', status: 'FAILED', error: 'That post was deleted' },
+    })
+    const { result } = setup()
+
+    await act(() => result.current.send('Save it', null))
+    await act(() => result.current.confirm('a1'))
+
+    expect(result.current.actionNotes).toEqual([{ id: 'a1', text: 'That post was deleted' }])
+  })
+
+  it('marks the Assistant unavailable on a 503 and keeps the question', async () => {
+    mocks.streamError = new ApiError('The Assistant is turned off', 503)
+    const { result } = setup()
+
+    await act(() => result.current.send('Hi', null))
+
+    expect(result.current.unavailable).toBe(true)
+    expect(result.current.messages).toEqual([
+      expect.objectContaining({ role: 'user', content: 'Hi' }),
+    ])
+  })
+
+  it('shows the server message when the daily limit is used up', async () => {
+    mocks.streamError = new ApiError('You have used all 50 messages for today', 429)
+    const { result } = setup()
+
+    await act(() => result.current.send('Hi', null))
+
+    expect(result.current.error).toBe('You have used all 50 messages for today')
+    expect(result.current.unavailable).toBe(false)
+  })
+
+  it('opens a saved conversation with its messages and waiting actions', async () => {
+    mocks.getMessages.mockResolvedValue({
+      data: [
+        { id: 'm1', role: 'USER', content: 'Hi', createdAt: '' },
+        { id: 'm2', role: 'MODEL', content: 'Hello!', createdAt: '' },
+      ],
+    })
+    mocks.listActions.mockResolvedValue({
+      data: [
+        { id: 'a1', summary: 'Save Week 1', status: 'PENDING' },
+        { id: 'a0', summary: 'Old one', status: 'CONFIRMED' },
+      ],
+    })
+    const { result } = setup()
+
+    await act(() => result.current.openConversation('c9'))
+
+    expect(mocks.getMessages).toHaveBeenCalledWith('c9')
+    expect(result.current.conversationId).toBe('c9')
+    expect(result.current.messages).toEqual([
+      expect.objectContaining({ role: 'user', content: 'Hi' }),
+      expect.objectContaining({ role: 'assistant', content: 'Hello!' }),
+    ])
+    expect(result.current.pendingActions).toEqual([{ id: 'a1', summary: 'Save Week 1' }])
+  })
+
+  it('comes back to the last conversation after a reload', async () => {
+    localStorage.setItem('assistant:conversation', 'c9')
+    mocks.getMessages.mockResolvedValue({ data: [] })
+
+    setup()
+
+    await waitFor(() => expect(mocks.getMessages).toHaveBeenCalledWith('c9'))
+  })
+
+  it('starts fresh on a new chat', async () => {
+    mocks.events = [{ type: 'done', messageId: 'm1' }]
+    const { result } = setup()
+    await act(() => result.current.send('Hi', null))
+
+    act(() => result.current.newChat())
+
+    expect(result.current.conversationId).toBeNull()
+    expect(result.current.messages).toEqual([])
+    expect(localStorage.getItem('assistant:conversation')).toBeNull()
+  })
+
+  it('reads the daily count and the saved conversations', () => {
+    const { result } = setup()
+
+    expect(result.current.enabled).toBe(true)
+    expect(result.current.remainingToday).toBe(42)
+    expect(result.current.conversations).toEqual([
+      { id: 'c9', title: 'Older chat', updatedAt: '2026-11-29T10:00:00Z' },
+    ])
+  })
+})

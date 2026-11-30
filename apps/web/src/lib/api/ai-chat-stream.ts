@@ -36,7 +36,7 @@ const GENERIC_FAILURE = 'An error occurred'
  * The status is what the caller keys on, so an unreadable body degrades the message rather than
  * replacing the status with a parse failure.
  */
-async function errorFromResponse(response: Response): Promise<ApiError> {
+export async function errorFromResponse(response: Response): Promise<ApiError> {
   try {
     const body = (await response.json()) as { message?: string }
     return new ApiError(body?.message ?? GENERIC_FAILURE, response.status)
@@ -53,8 +53,10 @@ async function errorFromResponse(response: Response): Promise<ApiError> {
  * Returns the events found plus the unconsumed remainder, which is the half-frame that has to
  * wait for the next network chunk.
  */
-export function parseSseFrames(buffered: string): {
-  events: AiChatStreamEvent[]
+export function parseSseFrames<E = AiChatStreamEvent>(
+  buffered: string,
+): {
+  events: E[]
   rest: string
 } {
   const normalised = buffered.replace(/\r\n/g, '\n')
@@ -63,7 +65,7 @@ export function parseSseFrames(buffered: string): {
   // empty string when the chunk happened to end on a boundary.
   const rest = frames.pop() ?? ''
 
-  const events: AiChatStreamEvent[] = []
+  const events: E[] = []
   for (const frame of frames) {
     const data = frame
       .split('\n')
@@ -73,7 +75,7 @@ export function parseSseFrames(buffered: string): {
     if (!data) continue
 
     try {
-      events.push(JSON.parse(data) as AiChatStreamEvent)
+      events.push(JSON.parse(data) as E)
     } catch {
       // A frame we cannot parse is not worth destroying a good answer over; the terminal `done`
       // or `error` event is what the caller waits on.
