@@ -1,3 +1,4 @@
+import { COURSE_LIMITS } from '@unishare/config'
 import {
   BadRequestException,
   ConflictException,
@@ -23,7 +24,7 @@ import { CourseModuleOutlineEntryDto } from './dto/course-module-outline-entry.d
 import { SuggestCourseFileDto, SuggestCoursesDto } from './dto/suggest-courses.dto'
 import { MATCH_MIN_SIMILARITY } from './courses.constants'
 
-const MAX_MATCH_FILES = 5
+const MAX_MATCH_FILES = COURSE_LIMITS.matchFilesMax
 const MAX_FILE_SAMPLE_CHARS = 4_000
 const MAX_TOTAL_SAMPLE_CHARS = 12_000
 type SuggestionCandidate = { id: string; code: string; name: string }

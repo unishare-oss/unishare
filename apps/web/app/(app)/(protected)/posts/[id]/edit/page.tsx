@@ -1,5 +1,7 @@
 'use client'
 
+import { POST_LIMITS } from '@unishare/config'
+
 import { use, useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
@@ -8,7 +10,8 @@ import { z } from 'zod'
 import { toast } from 'sonner'
 import { PageHeader } from '@/components/shared/page-header'
 import { LoadingSpinner } from '@/components/shared/loading-spinner'
-import { DetailsStep } from '@/components/posts/details-step'
+import { DESCRIPTION_TOO_LONG, DetailsStep, TITLE_TOO_LONG } from '@/components/posts/details-step'
+import { charCount } from '@/lib/text-limit'
 import { FilesStep } from '@/components/posts/files-step'
 import { Button } from '@/components/ui/button'
 import type { CreatePostFormValues } from '@/lib/posts/form-types'
@@ -33,8 +36,15 @@ import {
 
 const baseEditPostSchema = z
   .object({
-    title: z.string().trim().min(3, 'Title must be at least 3 characters'),
-    description: z.string().trim(),
+    title: z
+      .string()
+      .trim()
+      .min(POST_LIMITS.titleMin, `Title must be at least ${POST_LIMITS.titleMin} characters`)
+      .refine((v) => charCount(v) <= POST_LIMITS.titleMax, TITLE_TOO_LONG),
+    description: z
+      .string()
+      .trim()
+      .refine((v) => charCount(v) <= POST_LIMITS.descriptionMax, DESCRIPTION_TOO_LONG),
     year: yearSchema,
     semester: semesterSchema,
     moduleNum: moduleNumberSchema,

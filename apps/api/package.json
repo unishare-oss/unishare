@@ -57,6 +57,7 @@
     "@socket.io/redis-adapter": "^8.3.0",
     "@thallesp/nestjs-better-auth": "^2.8.0",
     "@unishare-oss/unitheme": "0.2.0",
+    "@unishare/config": "workspace:*",
     "@unishare/types": "workspace:*",
     "@willsoto/nestjs-prometheus": "^6.1.0",
     "bcryptjs": "^3.0.3",

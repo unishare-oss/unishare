@@ -1,3 +1,4 @@
+import { POST_LIMITS } from '@unishare/config'
 import {
   IsBoolean,
   IsEnum,
@@ -28,15 +29,15 @@ export class CreatePostDto {
   @IsString()
   courseId: string
 
-  @ApiProperty({ minLength: 3, maxLength: 200 })
+  @ApiProperty({ minLength: POST_LIMITS.titleMin, maxLength: POST_LIMITS.titleMax })
   @IsString()
-  @MinLength(3)
-  @MaxLength(200)
+  @MinLength(POST_LIMITS.titleMin)
+  @MaxLength(POST_LIMITS.titleMax)
   title: string
 
-  @ApiProperty({ maxLength: 2000 })
+  @ApiProperty({ maxLength: POST_LIMITS.descriptionMax })
   @IsString()
-  @MaxLength(2000)
+  @MaxLength(POST_LIMITS.descriptionMax)
   description: string
 
   @ApiPropertyOptional({ default: false })
@@ -45,10 +46,10 @@ export class CreatePostDto {
   isAnonymous?: boolean
 
   @IsOptional()
-  @ApiPropertyOptional({ maxLength: 500 })
+  @ApiPropertyOptional({ maxLength: POST_LIMITS.externalUrlMax })
   @ValidateIf((o: CreatePostDto) => o.externalUrl != null && o.externalUrl !== '')
   @IsUrl({ protocols: ['https'], require_protocol: true })
-  @MaxLength(500)
+  @MaxLength(POST_LIMITS.externalUrlMax)
   externalUrl?: string
 
   @ApiPropertyOptional({ minimum: 1900, maximum: 2100 })
@@ -85,6 +86,6 @@ export class CreatePostDto {
   @IsArray()
   @IsString({ each: true })
   @ArrayMinSize(0)
-  @ArrayMaxSize(5)
+  @ArrayMaxSize(POST_LIMITS.tagsMax)
   tags?: string[]
 }

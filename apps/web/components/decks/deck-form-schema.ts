@@ -1,15 +1,16 @@
+import { DECK_LIMITS } from '@unishare/config'
 import { z } from 'zod'
 import type {
   CreateDeckDtoTone,
   CreateDeckDtoVerbosity,
 } from '@/src/lib/api/generated/unishareAPI.schemas'
 
-export const MIN_SLIDES = 3
-/** Mirrors MAX_SLIDES in the API's decks.constants.ts, which explains why it is 14. */
-export const MAX_SLIDES = 14
-export const MAX_PROMPT = 2000
-export const MIN_PROMPT = 10
-export const MAX_INSTRUCTIONS = 1000
+export const MIN_SLIDES = DECK_LIMITS.slidesMin
+/** Shared with the API; its decks.constants.ts explains why it is 14. */
+export const MAX_SLIDES = DECK_LIMITS.slidesMax
+export const MAX_PROMPT = DECK_LIMITS.promptMax
+export const MIN_PROMPT = DECK_LIMITS.promptMin
+export const MAX_INSTRUCTIONS = DECK_LIMITS.instructionsMax
 
 export const TONES: { value: CreateDeckDtoTone; label: string }[] = [
   { value: 'default', label: 'Default' },

@@ -1,4 +1,7 @@
 'use client'
+import { clampChars } from '@/lib/text-limit'
+
+import { COMMENT_LIMITS } from '@unishare/config'
 
 import { Button } from '@/components/ui/button'
 import { MentionTextarea } from '@/components/post-detail/mention-textarea'
@@ -45,9 +48,17 @@ export function CommentEditor({
   return (
     <div className="space-y-3">
       {onPick ? (
-        <MentionTextarea {...shared} onValueChange={onChange} onPick={onPick} />
+        <MentionTextarea
+          {...shared}
+          maxChars={COMMENT_LIMITS.contentMax}
+          onValueChange={onChange}
+          onPick={onPick}
+        />
       ) : (
-        <Textarea {...shared} onChange={(event) => onChange(event.target.value)} />
+        <Textarea
+          {...shared}
+          onChange={(event) => onChange(clampChars(event.target.value, COMMENT_LIMITS.contentMax))}
+        />
       )}
       <div className="flex items-center justify-between gap-2">
         <span className="text-[11px] text-text-muted select-none">

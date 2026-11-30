@@ -1,3 +1,4 @@
+import { DECK_LIMITS } from '@unishare/config'
 import { ApiPropertyOptional } from '@nestjs/swagger'
 import { IsOptional, IsString, MaxLength, MinLength } from 'class-validator'
 
@@ -20,6 +21,6 @@ export class UpdateDeckDto {
   @MinLength(1)
   // Matches the cap in decks.processor.ts titleFor(), so a renamed deck cannot exceed what a
   // generated one can.
-  @MaxLength(120)
+  @MaxLength(DECK_LIMITS.titleMax)
   title?: string
 }

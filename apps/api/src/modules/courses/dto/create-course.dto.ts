@@ -1,17 +1,18 @@
+import { COURSE_LIMITS } from '@unishare/config'
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger'
 import { IsInt, IsOptional, IsString, Max, MaxLength, Min, MinLength } from 'class-validator'
 
 export class CreateCourseDto {
-  @ApiProperty({ minLength: 2, maxLength: 20 })
+  @ApiProperty({ minLength: COURSE_LIMITS.codeMin, maxLength: COURSE_LIMITS.codeMax })
   @IsString()
-  @MinLength(2)
-  @MaxLength(20)
+  @MinLength(COURSE_LIMITS.codeMin)
+  @MaxLength(COURSE_LIMITS.codeMax)
   code: string
 
-  @ApiProperty({ minLength: 2, maxLength: 100 })
+  @ApiProperty({ minLength: COURSE_LIMITS.nameMin, maxLength: COURSE_LIMITS.nameMax })
   @IsString()
-  @MinLength(2)
-  @MaxLength(100)
+  @MinLength(COURSE_LIMITS.nameMin)
+  @MaxLength(COURSE_LIMITS.nameMax)
   name: string
 
   @ApiPropertyOptional({ nullable: true, type: Number, minimum: 1, maximum: 6 })

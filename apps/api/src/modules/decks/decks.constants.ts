@@ -1,3 +1,4 @@
+import { DECK_LIMITS } from '@unishare/config'
 /** Queue name. Also the Redis key prefix BullMQ derives its lists from. */
 export const DECK_QUEUE = 'decks'
 
@@ -83,7 +84,7 @@ export const MAX_ATTEMPTS = 3
  */
 export const RETRY_BACKOFF_MS = 120_000
 
-export const MIN_SLIDES = 3
+export const MIN_SLIDES = DECK_LIMITS.slidesMin
 
 /**
  * Fourteen, and what binds it now is our own deadline rather than the provider's limits.
@@ -110,9 +111,9 @@ export const MIN_SLIDES = 3
  * consequences for how long a student stares at a progress bar.
  *
  * Raising this without the batch size and the pause just moves the failure back to where it
- * was. Mirrored in apps/web/components/decks/deck-form-schema.ts.
+ * was. The number itself is DECK_LIMITS.slidesMax in @unishare/config, shared with the web form.
  */
-export const MAX_SLIDES = 14
+export const MAX_SLIDES = DECK_LIMITS.slidesMax
 export const DEFAULT_SLIDES = 8
 
 /**
