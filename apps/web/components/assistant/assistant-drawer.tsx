@@ -56,7 +56,13 @@ function SearchSuggestions({ html }: { html: string }) {
       a.rel = 'noopener noreferrer'
     }
   }, [html])
-  return <div ref={host} data-testid="search-suggestions" className="pt-1" />
+  return (
+    <div
+      ref={host}
+      data-testid="search-suggestions"
+      className="min-w-0 max-w-full overflow-x-auto overscroll-x-contain pt-1"
+    />
+  )
 }
 
 function TurnFooter({
@@ -93,7 +99,7 @@ function TurnFooter({
   const link =
     'relative text-ink underline decoration-line underline-offset-4 hover:decoration-ink max-md:after:absolute max-md:after:inset-x-0 max-md:after:-inset-y-3.5'
   return (
-    <div className="grid gap-0.5 text-[13px] text-muted-foreground">
+    <div className="grid min-w-0 gap-0.5 text-[13px] text-muted-foreground">
       {collapseSteps(turn.steps).map(({ step, times }, i) => (
         <p key={i}>{times > 1 ? `${step} ×${times}` : step}</p>
       ))}

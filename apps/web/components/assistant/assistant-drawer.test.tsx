@@ -318,6 +318,9 @@ describe('AssistantDrawer', () => {
     expect(link.getAttribute('target')).toBe('_blank')
     expect(link.getAttribute('rel')).toContain('noopener')
     const host = screen.getByTestId('search-suggestions')
+    // Google's strip is wider than the drawer: it scrolls inside the reply instead of widening it.
+    expect(host.className).toContain('overflow-x-auto')
+    expect(host.className).toContain('min-w-0')
     expect(host.shadowRoot?.innerHTML).toContain('latest python version')
     const chip = host.shadowRoot!.querySelector('a')!
     expect(chip.getAttribute('target')).toBe('_blank')
