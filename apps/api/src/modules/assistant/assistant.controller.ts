@@ -149,13 +149,18 @@ export class AssistantController {
       dto.context,
     )
     const iterator = stream[Symbol.asyncIterator]()
-    const first = await iterator.next()
-
+    // Listen before the first chunk: Gemini can take seconds to start, and a student who leaves
+    // in that time should stop the generation too.
     let clientGone = false
     res.on('close', () => {
       clientGone = true
       abort.abort()
     })
+    const first = await iterator.next()
+    if (clientGone) {
+      await iterator.return?.(undefined)
+      return
+    }
 
     res.writeHead(200, SSE_HEADERS)
     res.flushHeaders?.()
@@ -172,7 +177,11 @@ export class AssistantController {
       this.logger.warn(`Assistant stream failed for conversation ${id}: ${String(err)}`)
       if (!clientGone) res.write(formatSseEvent({ type: 'error', status, message }))
     } finally {
-      await iterator.return?.(undefined)
+      try {
+        await iterator.return?.(undefined)
+      } catch (err) {
+        this.logger.warn(`Assistant stream cleanup failed for conversation ${id}: ${String(err)}`)
+      }
       res.end()
     }
   }

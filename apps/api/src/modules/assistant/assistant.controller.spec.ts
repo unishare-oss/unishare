@@ -147,6 +147,46 @@ describe('AssistantController', () => {
     })
   })
 
+  describe('cleanup', () => {
+    it('aborts when the student leaves before the first chunk arrives', async () => {
+      let signal: AbortSignal | undefined
+      const res = fakeResponse()
+      service.sendMessage.mockImplementation(async function* (
+        _id: string,
+        _u: unknown,
+        _t: string,
+        s: AbortSignal,
+      ) {
+        signal = s
+        res.emit('close')
+        yield { type: 'text', delta: 'late' }
+      })
+
+      await controller.sendMessage('c1', { text: 'Hello' }, SESSION, res as unknown as Response)
+
+      expect(signal?.aborted).toBe(true)
+      expect(res.write).not.toHaveBeenCalled()
+    })
+
+    it('still ends the response when saving the interrupted reply fails', async () => {
+      const res = fakeResponse()
+      service.sendMessage.mockImplementation(async function* () {
+        try {
+          yield { type: 'text', delta: 'a' }
+          res.emit('close')
+          yield { type: 'text', delta: 'b' }
+        } finally {
+          // eslint-disable-next-line no-unsafe-finally
+          throw new Error('db down')
+        }
+      })
+
+      await controller.sendMessage('c1', { text: 'Hello' }, SESSION, res as unknown as Response)
+
+      expect(res.end).toHaveBeenCalled()
+    })
+  })
+
   describe('actions', () => {
     it('confirms and cancels as the signed-in student', async () => {
       await expect(controller.confirmAction('a1', SESSION)).resolves.toEqual({

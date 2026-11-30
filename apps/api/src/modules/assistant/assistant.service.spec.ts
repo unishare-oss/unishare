@@ -359,6 +359,66 @@ describe('AssistantService', () => {
       ])
     })
 
+    it('starts the history with a student message when the window opens on a reply', async () => {
+      const turns = [
+        { role: 'model', parts: [{ functionCall: { name: 'search_posts', args: {} } }] },
+        { role: 'user', parts: [{ functionResponse: { name: 'search_posts', response: {} } }] },
+        { role: 'model', parts: [{ text: 'Found one.' }] },
+      ]
+      repo.recentMessages.mockResolvedValue([
+        { role: 'MODEL', content: 'Found one.', parts: turns },
+        { role: 'USER', content: 'thanks', parts: null },
+      ])
+
+      await collect(service.sendMessage('c1', STUDENT, 'thanks'))
+
+      expect(agent.stream.mock.calls[0][0]).toEqual([{ role: 'user', parts: [{ text: 'thanks' }] }])
+    })
+
+    it('leaves out saved turns that have no parts, which Gemini would refuse', async () => {
+      repo.recentMessages.mockResolvedValue([
+        { role: 'USER', content: 'something blocked', parts: null },
+        {
+          role: 'MODEL',
+          content: "I can't help with that.",
+          parts: [{ role: 'model', parts: [] }],
+        },
+        { role: 'USER', content: 'ok', parts: null },
+      ])
+
+      await collect(service.sendMessage('c1', STUDENT, 'ok'))
+
+      expect(agent.stream.mock.calls[0][0]).toEqual([
+        { role: 'user', parts: [{ text: 'something blocked' }] },
+        { role: 'model', parts: [{ text: "I can't help with that." }] },
+        { role: 'user', parts: [{ text: 'ok' }] },
+      ])
+    })
+
+    it('gives the message back when Gemini fails before answering', async () => {
+      agent.stream.mockImplementation(async function* () {
+        yield* []
+        throw new ServiceUnavailableException('busy')
+      })
+      repo.deleteMessage = jest.fn()
+
+      await expect(collect(service.sendMessage('c1', STUDENT, 'hi'))).rejects.toThrow('busy')
+
+      expect(repo.deleteMessage).toHaveBeenCalledWith('m-user')
+    })
+
+    it('keeps the message once Gemini has started answering', async () => {
+      agent.stream.mockImplementation(async function* () {
+        yield { type: 'text' as const, delta: 'Half' }
+        throw new ServiceUnavailableException('busy')
+      })
+      repo.deleteMessage = jest.fn()
+
+      await expect(collect(service.sendMessage('c1', STUDENT, 'hi'))).rejects.toThrow('busy')
+
+      expect(repo.deleteMessage).not.toHaveBeenCalled()
+    })
+
     it('tells Gemini which page the student is on', async () => {
       await collect(
         service.sendMessage('c1', STUDENT, 'explain this', undefined, {
@@ -529,6 +589,35 @@ describe('AssistantService', () => {
         expect(audit.record).not.toHaveBeenCalled()
       })
 
+      it('does not show internal error text when an unexpected error stops the action', async () => {
+        repo.findAction.mockResolvedValue(ACTION)
+        repo.claimAction.mockResolvedValue(true)
+        tools.runConfirmed.mockRejectedValue(
+          new Error('Invalid `prisma.comment.create()` invocation: foreign key failed'),
+        )
+
+        const outcome = await service.confirmAction('a1', STUDENT)
+
+        expect(outcome).toMatchObject({ status: 'FAILED' })
+        expect(outcome).not.toMatchObject({ error: expect.stringContaining('prisma') })
+        expect(repo.finishAction).toHaveBeenCalledWith('a1', 'FAILED', {
+          error: (outcome as { error: string }).error,
+        })
+      })
+
+      it('still reports a done action as done when saving its result fails', async () => {
+        repo.findAction.mockResolvedValue(ACTION)
+        repo.claimAction.mockResolvedValue(true)
+        tools.runConfirmed.mockResolvedValue({ id: 'comment-1' })
+        repo.finishAction.mockRejectedValueOnce(new Error('db down'))
+
+        await expect(service.confirmAction('a1', STUDENT)).resolves.toMatchObject({
+          id: 'a1',
+          status: 'CONFIRMED',
+        })
+        expect(repo.finishAction).not.toHaveBeenCalledWith('a1', 'FAILED', expect.anything())
+      })
+
       it('answers 403 for a guest', async () => {
         await expect(service.confirmAction('a1', GUEST)).rejects.toThrow(ForbiddenException)
       })
@@ -558,7 +647,6 @@ describe('AssistantService', () => {
     })
 
     it('tells Gemini in the next turn what the student decided', async () => {
-      const lastReply = new Date('2026-11-11T10:00:00Z')
       repo.recentMessages.mockResolvedValue([
         {
           role: 'USER',
@@ -566,7 +654,12 @@ describe('AssistantService', () => {
           parts: null,
           createdAt: new Date('2026-11-11T09:59:00Z'),
         },
-        { role: 'MODEL', content: 'Waiting for you.', parts: null, createdAt: lastReply },
+        {
+          role: 'MODEL',
+          content: 'Waiting for you.',
+          parts: null,
+          createdAt: new Date('2026-11-11T10:00:00Z'),
+        },
         {
           role: 'USER',
           content: 'did it work?',
@@ -581,7 +674,8 @@ describe('AssistantService', () => {
 
       await collect(service.sendMessage('c1', STUDENT, 'did it work?'))
 
-      expect(repo.decidedActionsSince).toHaveBeenCalledWith('c1', lastReply)
+      // From the question that reply answered: a card can be decided while the reply streams.
+      expect(repo.decidedActionsSince).toHaveBeenCalledWith('c1', new Date('2026-11-11T09:59:00Z'))
       const history = agent.stream.mock.calls[0][0]
       const lastTurn = history.at(-1)
       expect(lastTurn.role).toBe('user')

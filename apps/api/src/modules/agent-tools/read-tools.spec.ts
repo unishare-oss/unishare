@@ -64,6 +64,23 @@ describe('read tools', () => {
     ])
   })
 
+  it('search_posts looks further when keeping one course, then keeps 8', async () => {
+    const others = Array.from({ length: 30 }, (_, i) =>
+      post({ id: `o${i}`, course: { code: 'MTH101' } }),
+    )
+    const wanted = Array.from({ length: 12 }, (_, i) =>
+      post({ id: `w${i}`, course: { code: 'CSC165' } }),
+    )
+    deps.posts.searchPosts.mockResolvedValue({ results: [...others, ...wanted] })
+
+    const result = (await tools.search_posts.run(CTX, { query: 'q', courseCode: 'CSC165' })) as {
+      posts: { id: string }[]
+    }
+
+    expect(deps.posts.searchPosts).toHaveBeenCalledWith('q', SCOPE, 50)
+    expect(result.posts.map((p) => p.id)).toEqual(wanted.slice(0, 8).map((p) => p.id))
+  })
+
   it('search_posts keeps only the course asked for', async () => {
     deps.posts.searchPosts.mockResolvedValue({
       results: [post(), post({ id: 'p2', course: { code: 'CSC165' } })],

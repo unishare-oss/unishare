@@ -4,6 +4,7 @@ import {
   HttpException,
   HttpStatus,
   Injectable,
+  Logger,
   NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common'
@@ -67,8 +68,23 @@ function decisionNote(decisions: Decision[]) {
 /** A saved message as Gemini history: a reply with function calls replays all of them. */
 function toContents(message: SavedMessage): Content[] {
   if (message.role === 'USER') return [{ role: 'user', parts: [{ text: message.content }] }]
-  if (Array.isArray(message.parts) && message.parts.length > 0) return message.parts as Content[]
+  // Gemini refuses a turn with no parts, so any saved that way are left out.
+  const saved = Array.isArray(message.parts)
+    ? (message.parts as Content[]).filter((c) => (c.parts?.length ?? 0) > 0)
+    : []
+  if (saved.length > 0) return saved
   return [{ role: 'model', parts: [{ text: message.content }] }]
+}
+
+/**
+ * The window of recent messages can open partway through a reply. Gemini wants the history to
+ * start with the student's own words, so anything before the first one is dropped.
+ */
+function fromFirstQuestion(history: Content[]): Content[] {
+  const start = history.findIndex(
+    (c) => c.role === 'user' && (c.parts ?? []).some((part) => typeof part.text === 'string'),
+  )
+  return start === -1 ? [] : history.slice(start)
 }
 
 function startOfTodayUtc(now = new Date()) {
@@ -86,6 +102,7 @@ function titleFrom(text: string) {
 
 @Injectable()
 export class AssistantService {
+  private readonly logger = new Logger(AssistantService.name)
   constructor(
     private readonly repo: AssistantRepository,
     private readonly agent: GeminiAgentService,
@@ -241,17 +258,25 @@ export class AssistantService {
       )
     }
 
-    await this.repo.addMessage(id, 'USER', text)
+    const question = await this.repo.addMessage(id, 'USER', text)
     if (conversation.title === DEFAULT_TITLE)
       await this.repo.renameConversation(id, titleFrom(text))
 
     const recent: SavedMessage[] = await this.repo.recentMessages(id, HISTORY_SIZE)
-    const history: Content[] = recent.flatMap((m) => toContents(m))
+    const history: Content[] = fromFirstQuestion(recent.flatMap((m) => toContents(m)))
 
-    // Tell Gemini what the student confirmed or cancelled since its last reply.
-    const lastReply = [...recent].reverse().find((m) => m.role === 'MODEL')
-    if (lastReply?.createdAt) {
-      const decisions = await this.repo.decidedActionsSince(id, lastReply.createdAt)
+    // Tell Gemini what the student confirmed or cancelled since it last heard from them. A card
+    // can be decided while its reply is still streaming, so this counts from the question that
+    // reply answered, not from when the reply was saved.
+    const newestFirst = [...recent].reverse()
+    const lastReply = newestFirst.findIndex((m) => m.role === 'MODEL')
+    const askedAt =
+      lastReply === -1
+        ? undefined
+        : newestFirst.slice(lastReply + 1).find((m) => m.role === 'USER')?.createdAt
+    const since = askedAt ?? newestFirst[lastReply]?.createdAt
+    if (lastReply !== -1 && since) {
+      const decisions = await this.repo.decidedActionsSince(id, since)
       const last = history[history.length - 1]
       if (decisions.length > 0 && last?.role === 'user') {
         last.parts = [...(last.parts ?? []), { text: decisionNote(decisions) }]
@@ -261,6 +286,7 @@ export class AssistantService {
     let reply = ''
     let turns: Content[] | undefined
     let finished = false
+    let answered = false
     try {
       const events = this.agent.stream(
         history,
@@ -274,6 +300,7 @@ export class AssistantService {
           continue
         }
         if (event.type === 'text') reply += event.delta
+        answered = true
         yield event
       }
       finished = true
@@ -286,6 +313,9 @@ export class AssistantService {
       if (!finished && reply.trim()) {
         await this.repo.addMessage(id, 'MODEL', `${reply.trim()} (interrupted)`)
       }
+      // Failed before any answer: take the question back, so it does not use up the daily limit
+      // or leave two questions in a row in the history.
+      if (!finished && !answered) await this.repo.deleteMessage(question.id)
     }
   }
 
@@ -312,8 +342,22 @@ export class AssistantService {
       throw new ConflictException('This action was already decided')
     }
 
+    let result: unknown
     try {
-      const result = await this.tools.runConfirmed(this.contextFor(user), action.tool, action.args)
+      result = await this.tools.runConfirmed(this.contextFor(user), action.tool, action.args)
+    } catch (err) {
+      // A refusal from the service says why (not found, forbidden); anything else is internal.
+      const error =
+        err instanceof HttpException ? err.message : 'That didn’t work. Nothing changed.'
+      if (!(err instanceof HttpException)) {
+        this.logger.warn(`Assistant action ${id} failed: ${String(err)}`)
+      }
+      await this.repo.finishAction(id, 'FAILED', { error })
+      return { id, status: 'FAILED' as const, error }
+    }
+
+    // The change is made. Bookkeeping that fails now must not report it as failed.
+    try {
       await this.repo.finishAction(id, 'CONFIRMED', result ?? null)
       this.audit.record({
         action: `assistant.${action.tool}` as AuditActionValue,
@@ -322,12 +366,10 @@ export class AssistantService {
         targetId: action.targetId,
         metadata: { via: 'assistant', actionId: id, args: action.args as Prisma.InputJsonValue },
       })
-      return { id, status: 'CONFIRMED' as const, result: result ?? null }
     } catch (err) {
-      const error = err instanceof Error ? err.message : 'Something went wrong'
-      await this.repo.finishAction(id, 'FAILED', { error })
-      return { id, status: 'FAILED' as const, error }
+      this.logger.error(`Assistant action ${id} ran but its result was not saved: ${String(err)}`)
     }
+    return { id, status: 'CONFIRMED' as const, result: result ?? null }
   }
 
   async cancelAction(id: string, user: AssistantUser) {

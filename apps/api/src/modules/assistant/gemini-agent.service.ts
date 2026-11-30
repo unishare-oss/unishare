@@ -120,10 +120,13 @@ export class GeminiAgentService {
         }
       }
 
+      // Saved turns are replayed on the next message, and Gemini refuses a turn with no parts. A
+      // blocked answer is saved as the refusal the student saw; an empty one is not saved at all.
+      if (parts.length === 0 && blocked && !sentText) parts.push({ text: SAFETY_REFUSAL })
       const modelTurn: Content = { role: 'model', parts }
       const calls = parts.filter((part) => part.functionCall)
       if (!useTools || calls.length === 0) {
-        produced.push(modelTurn)
+        if (parts.length > 0) produced.push(modelTurn)
         break
       }
 

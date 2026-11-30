@@ -8,6 +8,7 @@ import { computeYearLevel } from '@/common/utils/academic-year'
 import type { AgentTool, SourcePost, ToolContext } from './agent-tool.types'
 
 const SEARCH_LIMIT = 8
+const COURSE_SEARCH_LIMIT = 50
 const SUMMARY_LENGTH = 500
 const DESCRIPTION_LENGTH = 1500
 const SAVED_LIMIT = 20
@@ -69,10 +70,13 @@ export function readTools(deps: ReadToolDeps): AgentTool[] {
       }),
       label: () => 'Searching posts…',
       run: async (ctx, input: { query: string; courseCode?: string }) => {
-        const { results } = await deps.posts.searchPosts(input.query, ctx.scope, SEARCH_LIMIT)
         const code = input.courseCode?.toUpperCase()
+        // Search has no course filter, so look further when keeping one course, then cut to 8.
+        const limit = code ? COURSE_SEARCH_LIMIT : SEARCH_LIMIT
+        const { results } = await deps.posts.searchPosts(input.query, ctx.scope, limit)
         const rows = (results as PostLike[])
           .filter((p) => !code || p.course?.code?.toUpperCase() === code)
+          .slice(0, SEARCH_LIMIT)
           .map(postRow)
         return { posts: rows }
       },

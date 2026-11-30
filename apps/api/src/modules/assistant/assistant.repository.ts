@@ -110,6 +110,11 @@ export class AssistantRepository {
     return message
   }
 
+  /** Takes back a message that got no reply, so it does not count toward the daily limit. */
+  async deleteMessage(id: string) {
+    await this.prisma.assistantMessage.deleteMany({ where: { id } })
+  }
+
   createAction(data: {
     conversationId: string
     ownerId: string
