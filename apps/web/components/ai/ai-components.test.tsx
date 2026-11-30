@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { act, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { AiMessage, AiThinking, STILL_THINKING_AFTER_MS } from '@/components/ai/ai-message'
 import { AiSuggestedPrompts } from '@/components/ai/ai-suggested-prompts'
@@ -217,5 +217,34 @@ describe('AiComposer', () => {
 
     expect(screen.getByPlaceholderText('Ask…')).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled()
+  })
+})
+
+describe('AiComposer on phones', () => {
+  it('uses 16px text on phones, so iOS does not zoom the page when the box is tapped', () => {
+    render(<AiComposer onSend={vi.fn()} />)
+
+    const box = screen.getByRole('textbox')
+    expect(box.className).toContain('text-base')
+    expect(box.className).toContain('md:text-sm')
+  })
+
+  it('does not send on the Enter that finishes an IME character', () => {
+    const onSend = vi.fn()
+    render(<AiComposer onSend={onSend} />)
+    const box = screen.getByRole('textbox')
+
+    fireEvent.change(box, { target: { value: 'สวัสดี' } })
+    fireEvent.keyDown(box, { key: 'Enter', isComposing: true })
+    expect(onSend).not.toHaveBeenCalled()
+
+    fireEvent.keyDown(box, { key: 'Enter' })
+    expect(onSend).toHaveBeenCalledWith('สวัสดี')
+  })
+
+  it('gives Send a 44px touch target on phones', () => {
+    render(<AiComposer onSend={vi.fn()} />)
+
+    expect(screen.getByRole('button', { name: 'Send' }).className).toContain('max-md:size-11')
   })
 })

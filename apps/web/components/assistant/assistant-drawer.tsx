@@ -48,7 +48,9 @@ function TurnFooter({
         return control ? [control] : []
       })
   if (turn.steps.length === 0 && turn.sources.length === 0 && points.length === 0) return null
-  const link = 'text-ink underline decoration-line underline-offset-4 hover:decoration-ink'
+  // The links are small text; on a phone an invisible area around each takes a 44px tap.
+  const link =
+    'relative text-ink underline decoration-line underline-offset-4 hover:decoration-ink max-md:after:absolute max-md:after:inset-x-0 max-md:after:-inset-y-3.5'
   return (
     <div className="mt-1 grid gap-0.5 text-[13px] text-muted-foreground">
       {turn.steps.map((step, i) => (
@@ -118,10 +120,15 @@ function ActionCard({
         {action.summary}
       </p>
       <div className="flex items-center gap-2">
-        <Button size="sm" variant="brand" onClick={onConfirm}>
+        <Button size="sm" className="max-md:h-11" variant="brand" onClick={onConfirm}>
           Do it
         </Button>
-        <Button size="sm" variant="ghost" className="text-muted-foreground" onClick={onCancel}>
+        <Button
+          size="sm"
+          variant="ghost"
+          className="text-muted-foreground max-md:h-11"
+          onClick={onCancel}
+        >
           Not now
         </Button>
       </div>
@@ -152,6 +159,7 @@ function PastChats({ assistant, onPicked }: { assistant: Assistant; onPicked: ()
               <div className="flex gap-2 px-2">
                 <Button
                   size="sm"
+                  className="max-md:h-11"
                   variant="destructive"
                   autoFocus
                   onClick={() => {
@@ -161,7 +169,12 @@ function PastChats({ assistant, onPicked }: { assistant: Assistant; onPicked: ()
                 >
                   Delete chat
                 </Button>
-                <Button size="sm" variant="ghost" onClick={() => setDeleting(null)}>
+                <Button
+                  size="sm"
+                  className="max-md:h-11"
+                  variant="ghost"
+                  onClick={() => setDeleting(null)}
+                >
                   Keep
                 </Button>
               </div>
@@ -219,7 +232,7 @@ function PastChats({ assistant, onPicked }: { assistant: Assistant; onPicked: ()
               size="icon-sm"
               variant="ghost"
               aria-label={`Rename ${c.title}`}
-              className={icon}
+              className={cn(icon, 'max-md:size-11')}
               onClick={() => {
                 setName(c.title)
                 setEditing(c.id)
@@ -231,7 +244,7 @@ function PastChats({ assistant, onPicked }: { assistant: Assistant; onPicked: ()
               size="icon-sm"
               variant="ghost"
               aria-label={`Delete ${c.title}`}
-              className={icon}
+              className={cn(icon, 'max-md:size-11')}
               onClick={() => setDeleting(c.id)}
             >
               <Trash2 aria-hidden />
@@ -571,7 +584,7 @@ export function AssistantDrawer() {
               variant="ghost"
               aria-label="Past chats"
               aria-pressed={showHistory}
-              className={icon}
+              className={cn(icon, 'max-md:size-11')}
               onClick={() => setShowHistory((s) => !s)}
             >
               <History aria-hidden />
@@ -580,7 +593,7 @@ export function AssistantDrawer() {
               size="icon-sm"
               variant="ghost"
               aria-label="New chat"
-              className={icon}
+              className={cn(icon, 'max-md:size-11')}
               onClick={() => {
                 setShowHistory(false)
                 assistant.newChat()
@@ -592,14 +605,14 @@ export function AssistantDrawer() {
               size="icon-sm"
               variant="ghost"
               aria-label="Close (Esc)"
-              className={icon}
+              className={cn(icon, 'max-md:size-11')}
               onClick={() => setOpen(false)}
             >
               <X aria-hidden />
             </Button>
           </header>
 
-          <div className="flex-1 overflow-y-auto px-5 py-6" aria-live="polite">
+          <div className="flex-1 overflow-y-auto overscroll-contain px-5 py-6" aria-live="polite">
             {turnedOff ? (
               <Notice tone="info">Noto is turned off right now. Check back later.</Notice>
             ) : showHistory ? (

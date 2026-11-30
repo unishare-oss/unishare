@@ -50,4 +50,10 @@ describe('CopyReplyButton', () => {
 
     expect(screen.getByRole('button', { name: 'Copy reply' })).toBeInTheDocument()
   })
+
+  it('reaches a 44px touch target on phones without growing on screen', () => {
+    render(<CopyReplyButton text="Hello" />)
+
+    expect(screen.getByRole('button').className).toContain('max-md:after:-inset-y-3.5')
+  })
 })

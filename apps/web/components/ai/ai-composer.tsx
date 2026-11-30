@@ -52,7 +52,8 @@ export function AiComposer({
   }
 
   function handleKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
-    if (e.key === 'Enter' && !e.shiftKey) {
+    // The Enter that finishes a character in an IME (Thai, Japanese) is not a send.
+    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault()
       send()
     }
@@ -66,7 +67,8 @@ export function AiComposer({
         onChange={(e) => setInput(e.target.value)}
         onKeyDown={handleKeyDown}
         placeholder={placeholder}
-        className="resize-none min-h-[2.5rem] max-h-32 text-sm"
+        // 16px on phones: iOS zooms the page into any smaller text box on focus.
+        className="resize-none min-h-10 max-h-32 text-base md:text-sm"
         rows={1}
         disabled={disabled}
         maxLength={maxLength}
@@ -76,7 +78,7 @@ export function AiComposer({
         variant="ghost"
         onClick={send}
         disabled={!input.trim() || disabled}
-        className="shrink-0"
+        className="shrink-0 max-md:size-11"
         aria-label="Send"
       >
         <Send className="size-4" />

@@ -58,6 +58,51 @@ describe('AssistantDrawer', () => {
     mocks.assistant = assistant()
   })
 
+  it('gives every control in the drawer a 44px touch target on phones', () => {
+    mocks.assistant = assistant({
+      conversations: [{ id: 'c9', title: 'Recursion help', updatedAt: '2026-11-29T10:00:00Z' }],
+      pendingActions: [{ id: 'a1', summary: 'Save Week 1' }],
+    })
+    render(<AssistantDrawer />)
+    open()
+
+    for (const name of ['Past chats', 'New chat', /close/i, 'Do it', 'Not now']) {
+      expect(screen.getByRole('button', { name }).className).toMatch(/max-md:(size|h)-11/)
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Past chats' }))
+    for (const name of ['Rename Recursion help', 'Delete Recursion help']) {
+      expect(screen.getByRole('button', { name }).className).toContain('max-md:size-11')
+    }
+  })
+
+  it('stretches the small links under a reply to a 44px touch target on phones', () => {
+    mocks.assistant = assistant({
+      messages: [
+        {
+          key: 'a1',
+          role: 'assistant',
+          content: 'It is the Calendar link.',
+          steps: [],
+          sources: [{ id: 'p1', title: 'Week 1' }],
+          points: ['calendar'],
+        },
+      ],
+    })
+    render(<AssistantDrawer />)
+    open()
+
+    for (const name of ['Week 1', 'Open Calendar']) {
+      expect(screen.getByRole('link', { name }).className).toContain('max-md:after:-inset-y-3.5')
+    }
+  })
+
+  it('keeps scrolling inside the chat instead of moving the page behind it', () => {
+    render(<AssistantDrawer />)
+    open()
+
+    expect(drawer().querySelector('.overscroll-contain')).not.toBeNull()
+  })
+
   it('opens from the Noto button and closes on Escape', () => {
     render(<AssistantDrawer />)
     expect(screen.queryByRole('complementary', { name: 'Noto' })).toBeNull()
