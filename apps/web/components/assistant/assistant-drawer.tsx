@@ -1,0 +1,397 @@
+'use client'
+
+import { useEffect, useRef, useState } from 'react'
+import Link from 'next/link'
+import { usePathname } from 'next/navigation'
+import { History, Plus, Trash2, X } from 'lucide-react'
+import { Noto } from '@/components/noto/noto'
+import { Button } from '@/components/ui/button'
+import { AiComposer } from '@/components/ai/ai-composer'
+import { AiMessage, AiThinking } from '@/components/ai/ai-message'
+import { Notice } from '@/components/shared/notice'
+import { useAssistant, type AssistantTurn, type PendingAction } from '@/hooks/use-assistant'
+import { pageContextFor } from '@/lib/assistant/page-context'
+import { cn } from '@/lib/utils'
+
+type Assistant = ReturnType<typeof useAssistant>
+
+function starterQuestions(onPost: boolean) {
+  return [
+    onPost ? 'Explain this note simply' : 'Find notes for my next exam',
+    'What exams do I have soon?',
+    'Show my saved posts',
+  ]
+}
+
+/** What Noto did on the way and the notes it read, under its answer. */
+function TurnFooter({ turn }: { turn: AssistantTurn }) {
+  if (turn.steps.length === 0 && turn.sources.length === 0) return null
+  return (
+    <div className="mt-1 grid gap-0.5 text-[13px] text-muted-foreground">
+      {turn.steps.map((step, i) => (
+        <p key={i}>{step}</p>
+      ))}
+      {turn.sources.length > 0 && (
+        <p>
+          From{' '}
+          {turn.sources.map((source, i) => (
+            <span key={source.id}>
+              {i > 0 && ', '}
+              <Link
+                href={`/posts/${source.id}`}
+                className="text-ink underline decoration-line underline-offset-4 hover:decoration-ink"
+              >
+                {source.title}
+              </Link>
+            </span>
+          ))}
+        </p>
+      )}
+    </div>
+  )
+}
+
+function ActionCard({
+  action,
+  onConfirm,
+  onCancel,
+}: {
+  action: PendingAction
+  onConfirm: () => void
+  onCancel: () => void
+}) {
+  return (
+    <div className="grid gap-3 rounded-xl bg-brand-soft/60 p-4">
+      <p className="text-[15px] leading-snug text-ink">{action.summary}</p>
+      <div className="flex items-center gap-2">
+        <Button size="sm" variant="brand" onClick={onConfirm}>
+          Do it
+        </Button>
+        <Button size="sm" variant="ghost" className="text-muted-foreground" onClick={onCancel}>
+          Not now
+        </Button>
+      </div>
+    </div>
+  )
+}
+
+function PastChats({ assistant, onPicked }: { assistant: Assistant; onPicked: () => void }) {
+  if (assistant.conversations.length === 0) {
+    return <p className="text-[15px] text-muted-foreground">No past chats yet.</p>
+  }
+  return (
+    <ul className="grid divide-y divide-line">
+      {assistant.conversations.map((c) => (
+        <li key={c.id} className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => {
+              void assistant.openConversation(c.id)
+              onPicked()
+            }}
+            className={cn(
+              'min-w-0 flex-1 truncate rounded-lg px-2 py-2.5 text-left text-[15px] text-ink transition-colors hover:bg-surface-2',
+              c.id === assistant.conversationId && 'font-semibold',
+            )}
+          >
+            {c.title}
+          </button>
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            aria-label={`Delete ${c.title}`}
+            className="text-muted-foreground hover:text-ink"
+            onClick={() => void assistant.removeConversation(c.id)}
+          >
+            <Trash2 aria-hidden />
+          </Button>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+function Conversation({
+  assistant,
+  onAsk,
+  onPost,
+}: {
+  assistant: Assistant
+  onAsk: (text: string) => void
+  onPost: boolean
+}) {
+  const bottomRef = useRef<HTMLDivElement>(null)
+  const { messages, isPending } = assistant
+
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ block: 'nearest' })
+  }, [messages, assistant.pendingActions, assistant.actionNotes])
+
+  const actions = (
+    <>
+      {assistant.actionNotes.map((note) => (
+        <p key={note.id} role="status" className="text-[13px] text-muted-foreground">
+          {note.text}
+        </p>
+      ))}
+      {assistant.pendingActions.map((action) => (
+        <div key={action.id} className="mt-2">
+          <ActionCard
+            action={action}
+            onConfirm={() => void assistant.confirm(action.id)}
+            onCancel={() => void assistant.cancel(action.id)}
+          />
+        </div>
+      ))}
+      <div ref={bottomRef} />
+    </>
+  )
+
+  if (messages.length === 0) {
+    return (
+      <div className="grid gap-6">
+        <p className="text-[15px] leading-relaxed text-ink">
+          Hi! I can find notes, explain them and check your exams. What should we work on?
+        </p>
+        <div className="-mx-2 grid gap-1">
+          <p className="px-2 text-[13px] text-muted-foreground">Try asking</p>
+          <ul className="grid divide-y divide-line">
+            {starterQuestions(onPost).map((q) => (
+              <li key={q}>
+                <button
+                  type="button"
+                  disabled={isPending}
+                  onClick={() => onAsk(q)}
+                  className="w-full rounded-lg px-2 py-2.5 text-left text-[15px] text-ink transition-colors hover:bg-surface-2 focus-visible:bg-surface-2 active:scale-[0.99] disabled:opacity-50"
+                >
+                  {q}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+        <p className="text-[13px] leading-relaxed text-muted-foreground">
+          Noto uses Google Gemini. On the free tier, Google may use what you type to improve its
+          products, so leave out private details.
+        </p>
+        {actions}
+      </div>
+    )
+  }
+
+  const last = messages.length - 1
+  return (
+    <div className="grid gap-2">
+      {messages.map((turn, i) => {
+        const streaming = isPending && i === last && turn.role === 'assistant'
+        return (
+          <AiMessage
+            key={i}
+            message={turn}
+            streaming={streaming}
+            showCopy={!streaming}
+            footer={turn.role === 'assistant' ? <TurnFooter turn={turn} /> : undefined}
+            onReveal={
+              i === last ? () => bottomRef.current?.scrollIntoView({ block: 'nearest' }) : undefined
+            }
+          />
+        )
+      })}
+      {isPending && messages[last]?.role === 'user' && <AiThinking />}
+      {actions}
+    </div>
+  )
+}
+
+/** Noto in a press-down button, bottom right (above the tab bar on phones). */
+function NotoButton({ onOpen, pending }: { onOpen: () => void; pending: number }) {
+  return (
+    <div className="group fixed right-4 bottom-[calc(5.5rem+env(safe-area-inset-bottom))] z-40 md:right-5 md:bottom-5">
+      <span className="pointer-events-none absolute top-1/2 right-full mr-3 hidden -translate-y-1/2 items-center gap-2 rounded-lg bg-ink px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap text-background opacity-0 shadow-md transition-opacity group-hover:opacity-100 md:flex">
+        Ask Noto
+        <kbd className="rounded border border-background/30 px-1 font-mono text-[10px] font-normal">
+          Ctrl J
+        </kbd>
+      </span>
+      <button
+        type="button"
+        onClick={onOpen}
+        aria-label={pending ? `Ask Noto, ${pending} waiting for your OK` : 'Ask Noto'}
+        aria-keyshortcuts="Control+J Meta+J"
+        className="relative grid size-14.5 place-items-center rounded-full border-2 border-line bg-surface shadow-[0_4px_0_var(--color-line)] transition-[transform,box-shadow] duration-100 ease-out focus-visible:ring-4 focus-visible:ring-sky/40 focus-visible:outline-none active:translate-y-1 active:shadow-none md:size-16"
+      >
+        {/* Noto is larger than the circle, so it is centred absolutely and clipped. */}
+        <span className="relative size-full overflow-hidden rounded-full">
+          <span className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2">
+            <Noto
+              mood="popIn"
+              className="block size-[3.85rem] -translate-y-0.875 md:size-[4.4rem] md:-translate-y-1"
+            />
+          </span>
+        </span>
+        {pending > 0 && (
+          <span className="absolute -top-1 -right-1 grid size-5 place-items-center rounded-full bg-brand text-[11px] font-bold text-on-brand ring-2 ring-background">
+            {pending}
+          </span>
+        )}
+      </button>
+    </div>
+  )
+}
+
+/**
+ * Noto, the Assistant (US-41 to US-44): a button on every page the app shell renders except chat,
+ * and a drawer from the right edge (full screen on phones). It knows the page it was opened on.
+ */
+export function AssistantDrawer() {
+  const assistant = useAssistant()
+  const pathname = usePathname()
+  const context = pageContextFor(pathname)
+  const [open, setOpen] = useState(false)
+  const [showHistory, setShowHistory] = useState(false)
+  // The student can leave the page out; that holds until they move to another page.
+  const [pageLeftOutOn, setPageLeftOutOn] = useState<string | null>(null)
+  const usePage = pageLeftOutOn !== pathname
+  const [draft, setDraft] = useState('')
+  const panelRef = useRef<HTMLElement>(null)
+
+  // Ctrl/Cmd+J toggles, Esc closes.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'j') {
+        e.preventDefault()
+        setOpen((o) => !o)
+      } else if (e.key === 'Escape') setOpen(false)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
+  // Opening puts the cursor in the message box.
+  useEffect(() => {
+    if (!open) return
+    const t = setTimeout(
+      () => panelRef.current?.querySelector('textarea')?.focus({ preventScroll: true }),
+      300,
+    )
+    return () => clearTimeout(t)
+  }, [open])
+
+  const sharedPage = usePage && context && context.route !== '/' ? context : null
+  const pageLabel = context?.postId ? 'this note' : context?.courseId ? 'this course' : null
+  const ask = (text: string) => {
+    setShowHistory(false)
+    void assistant.send(text, usePage ? context : null)
+  }
+  const turnedOff = assistant.enabled === false
+  const icon = 'text-muted-foreground hover:text-ink'
+
+  return (
+    <>
+      {!open && (
+        <NotoButton onOpen={() => setOpen(true)} pending={assistant.pendingActions.length} />
+      )}
+      <aside
+        ref={panelRef}
+        aria-label="Noto"
+        aria-hidden={!open}
+        inert={!open}
+        className={cn(
+          'fixed inset-0 z-50 bg-background pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)]',
+          'md:inset-y-0 md:right-0 md:left-auto md:w-100 md:border-l md:border-line md:pt-0 md:pb-0 md:shadow-[-16px_0_40px_-20px_rgb(10_16_32/0.35)]',
+          open ? 'translate-x-0' : 'pointer-events-none translate-x-full',
+        )}
+      >
+        <div className="flex h-full min-h-0 flex-col">
+          <header className="flex h-14 shrink-0 items-center gap-2 border-b border-line px-4 md:h-16">
+            <Noto mood={assistant.isPending ? 'think' : 'wave'} className="size-7 shrink-0" />
+            <h2 className="flex-1 text-[15px] font-semibold text-ink">Noto</h2>
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              aria-label="Past chats"
+              aria-pressed={showHistory}
+              className={icon}
+              onClick={() => setShowHistory((s) => !s)}
+            >
+              <History aria-hidden />
+            </Button>
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              aria-label="New chat"
+              className={icon}
+              onClick={() => {
+                setShowHistory(false)
+                assistant.newChat()
+              }}
+            >
+              <Plus aria-hidden />
+            </Button>
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              aria-label="Close (Esc)"
+              className={icon}
+              onClick={() => setOpen(false)}
+            >
+              <X aria-hidden />
+            </Button>
+          </header>
+
+          <div className="flex-1 overflow-y-auto px-5 py-6" aria-live="polite">
+            {turnedOff ? (
+              <Notice tone="info">Noto is turned off right now. Check back later.</Notice>
+            ) : showHistory ? (
+              <PastChats assistant={assistant} onPicked={() => setShowHistory(false)} />
+            ) : (
+              <Conversation assistant={assistant} onAsk={ask} onPost={Boolean(context?.postId)} />
+            )}
+          </div>
+
+          {!turnedOff && (
+            <div className="grid gap-2 px-4 pt-2 pb-3">
+              {assistant.unavailable && (
+                <Notice tone="warning">
+                  Noto is busy or switched off right now. It usually comes back within a few
+                  minutes.
+                </Notice>
+              )}
+              {assistant.error && (
+                <p role="alert" className="px-1 text-[13px] text-ink">
+                  {assistant.error}
+                </p>
+              )}
+              {sharedPage && pageLabel && (
+                <p className="flex min-w-0 items-center gap-1.5 px-1 text-[13px] text-muted-foreground">
+                  <span className="truncate">Using {pageLabel}</span>
+                  <button
+                    type="button"
+                    aria-label="Don't use this page"
+                    className="shrink-0 rounded p-0.5 hover:text-ink"
+                    onClick={() => setPageLeftOutOn(pathname)}
+                  >
+                    <X className="size-3.5" aria-hidden />
+                  </button>
+                </p>
+              )}
+              <AiComposer
+                onSend={ask}
+                disabled={assistant.isPending}
+                placeholder="Ask Noto"
+                maxLength={4000}
+                value={draft}
+                onValueChange={setDraft}
+              />
+              <p className="px-1 text-xs text-muted-foreground">
+                Noto can make mistakes.
+                {assistant.remainingToday !== undefined &&
+                  ` ${assistant.remainingToday} ${assistant.remainingToday === 1 ? 'message' : 'messages'} left today.`}
+              </p>
+            </div>
+          )}
+        </div>
+      </aside>
+    </>
+  )
+}

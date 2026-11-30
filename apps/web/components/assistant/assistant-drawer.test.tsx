@@ -1,0 +1,205 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { fireEvent, render, screen, within } from '@testing-library/react'
+import { AssistantDrawer } from './assistant-drawer'
+
+const mocks = vi.hoisted(() => ({
+  pathname: '/feed',
+  assistant: {} as Record<string, unknown>,
+}))
+
+vi.mock('next/navigation', () => ({ usePathname: () => mocks.pathname }))
+vi.mock('@/components/noto/noto', () => ({ Noto: () => <span data-testid="noto" /> }))
+vi.mock('@/hooks/use-assistant', () => ({ useAssistant: () => mocks.assistant }))
+
+function assistant(overrides: Record<string, unknown> = {}) {
+  return {
+    enabled: true,
+    remainingToday: 42,
+    conversations: [],
+    conversationId: null,
+    messages: [],
+    pendingActions: [],
+    actionNotes: [],
+    isPending: false,
+    unavailable: false,
+    error: null,
+    send: vi.fn(),
+    openConversation: vi.fn(),
+    newChat: vi.fn(),
+    confirm: vi.fn(),
+    cancel: vi.fn(),
+    removeConversation: vi.fn(),
+    ...overrides,
+  }
+}
+
+const open = () => fireEvent.click(screen.getByRole('button', { name: /ask noto/i }))
+const drawer = () => screen.getByRole('complementary', { name: 'Noto' })
+
+function type(text: string) {
+  const box = within(drawer()).getByRole('textbox')
+  fireEvent.change(box, { target: { value: text } })
+  fireEvent.keyDown(box, { key: 'Enter' })
+}
+
+describe('AssistantDrawer', () => {
+  beforeEach(() => {
+    mocks.pathname = '/feed'
+    mocks.assistant = assistant()
+  })
+
+  it('opens from the Noto button and closes on Escape', () => {
+    render(<AssistantDrawer />)
+    expect(screen.queryByRole('complementary', { name: 'Noto' })).toBeNull()
+
+    open()
+    expect(drawer()).toBeTruthy()
+
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(screen.queryByRole('complementary', { name: 'Noto' })).toBeNull()
+  })
+
+  it('toggles with Ctrl+J', () => {
+    render(<AssistantDrawer />)
+
+    fireEvent.keyDown(window, { key: 'j', ctrlKey: true })
+    expect(drawer()).toBeTruthy()
+
+    fireEvent.keyDown(window, { key: 'j', ctrlKey: true })
+    expect(screen.queryByRole('complementary', { name: 'Noto' })).toBeNull()
+  })
+
+  it('sends a question with the page it was asked from', () => {
+    mocks.pathname = '/posts/p1'
+    render(<AssistantDrawer />)
+    open()
+
+    type('Explain this')
+
+    expect(mocks.assistant.send).toHaveBeenCalledWith('Explain this', {
+      route: '/posts/p1',
+      postId: 'p1',
+    })
+  })
+
+  it('leaves the page out once the student removes it', () => {
+    mocks.pathname = '/posts/p1'
+    render(<AssistantDrawer />)
+    open()
+
+    fireEvent.click(screen.getByRole('button', { name: /don.t use this page/i }))
+    type('Explain recursion')
+
+    expect(mocks.assistant.send).toHaveBeenCalledWith('Explain recursion', null)
+  })
+
+  it('offers starter questions in a new chat and sends the one picked', () => {
+    render(<AssistantDrawer />)
+    open()
+
+    fireEvent.click(screen.getByRole('button', { name: 'What exams do I have soon?' }))
+
+    expect(mocks.assistant.send).toHaveBeenCalledWith('What exams do I have soon?', {
+      route: '/feed',
+    })
+  })
+
+  it('shows the reply with what Noto did and the notes it used', () => {
+    mocks.assistant = assistant({
+      messages: [
+        { role: 'user', content: 'Why?', steps: [], sources: [] },
+        {
+          role: 'assistant',
+          content: 'Convert it first.',
+          steps: ['Reading this note…'],
+          sources: [{ id: 'p1', title: 'Week 1' }],
+        },
+      ],
+    })
+    render(<AssistantDrawer />)
+    open()
+
+    expect(screen.getByText('Convert it first.')).toBeTruthy()
+    expect(screen.getByText('Reading this note…')).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'Week 1' }).getAttribute('href')).toBe('/posts/p1')
+  })
+
+  it('asks before an action runs and passes on the answer', () => {
+    mocks.assistant = assistant({
+      pendingActions: [{ id: 'a1', summary: 'Save Week 1 to your saved posts' }],
+    })
+    render(<AssistantDrawer />)
+    expect(screen.getByRole('button', { name: /1 waiting for your ok/i })).toBeTruthy()
+    open()
+
+    expect(screen.getByText('Save Week 1 to your saved posts')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Do it' }))
+    expect(mocks.assistant.confirm).toHaveBeenCalledWith('a1')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Not now' }))
+    expect(mocks.assistant.cancel).toHaveBeenCalledWith('a1')
+  })
+
+  it('says what happened to an answered action', () => {
+    mocks.assistant = assistant({ actionNotes: [{ id: 'a1', text: 'Done.' }] })
+    render(<AssistantDrawer />)
+    open()
+
+    expect(screen.getByText('Done.')).toBeTruthy()
+  })
+
+  it('says when the Assistant is busy or switched off', () => {
+    mocks.assistant = assistant({ unavailable: true })
+    render(<AssistantDrawer />)
+    open()
+
+    expect(screen.getByText(/busy or switched off/i)).toBeTruthy()
+  })
+
+  it('says the Assistant is turned off when the server has no key', () => {
+    mocks.assistant = assistant({ enabled: false })
+    render(<AssistantDrawer />)
+    open()
+
+    expect(screen.getByText(/turned off/i)).toBeTruthy()
+    expect(within(drawer()).queryByRole('textbox')).toBeNull()
+  })
+
+  it('shows the error from a refused message, such as the daily limit', () => {
+    mocks.assistant = assistant({ error: 'You have used all 50 messages for today' })
+    render(<AssistantDrawer />)
+    open()
+
+    expect(screen.getByText('You have used all 50 messages for today')).toBeTruthy()
+  })
+
+  it('shows how many messages are left today and that Google may use prompts', () => {
+    render(<AssistantDrawer />)
+    open()
+
+    expect(screen.getByText(/42 messages left today/)).toBeTruthy()
+    expect(screen.getByText(/Google may use what you type/)).toBeTruthy()
+  })
+
+  it('lists past chats and opens the one picked', () => {
+    mocks.assistant = assistant({
+      conversations: [{ id: 'c9', title: 'Recursion help', updatedAt: '2026-11-29T10:00:00Z' }],
+    })
+    render(<AssistantDrawer />)
+    open()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Past chats' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Recursion help' }))
+
+    expect(mocks.assistant.openConversation).toHaveBeenCalledWith('c9')
+  })
+
+  it('starts a new chat', () => {
+    render(<AssistantDrawer />)
+    open()
+
+    fireEvent.click(screen.getByRole('button', { name: 'New chat' }))
+
+    expect(mocks.assistant.newChat).toHaveBeenCalled()
+  })
+})

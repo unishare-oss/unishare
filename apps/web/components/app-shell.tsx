@@ -4,6 +4,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { usePathname } from 'next/navigation'
 import { AppRail } from '@/components/app-rail'
 import { MobileNav } from '@/components/mobile-nav'
+import { AssistantDrawer } from '@/components/assistant/assistant-drawer'
 import { LoadingSpinner } from '@/components/shared/loading-spinner'
 import { AcademicProfileModal } from '@/components/academic-profile-modal'
 import { NoUniversityNotice } from '@/components/no-university-notice'
@@ -89,6 +90,11 @@ export function AppShell({ children }: { children: ReactNode }) {
 
       {!showLoader && requiresDepartmentOnboarding && !profileModalDismissed && (
         <AcademicProfileModal requireDepartment onSkip={() => setProfileModalDismissed(true)} />
+      )}
+
+      {/* Noto never appears in chat, which is end-to-end encrypted. Students only, not guests. */}
+      {!showLoader && isAuthenticated && !isGuest && !isChat && !needsUniversity && (
+        <AssistantDrawer />
       )}
 
       <BackgroundUploadManager />
