@@ -54,6 +54,8 @@ import { LinkCopiesModule } from './modules/link-copies/link-copies.module'
 import { BullMQOtel } from 'bullmq-otel'
 import { CONFIG_MODULE_OPTIONS } from './config/env.schema'
 import { redisUrl } from './config/redis-url'
+import { GLOBAL_THROTTLER, GlobalThrottlerGuard } from './common/guards/global-throttler.guard'
+import { RATE_LIMIT_DEFAULT } from './config/env.schema'
 import { AppConfigModule } from './config/app-config.module'
 
 @Module({
@@ -83,9 +85,18 @@ import { AppConfigModule } from './config/app-config.module'
     }),
     ThrottlerModule.forRootAsync({
       imports: [RedisThrottlerStorageModule],
-      inject: [RedisThrottlerStorageService],
-      useFactory: (storage: RedisThrottlerStorageService) => ({
-        throttlers: [{ ttl: 60000, limit: 20 }],
+      inject: [RedisThrottlerStorageService, ConfigService],
+      useFactory: (storage: RedisThrottlerStorageService, config: ConfigService) => ({
+        throttlers: [
+          // The default for routes that opt in with UserThrottlerGuard.
+          { ttl: 60000, limit: 20 },
+          // Every route, per visitor (GlobalThrottlerGuard).
+          {
+            name: GLOBAL_THROTTLER,
+            ttl: 60000,
+            limit: config.get<number>('RATE_LIMIT_PER_MINUTE') ?? RATE_LIMIT_DEFAULT,
+          },
+        ],
         storage,
       }),
     }),
@@ -145,6 +156,7 @@ import { AppConfigModule } from './config/app-config.module'
     AppService,
     { provide: APP_GUARD, useClass: SharedTermsGuard },
     { provide: APP_GUARD, useClass: GuestReadOnlyGuard },
+    { provide: APP_GUARD, useClass: GlobalThrottlerGuard },
   ],
 })
 export class AppModule {}

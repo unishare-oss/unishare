@@ -1,3 +1,4 @@
+import { clientIp as visitorIp } from '@/common/client-ip'
 import { createAuthMiddleware, getSessionFromCtx, isAPIError } from 'better-auth/api'
 import type { Prisma } from '../generated/prisma/client'
 import { AuditAction, type AuditActionValue } from '../modules/audit/audit.actions'
@@ -49,8 +50,9 @@ export function recordSafely(client: AuditLogClient, entry: AuditEntry) {
   )
 }
 
+/** The visitor's address for the audit log. X-Forwarded-For's first entry was an internal hop. */
 export function clientIp(headers: Headers | undefined): string | null {
-  return headers?.get('x-forwarded-for')?.split(',')[0]?.trim() || null
+  return visitorIp(headers)
 }
 
 function lookupTarget(client: Client, userId: string | undefined) {
