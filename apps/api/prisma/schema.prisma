@@ -39,6 +39,7 @@ model User {
   adminActions            AdminAction[]            @relation("AdminActions")
   assistantActions        AssistantAction[]
   assistantConversations  AssistantConversation[]
+  assistantUsage          AssistantUsage[]
   chatMessages            ChatMessage[]
   chatParticipants        ChatRoomParticipant[]
   comments                Comment[]
@@ -1116,6 +1117,18 @@ model AssistantMessage {
   @@map("assistant_message")
 }
 
+/// Messages a student sent the Assistant each day (UTC), for the daily limit. Kept apart from the
+/// messages so deleting a conversation does not give its messages back.
+model AssistantUsage {
+  userId String
+  day    DateTime @db.Date
+  count  Int      @default(0)
+  user   User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, day])
+  @@map("assistant_usage")
+}
+
 enum AssistantRole {
   USER
   MODEL
@@ -1149,6 +1162,8 @@ model AssistantAction {
 
 enum AssistantActionStatus {
   PENDING
+  /// Confirmed and its write is running; CONFIRMED or FAILED once it ends
+  RUNNING
   CONFIRMED
   CANCELLED
   FAILED

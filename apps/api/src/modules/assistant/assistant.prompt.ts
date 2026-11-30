@@ -21,7 +21,10 @@ export function pageLine(context?: PageContext | null) {
     : context.courseId
       ? `, viewing course ${context.courseId}`
       : ''
-  return `The student is on ${context.route}${viewing}. Use get_post or explain_post to read it; the id alone says nothing about what they may see.`
+  const read = context.postId
+    ? ' Use get_post or explain_post to read it; the id alone says nothing about what they may see.'
+    : ''
+  return `The student is on ${context.route}${viewing}.${read}`
 }
 
 /** The system prompt for one Assistant reply. */

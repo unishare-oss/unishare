@@ -163,6 +163,29 @@ describe('GeminiAgentService', () => {
     })
   })
 
+  it('replies with the refusal when Gemini blocks the question itself', async () => {
+    generateContentStream.mockResolvedValueOnce(
+      chunks({ promptFeedback: { blockReason: 'PROHIBITED_CONTENT' } }),
+    )
+    const service = new GeminiAgentService(config({ ASSISTANT_GEMINI_API_KEY: 'k' }))
+
+    const events = await collect(
+      service.stream([{ role: 'user', parts: [{ text: 'q' }] }], 'p', undefined, {
+        declarations: [],
+        run: jest.fn(),
+        label: () => '',
+      }),
+    )
+
+    expect(events).toEqual([
+      { type: 'text', delta: "I can't help with that." },
+      {
+        type: 'turns',
+        contents: [{ role: 'model', parts: [{ text: "I can't help with that." }] }],
+      },
+    ])
+  })
+
   it('saves no empty model turn when Gemini sends nothing back', async () => {
     generateContentStream.mockResolvedValueOnce(chunks({ candidates: [{ finishReason: 'STOP' }] }))
     const service = new GeminiAgentService(config({ ASSISTANT_GEMINI_API_KEY: 'k' }))

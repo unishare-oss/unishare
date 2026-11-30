@@ -23,10 +23,11 @@ export class AssistantActionEntity {
   @ApiProperty() id!: string
   @ApiProperty({ example: 'comment_on_post' }) tool!: string
   @ApiProperty({ example: 'Comment "Thanks!" on Week 1' }) summary!: string
-  @ApiProperty({ enum: ['PENDING', 'CONFIRMED', 'CANCELLED', 'FAILED'] }) status!: string
+  @ApiProperty({ enum: ['PENDING', 'RUNNING', 'CONFIRMED', 'CANCELLED', 'FAILED'] })
+  status!: string
   @ApiProperty({ required: false, nullable: true, type: Object }) result?: unknown
   @ApiProperty() createdAt!: Date
-  @ApiProperty({ required: false, nullable: true }) decidedAt?: Date | null
+  @ApiProperty({ required: false, nullable: true, type: Date }) decidedAt?: Date | null
 }
 
 export class AssistantActionDecisionEntity {

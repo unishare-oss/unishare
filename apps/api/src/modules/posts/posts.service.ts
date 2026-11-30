@@ -385,13 +385,15 @@ export class PostsService {
 
   /**
    * Search posts by full-text search
-   * Searches across title, description, and course code using PostgreSQL FTS
+   * Searches across title, description, and course code using PostgreSQL FTS.
+   * `courseCode` keeps one course, before the limit, so a page is full of that course's posts.
    */
   async searchPosts(
     query: string,
     scope: UniversityScope,
     limit: number = 20,
     page: number = 1,
+    courseCode?: string,
   ): Promise<{
     results: any[]
     total: number
@@ -412,6 +414,9 @@ export class PostsService {
       scope.kind === 'university'
         ? Prisma.sql`AND f."universityId" = ${scope.universityId}`
         : Prisma.empty
+    const inCourse = courseCode
+      ? Prisma.sql`AND UPPER(c.code) = ${courseCode.toUpperCase()}`
+      : Prisma.empty
 
     // Use raw SQL only to get ordered IDs — avoids deserializing the Unsupported tsvector column.
     // Uses 'simple' dictionary (no stemming) so alphanumeric course codes like "csc217" are
@@ -433,6 +438,7 @@ export class PostsService {
         AND p."publicationStatus" = ${'PUBLISHED'}
         AND p."deletedAt" IS NULL
         ${inUniversity}
+        ${inCourse}
       ORDER BY p.id, relevance DESC, p."createdAt" DESC
       LIMIT ${limit}
       OFFSET ${(page - 1) * limit}
@@ -454,6 +460,7 @@ export class PostsService {
         AND p."publicationStatus" = ${'PUBLISHED'}
         AND p."deletedAt" IS NULL
         ${inUniversity}
+        ${inCourse}
     `) as { count: bigint }[]
 
     const total = Number(totalResult[0]?.count ?? 0n)

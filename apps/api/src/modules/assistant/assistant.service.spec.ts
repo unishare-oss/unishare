@@ -25,6 +25,7 @@ const STUDENT: AssistantUser = {
 }
 const GUEST: AssistantUser = { ...STUDENT, id: 'g1', isAnonymous: true }
 const CONVERSATION = { id: 'c1', ownerId: 'u1', title: 'New chat' }
+const QUESTION_AT = new Date('2026-11-30T10:00:00Z')
 
 async function* textStream(...deltas: string[]) {
   for (const delta of deltas) yield { type: 'text' as const, delta }
@@ -52,7 +53,11 @@ describe('AssistantService', () => {
       deleteConversation: jest.fn(),
       listMessages: jest.fn().mockResolvedValue([]),
       recentMessages: jest.fn().mockResolvedValue([]),
-      countUserMessagesSince: jest.fn().mockResolvedValue(0),
+      usedToday: jest.fn().mockResolvedValue(0),
+      reserveMessage: jest.fn().mockResolvedValue(true),
+      releaseMessage: jest.fn(),
+      nameIfUntitled: jest.fn(),
+      deleteMessage: jest.fn(),
       profile: jest.fn(),
       createAction: jest.fn(),
       findAction: jest.fn(),
@@ -60,11 +65,12 @@ describe('AssistantService', () => {
       finishAction: jest.fn(),
       decidedActionsSince: jest.fn().mockResolvedValue([]),
       listActions: jest.fn().mockResolvedValue([]),
-      addMessage: jest
-        .fn()
-        .mockImplementation((_c, role) =>
-          Promise.resolve({ id: role === 'USER' ? 'm-user' : 'm-model' }),
-        ),
+      addMessage: jest.fn().mockImplementation((_c, role) =>
+        Promise.resolve({
+          id: role === 'USER' ? 'm-user' : 'm-model',
+          createdAt: QUESTION_AT,
+        }),
+      ),
     }
     agent = { enabled: true, stream: jest.fn().mockImplementation(() => textStream('Hi')) }
     tools = {
@@ -184,15 +190,16 @@ describe('AssistantService', () => {
 
   describe('status', () => {
     it('reports whether the Assistant is on and how many messages are left today', async () => {
-      repo.countUserMessagesSince.mockResolvedValue(12)
+      repo.usedToday.mockResolvedValue(12)
 
       await expect(service.status(STUDENT)).resolves.toEqual({
         enabled: true,
         remainingToday: DAILY_MESSAGE_LIMIT - 12,
       })
-      const since: Date = repo.countUserMessagesSince.mock.calls[0][1]
-      expect(since.getUTCHours()).toBe(0)
-      expect(since.getUTCMinutes()).toBe(0)
+      const [ownerId, day]: [string, Date] = repo.usedToday.mock.calls[0]
+      expect(ownerId).toBe('u1')
+      expect(day.getUTCHours()).toBe(0)
+      expect(day.getUTCMinutes()).toBe(0)
     })
 
     it('reports the Assistant as off when there is no key', async () => {
@@ -225,7 +232,7 @@ describe('AssistantService', () => {
     })
 
     it('answers 429 with a clear message once 50 messages were sent today', async () => {
-      repo.countUserMessagesSince.mockResolvedValue(50)
+      repo.reserveMessage.mockResolvedValue(false)
 
       const promise = collect(service.sendMessage('c1', STUDENT, 'hi'))
 
@@ -236,6 +243,21 @@ describe('AssistantService', () => {
         expect(err.message).toMatch(/tomorrow/i)
       })
       expect(repo.addMessage).not.toHaveBeenCalled()
+    })
+
+    it('takes one of today’s messages from a count that deleting a chat does not lower', async () => {
+      await collect(service.sendMessage('c1', STUDENT, 'hi'))
+
+      const [ownerId, day, limit]: [string, Date, number] = repo.reserveMessage.mock.calls[0]
+      expect(ownerId).toBe('u1')
+      expect(day.getUTCHours()).toBe(0)
+      expect(limit).toBe(DAILY_MESSAGE_LIMIT)
+      expect(repo.reserveMessage.mock.invocationCallOrder[0]).toBeLessThan(
+        repo.addMessage.mock.invocationCallOrder[0],
+      )
+
+      await service.remove('c1', STUDENT)
+      expect(repo.releaseMessage).not.toHaveBeenCalled()
     })
 
     it('streams the reply and saves both messages', async () => {
@@ -262,7 +284,7 @@ describe('AssistantService', () => {
 
       await collect(service.sendMessage('c1', STUDENT, 'Hello'))
 
-      expect(repo.recentMessages).toHaveBeenCalledWith('c1', 30)
+      expect(repo.recentMessages).toHaveBeenCalledWith('c1', 30, QUESTION_AT)
       const [history, prompt] = agent.stream.mock.calls[0]
       expect(history).toEqual([
         { role: 'user', parts: [{ text: 'first' }] },
@@ -273,11 +295,19 @@ describe('AssistantService', () => {
       expect(prompt).toContain('KMUTT')
     })
 
-    it('names a new conversation from its first message', async () => {
+    it('answers this question even when another tab sent one into the same chat just after', async () => {
+      await collect(service.sendMessage('c1', STUDENT, 'Hello'))
+      // History stops at this message, so a later question from another tab is not the last turn.
+      expect(repo.recentMessages).toHaveBeenCalledWith('c1', 30, QUESTION_AT)
+    })
+
+    it('names a new conversation from its first message, unless it was renamed meanwhile', async () => {
       await collect(service.sendMessage('c1', STUDENT, '  When is my discrete maths midterm?  '))
-      expect(repo.renameConversation).toHaveBeenCalledWith(
+      expect(repo.renameConversation).not.toHaveBeenCalled()
+      expect(repo.nameIfUntitled).toHaveBeenCalledWith(
         'c1',
         'When is my discrete maths midterm?',
+        'New chat',
       )
     })
 
@@ -286,15 +316,24 @@ describe('AssistantService', () => {
         'Can you explain the difference between a linked list and an array with examples please'
       await collect(service.sendMessage('c1', STUDENT, text))
 
-      const title: string = repo.renameConversation.mock.calls[0][1]
+      const title: string = repo.nameIfUntitled.mock.calls[0][1]
       expect(title.length).toBeLessThanOrEqual(60)
       expect(text.startsWith(title.replace(/…$/, ''))).toBe(true)
+    })
+
+    it('never cuts an emoji in half when shortening the title', async () => {
+      const text = `${'a'.repeat(58)}😀${'b'.repeat(20)}`
+      await collect(service.sendMessage('c1', STUDENT, text))
+
+      const title: string = repo.nameIfUntitled.mock.calls[0][1]
+      expect(title.length).toBeLessThanOrEqual(60)
+      expect(title).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/)
     })
 
     it('keeps a title the student already chose', async () => {
       repo.findConversation.mockResolvedValue({ ...CONVERSATION, title: 'Exam prep' })
       await collect(service.sendMessage('c1', STUDENT, 'hi'))
-      expect(repo.renameConversation).not.toHaveBeenCalled()
+      expect(repo.nameIfUntitled).not.toHaveBeenCalled()
     })
 
     it('lets Gemini call the read tools as the student, in their university', async () => {
@@ -400,11 +439,12 @@ describe('AssistantService', () => {
         yield* []
         throw new ServiceUnavailableException('busy')
       })
-      repo.deleteMessage = jest.fn()
-
       await expect(collect(service.sendMessage('c1', STUDENT, 'hi'))).rejects.toThrow('busy')
 
       expect(repo.deleteMessage).toHaveBeenCalledWith('m-user')
+      const [ownerId, day]: [string, Date] = repo.releaseMessage.mock.calls[0]
+      expect(ownerId).toBe('u1')
+      expect(day).toEqual(repo.reserveMessage.mock.calls[0][1])
     })
 
     it('keeps the message once Gemini has started answering', async () => {
@@ -412,11 +452,10 @@ describe('AssistantService', () => {
         yield { type: 'text' as const, delta: 'Half' }
         throw new ServiceUnavailableException('busy')
       })
-      repo.deleteMessage = jest.fn()
-
       await expect(collect(service.sendMessage('c1', STUDENT, 'hi'))).rejects.toThrow('busy')
 
       expect(repo.deleteMessage).not.toHaveBeenCalled()
+      expect(repo.releaseMessage).not.toHaveBeenCalled()
     })
 
     it('tells Gemini which page the student is on', async () => {
@@ -559,7 +598,8 @@ describe('AssistantService', () => {
           result: { id: 'comment1' },
         })
 
-        expect(repo.claimAction).toHaveBeenCalledWith('a1', 'CONFIRMED')
+        // Marked as running, not done, until the write has finished.
+        expect(repo.claimAction).toHaveBeenCalledWith('a1', 'RUNNING')
         expect(tools.runConfirmed).toHaveBeenCalledTimes(1)
         expect(tools.runConfirmed).toHaveBeenCalledWith(CTX, 'comment_on_post', {
           postId: 'p1',
@@ -618,6 +658,20 @@ describe('AssistantService', () => {
         expect(repo.finishAction).not.toHaveBeenCalledWith('a1', 'FAILED', expect.anything())
       })
 
+      it('is not marked done while the write is still running', async () => {
+        repo.findAction.mockResolvedValue(ACTION)
+        repo.claimAction.mockResolvedValue(true)
+        tools.runConfirmed.mockImplementation(async () => {
+          expect(repo.finishAction).not.toHaveBeenCalled()
+          expect(repo.claimAction).not.toHaveBeenCalledWith('a1', 'CONFIRMED')
+          return { id: 'comment1' }
+        })
+
+        await service.confirmAction('a1', STUDENT)
+
+        expect(repo.finishAction).toHaveBeenCalledWith('a1', 'CONFIRMED', { id: 'comment1' })
+      })
+
       it('answers 403 for a guest', async () => {
         await expect(service.confirmAction('a1', GUEST)).rejects.toThrow(ForbiddenException)
       })
@@ -670,6 +724,7 @@ describe('AssistantService', () => {
       repo.decidedActionsSince.mockResolvedValue([
         { summary: 'Comment "Thanks!" on Week 1', status: 'CONFIRMED', result: { id: 'c1' } },
         { summary: 'Save Week 2', status: 'CANCELLED', result: null },
+        { summary: 'React LIKE to Week 3', status: 'RUNNING', result: null },
       ])
 
       await collect(service.sendMessage('c1', STUDENT, 'did it work?'))
@@ -683,6 +738,7 @@ describe('AssistantService', () => {
       const note: string = lastTurn.parts[1].text
       expect(note).toContain('Comment "Thanks!" on Week 1: confirmed by the student and done')
       expect(note).toContain('Save Week 2: cancelled by the student')
+      expect(note).toContain('React LIKE to Week 3: confirmed by the student, not finished yet')
     })
 
     it('lists a conversation’s actions for its owner only', async () => {

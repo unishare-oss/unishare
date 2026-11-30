@@ -30,3 +30,15 @@ describe('pageLine', () => {
     expect(pageLine({ route: '/posts/p1', postId: 'p1' })).toContain('viewing post p1')
   })
 })
+
+describe('pageLine on a course page', () => {
+  it('does not send Gemini to the post tools, which only take a post id', () => {
+    const line = pageLine({ route: '/courses/c1', courseId: 'c1' })
+    expect(line).toContain('viewing course c1')
+    expect(line).not.toMatch(/get_post|explain_post/)
+  })
+
+  it('still sends Gemini to the post tools on a post page', () => {
+    expect(pageLine({ route: '/posts/p1', postId: 'p1' })).toMatch(/get_post or explain_post/)
+  })
+})

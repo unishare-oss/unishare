@@ -59,6 +59,8 @@ function decisionNote(decisions: Decision[]) {
     if (d.status === 'CONFIRMED') return `- ${d.summary}: confirmed by the student and done.`
     if (d.status === 'CANCELLED')
       return `- ${d.summary}: cancelled by the student. Nothing changed.`
+    if (d.status === 'RUNNING')
+      return `- ${d.summary}: confirmed by the student, not finished yet. Don't say it is done.`
     const error = (d.result as { error?: string } | null)?.error ?? 'unknown error'
     return `- ${d.summary}: confirmed, but it failed (${error}). Nothing changed.`
   })
@@ -91,11 +93,18 @@ function startOfTodayUtc(now = new Date()) {
   return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()))
 }
 
-/** A conversation title from the first message: trimmed, cut at a word to 60 characters. */
+/**
+ * A conversation title from the first message: trimmed, cut at a word to 60 characters. It is cut
+ * by whole characters, so an emoji is never split in half.
+ */
 function titleFrom(text: string) {
   const clean = text.trim().replace(/\s+/g, ' ')
   if (clean.length <= TITLE_LENGTH) return clean
-  const cut = clean.slice(0, TITLE_LENGTH - 1)
+  let cut = ''
+  for (const char of clean) {
+    if (cut.length + char.length > TITLE_LENGTH - 1) break
+    cut += char
+  }
   const lastSpace = cut.lastIndexOf(' ')
   return `${(lastSpace > 20 ? cut.slice(0, lastSpace) : cut).trimEnd()}…`
 }
@@ -197,10 +206,9 @@ export class AssistantService {
     return conversation
   }
 
-  private remaining(user: AssistantUser) {
-    return this.repo
-      .countUserMessagesSince(user.id, startOfTodayUtc())
-      .then((sent: number) => Math.max(0, DAILY_MESSAGE_LIMIT - sent))
+  private async remaining(user: AssistantUser) {
+    const sent = await this.repo.usedToday(user.id, startOfTodayUtc())
+    return Math.max(0, DAILY_MESSAGE_LIMIT - sent)
   }
 
   async status(user: AssistantUser) {
@@ -251,18 +259,29 @@ export class AssistantService {
     this.assertStudent(user)
     if (!this.agent.enabled) throw new ServiceUnavailableException('The Assistant is turned off')
     const conversation = await this.ownConversation(id, user)
-    if ((await this.remaining(user)) <= 0) {
+    const today = startOfTodayUtc()
+    if (!(await this.repo.reserveMessage(user.id, today, DAILY_MESSAGE_LIMIT))) {
       throw new HttpException(
         `You've reached today's limit of ${DAILY_MESSAGE_LIMIT} messages. Try again tomorrow.`,
         HttpStatus.TOO_MANY_REQUESTS,
       )
     }
 
-    const question = await this.repo.addMessage(id, 'USER', text)
+    let question: { id: string; createdAt: Date }
+    try {
+      question = await this.repo.addMessage(id, 'USER', text)
+    } catch (err) {
+      await this.repo.releaseMessage(user.id, today)
+      throw err
+    }
     if (conversation.title === DEFAULT_TITLE)
-      await this.repo.renameConversation(id, titleFrom(text))
+      await this.repo.nameIfUntitled(id, titleFrom(text), DEFAULT_TITLE)
 
-    const recent: SavedMessage[] = await this.repo.recentMessages(id, HISTORY_SIZE)
+    const recent: SavedMessage[] = await this.repo.recentMessages(
+      id,
+      HISTORY_SIZE,
+      question.createdAt,
+    )
     const history: Content[] = fromFirstQuestion(recent.flatMap((m) => toContents(m)))
 
     // Tell Gemini what the student confirmed or cancelled since it last heard from them. A card
@@ -315,7 +334,10 @@ export class AssistantService {
       }
       // Failed before any answer: take the question back, so it does not use up the daily limit
       // or leave two questions in a row in the history.
-      if (!finished && !answered) await this.repo.deleteMessage(question.id)
+      if (!finished && !answered) {
+        await this.repo.deleteMessage(question.id)
+        await this.repo.releaseMessage(user.id, today)
+      }
     }
   }
 
@@ -333,12 +355,14 @@ export class AssistantService {
 
   /**
    * The student's Confirm click: runs exactly the saved arguments, once, through the normal
-   * services with a fresh scope, and records it in the audit log.
+   * services with a fresh scope, and records it in the audit log. The action is RUNNING while the
+   * write runs and CONFIRMED only once it has finished. One left RUNNING (the server stopped
+   * midway, or its result could not be saved) is never run again: its write may have happened.
    */
   async confirmAction(id: string, user: AssistantUser) {
     this.assertStudent(user)
     const action = await this.ownAction(id, user)
-    if (!(await this.repo.claimAction(id, 'CONFIRMED'))) {
+    if (!(await this.repo.claimAction(id, 'RUNNING'))) {
       throw new ConflictException('This action was already decided')
     }
 

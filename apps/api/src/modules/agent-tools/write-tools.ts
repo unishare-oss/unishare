@@ -126,7 +126,7 @@ export function writeTools(deps: WriteToolDeps): AgentTool[] {
         )
         if (!course) throw new NotFoundException('Course not found')
         return {
-          summary: `Ask for "${input.title}" in ${course.code}`,
+          summary: `Ask for "${input.title}" in ${course.code}${input.description ? `, saying "${input.description}"` : ''}`,
           targetType: 'course',
           targetId: course.id,
           args: { ...input, courseId: course.id },

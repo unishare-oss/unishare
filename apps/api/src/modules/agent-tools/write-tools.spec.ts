@@ -85,6 +85,17 @@ describe('write tools', () => {
       expect(deps.courses.findAll).toHaveBeenCalledWith({ page: 1, limit: 100 }, SCOPE, 'd1')
     })
 
+    it('create_request shows the description on the card, since it is published as written', async () => {
+      const described = await tools.create_request.describe!(CTX, {
+        courseCode: 'CSC209',
+        title: 'Hash table notes',
+        description: 'Week 5 lecture, please',
+      })
+      expect(described.summary).toBe(
+        'Ask for "Hash table notes" in CSC209, saying "Week 5 lecture, please"',
+      )
+    })
+
     it('fails for a post the student cannot see, so no action is saved', async () => {
       deps.posts.findOne.mockRejectedValue(new NotFoundException('Post not found'))
       await expect(tools.save_post.describe!(CTX, { postId: 'p9' })).rejects.toThrow(

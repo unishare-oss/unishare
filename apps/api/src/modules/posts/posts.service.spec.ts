@@ -557,6 +557,24 @@ describe('PostsService', () => {
         }
       })
 
+      it('keeps one course in both queries when a course code is given', async () => {
+        await service.searchPosts('calc', U1, 8, 1, 'CSC165')
+
+        for (const call of prismaMock.$queryRaw.mock.calls) {
+          const query = sqlOf(call)
+          expect(query.sql).toContain('AND UPPER(c.code) = ?')
+          expect(query.values).toContain('CSC165')
+        }
+      })
+
+      it('searches every course when no course code is given', async () => {
+        await service.searchPosts('calc', U1)
+
+        for (const call of prismaMock.$queryRaw.mock.calls) {
+          expect(sqlOf(call).sql).not.toContain('UPPER(c.code)')
+        }
+      })
+
       it('returns an empty page without querying for a member with no university', async () => {
         const result = await service.searchPosts('calc', NONE, 20, 1)
 

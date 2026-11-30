@@ -140,7 +140,16 @@ export class AssistantController {
     @Session() session: UserSession,
     @Res() res: Response,
   ) {
+    // Listen before anything is awaited: Gemini can take seconds to start, and a student who
+    // leaves in that time should stop the generation too. A close after the last write is the
+    // normal end, not the student leaving.
     const abort = new AbortController()
+    let clientGone = false
+    res.on('close', () => {
+      if (res.writableFinished) return
+      clientGone = true
+      abort.abort()
+    })
     const stream = this.assistantService.sendMessage(
       id,
       await this.user(session),
@@ -149,13 +158,6 @@ export class AssistantController {
       dto.context,
     )
     const iterator = stream[Symbol.asyncIterator]()
-    // Listen before the first chunk: Gemini can take seconds to start, and a student who leaves
-    // in that time should stop the generation too.
-    let clientGone = false
-    res.on('close', () => {
-      clientGone = true
-      abort.abort()
-    })
     const first = await iterator.next()
     if (clientGone) {
       await iterator.return?.(undefined)

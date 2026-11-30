@@ -38,6 +38,17 @@ export class AssistantRepository {
     })
   }
 
+  /**
+   * Names a conversation only while it still has the default title, in one statement, so a name
+   * the student chose meanwhile is kept.
+   */
+  async nameIfUntitled(id: string, title: string, untitled: string) {
+    await this.prisma.assistantConversation.updateMany({
+      where: { id, title: untitled },
+      data: { title },
+    })
+  }
+
   renameConversation(id: string, title: string) {
     return this.prisma.assistantConversation.update({
       where: { id },
@@ -58,10 +69,13 @@ export class AssistantRepository {
     })
   }
 
-  /** The newest `take` messages, oldest first. */
-  async recentMessages(conversationId: string, take: number) {
+  /**
+   * The newest `take` messages up to `until`, oldest first. A reply reads up to its own question,
+   * so a question sent from another tab a moment later is not taken as the one to answer.
+   */
+  async recentMessages(conversationId: string, take: number, until: Date) {
     const rows = await this.prisma.assistantMessage.findMany({
-      where: { conversationId },
+      where: { conversationId, createdAt: { lte: until } },
       orderBy: { createdAt: 'desc' },
       take,
       select: { role: true, content: true, parts: true, createdAt: true },
@@ -69,9 +83,35 @@ export class AssistantRepository {
     return rows.reverse()
   }
 
-  countUserMessagesSince(ownerId: string, since: Date) {
-    return this.prisma.assistantMessage.count({
-      where: { role: 'USER', createdAt: { gte: since }, conversation: { ownerId } },
+  /** Messages the student sent on `day`, deleted conversations included. */
+  async usedToday(userId: string, day: Date) {
+    const usage = await this.prisma.assistantUsage.findUnique({
+      where: { userId_day: { userId, day } },
+      select: { count: true },
+    })
+    return usage?.count ?? 0
+  }
+
+  /**
+   * Takes one of the day's messages in a single statement, so two sends at once can't both get
+   * the last one. False when the limit is already reached.
+   */
+  async reserveMessage(userId: string, day: Date, limit: number) {
+    const rows = await this.prisma.$queryRaw<{ count: number }[]>`
+      INSERT INTO "assistant_usage" ("userId", "day", "count")
+      VALUES (${userId}, ${day.toISOString().slice(0, 10)}::date, 1)
+      ON CONFLICT ("userId", "day")
+      DO UPDATE SET "count" = "assistant_usage"."count" + 1
+      WHERE "assistant_usage"."count" < ${limit}
+      RETURNING "count"`
+    return rows.length === 1
+  }
+
+  /** Gives back a message that got no reply. */
+  async releaseMessage(userId: string, day: Date) {
+    await this.prisma.assistantUsage.updateMany({
+      where: { userId, day, count: { gt: 0 } },
+      data: { count: { decrement: 1 } },
     })
   }
 
@@ -110,7 +150,7 @@ export class AssistantRepository {
     return message
   }
 
-  /** Takes back a message that got no reply, so it does not count toward the daily limit. */
+  /** Takes back a message that got no reply, so the history has no question without an answer. */
   async deleteMessage(id: string) {
     await this.prisma.assistantMessage.deleteMany({ where: { id } })
   }
@@ -139,7 +179,7 @@ export class AssistantRepository {
    * Moves a PENDING action to its decision in one statement, so two clicks can't both get
    * through. False when it was no longer pending.
    */
-  async claimAction(id: string, status: 'CONFIRMED' | 'CANCELLED') {
+  async claimAction(id: string, status: 'RUNNING' | 'CANCELLED') {
     const { count } = await this.prisma.assistantAction.updateMany({
       where: { id, status: 'PENDING' },
       data: { status, decidedAt: new Date() },
@@ -147,7 +187,11 @@ export class AssistantRepository {
     return count === 1
   }
 
-  finishAction(id: string, status: AssistantActionStatus, result: unknown) {
+  finishAction(
+    id: string,
+    status: Extract<AssistantActionStatus, 'CONFIRMED' | 'FAILED'>,
+    result: unknown,
+  ) {
     return this.prisma.assistantAction.update({
       where: { id },
       data: { status, result: result as Prisma.InputJsonValue },

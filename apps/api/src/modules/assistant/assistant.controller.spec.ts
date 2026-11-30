@@ -168,6 +168,51 @@ describe('AssistantController', () => {
       expect(res.write).not.toHaveBeenCalled()
     })
 
+    it('aborts when the student leaves while their profile is still loading', async () => {
+      let signal: AbortSignal | undefined
+      const res = fakeResponse()
+      service.userFromSession.mockImplementation(async () => {
+        res.emit('close')
+        return USER
+      })
+      service.sendMessage.mockImplementation(async function* (
+        _id: string,
+        _u: unknown,
+        _t: string,
+        s: AbortSignal,
+      ) {
+        signal = s
+        yield { type: 'text', delta: 'late' }
+      })
+
+      await controller.sendMessage('c1', { text: 'Hello' }, SESSION, res as unknown as Response)
+
+      expect(signal?.aborted).toBe(true)
+      expect(res.writeHead).not.toHaveBeenCalled()
+    })
+
+    it('does not abort a reply that has already been sent in full', async () => {
+      let signal: AbortSignal | undefined
+      const res = Object.assign(fakeResponse(), { writableFinished: false })
+      res.end.mockImplementation(() => {
+        res.writableFinished = true
+        res.emit('close')
+      })
+      service.sendMessage.mockImplementation(async function* (
+        _id: string,
+        _u: unknown,
+        _t: string,
+        s: AbortSignal,
+      ) {
+        signal = s
+        yield { type: 'done', messageId: 'm1' }
+      })
+
+      await controller.sendMessage('c1', { text: 'Hello' }, SESSION, res as unknown as Response)
+
+      expect(signal?.aborted).toBe(false)
+    })
+
     it('still ends the response when saving the interrupted reply fails', async () => {
       const res = fakeResponse()
       service.sendMessage.mockImplementation(async function* () {

@@ -30,6 +30,8 @@ export interface AgentToolset {
 interface StreamChunk {
   text?: string
   candidates?: { finishReason?: string; content?: { parts?: Part[] } }[]
+  /** Set when Gemini refuses the question itself; then there are no candidates. */
+  promptFeedback?: { blockReason?: string }
 }
 
 const SAFETY_REFUSAL = "I can't help with that."
@@ -115,7 +117,12 @@ export class GeminiAgentService {
           yield { type: 'text', delta: chunk.text }
         }
         const reason = chunk.candidates?.[0]?.finishReason
-        if (reason === 'SAFETY' || reason === 'PROHIBITED_CONTENT' || reason === 'BLOCKLIST') {
+        if (
+          reason === 'SAFETY' ||
+          reason === 'PROHIBITED_CONTENT' ||
+          reason === 'BLOCKLIST' ||
+          chunk.promptFeedback?.blockReason
+        ) {
           blocked = true
         }
       }
