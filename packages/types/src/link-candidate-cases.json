@@ -1,0 +1,28 @@
+[
+  {
+    "name": "external file first while the preview uses the first description link",
+    "externalUrl": "HTTPS://FILES.EXAMPLE/lecture.PDF?utm_source=class#cover=1",
+    "description": "Visit https://news.example/article. Then https://files.example/lecture.pdf and https://files.example/notes.docx https://files.example/chart.png https://files.example/book.epub",
+    "hosts": { "appHosts": ["unishare.example"], "storageHosts": ["bucket.example"] },
+    "expectedFirstLink": "https://news.example/article",
+    "expectedCandidates": [
+      "https://files.example/lecture.pdf",
+      "https://files.example/notes.docx",
+      "https://files.example/chart.png"
+    ]
+  },
+  {
+    "name": "markdown file links and punctuation",
+    "description": "Read [the book](https://files.example/guide.epub).",
+    "hosts": { "appHosts": [], "storageHosts": [] },
+    "expectedFirstLink": "https://files.example/guide.epub",
+    "expectedCandidates": ["https://files.example/guide.epub"]
+  },
+  {
+    "name": "first preview link can be a plain link while app and storage files are excluded",
+    "description": "https://unishare.example/internal.pdf https://bucket.example/upload.docx https://youtube.com/watch?v=1",
+    "hosts": { "appHosts": ["unishare.example"], "storageHosts": ["bucket.example"] },
+    "expectedFirstLink": "https://unishare.example/internal.pdf",
+    "expectedCandidates": []
+  }
+]

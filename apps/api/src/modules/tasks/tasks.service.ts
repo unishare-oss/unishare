@@ -3,7 +3,7 @@ import { Cron, CronExpression } from '@nestjs/schedule'
 import { PrismaService } from '@/prisma/prisma.service'
 import { CronLockService } from '@/common/cron-lock.service'
 import { runWithCronLock } from '@/common/run-with-cron-lock'
-import { StorageService } from '@/modules/storage/storage.service'
+import { FileReleaseService } from '@/modules/files/file-release.service'
 
 /**
  * How long an anonymous user is spared regardless of session state.
@@ -63,7 +63,7 @@ export class TasksService {
 
   constructor(
     private readonly prisma: PrismaService,
-    private readonly storage: StorageService,
+    private readonly fileRelease: FileReleaseService,
     private readonly cronLock: CronLockService,
   ) {}
 
@@ -146,23 +146,28 @@ export class TasksService {
         where: { deletedAt: { lt: cutoff } },
       })
 
-      // Find soft-deleted posts with their S3 files
       const posts = await this.prisma.post.findMany({
         where: { deletedAt: { lt: cutoff } },
-        select: { id: true, files: { select: { key: true } } },
+        select: { id: true, files: { select: { id: true } } },
       })
 
+      const releasedPostIds: string[] = []
       for (const post of posts) {
+        let released = true
         for (const file of post.files) {
-          await this.storage.deleteFile(file.key).catch((err) => {
-            this.logger.warn(`Failed to delete S3 file ${file.key}: ${err.message}`)
-          })
+          try {
+            await this.fileRelease.releaseFile(file.id)
+          } catch (error) {
+            released = false
+            this.logger.warn(`Failed to release file ${file.id}: ${(error as Error).message}`)
+          }
         }
+        if (released) releasedPostIds.push(post.id)
       }
 
-      // Hard-delete posts — cascade removes their DB files, comments, reactions, etc.
+      // Guard against cascading over an attachment added after the purge took its snapshot.
       const { count: postCount } = await this.prisma.post.deleteMany({
-        where: { id: { in: posts.map((p) => p.id) } },
+        where: { id: { in: releasedPostIds }, files: { none: {} } },
       })
 
       if (commentCount > 0 || postCount > 0) {

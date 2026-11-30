@@ -61,12 +61,40 @@ describe('UniauthThemeService', () => {
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
-  it('does not claim success when upstream rejects the request or returns an unknown theme', async () => {
-    fetchMock.mockResolvedValueOnce(new Response('{}', { status: 403 }))
+  it.each([401, 403])(
+    'asks the student to sign in again when uniauth refuses the token (%i)',
+    async (status) => {
+      fetchMock.mockResolvedValueOnce(new Response('{"error":"forbidden"}', { status }))
+      await expect(service.exchange('local-user')).rejects.toBeInstanceOf(UnauthorizedException)
+    },
+  )
+
+  it('asks the student to sign in again when the token cannot be refreshed', async () => {
+    token.mockRejectedValueOnce(
+      Object.assign(new Error('invalid_grant'), { status: 'BAD_REQUEST' }),
+    )
+    await expect(service.exchange('local-user')).rejects.toBeInstanceOf(UnauthorizedException)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('is a 503 only when uniauth itself fails or is unreachable', async () => {
+    fetchMock.mockResolvedValueOnce(new Response('{}', { status: 502 }))
     await expect(service.exchange('local-user')).rejects.toBeInstanceOf(ServiceUnavailableException)
+    fetchMock.mockRejectedValueOnce(new TypeError('fetch failed'))
+    await expect(service.exchange('local-user')).rejects.toBeInstanceOf(ServiceUnavailableException)
+  })
+
+  it('does not claim success when uniauth returns an unknown theme', async () => {
     fetchMock.mockResolvedValueOnce(
       new Response(JSON.stringify({ theme: 'theme-missing' }), { status: 200 }),
     )
     await expect(service.exchange('local-user')).rejects.toBeInstanceOf(ServiceUnavailableException)
+  })
+
+  it('never logs the access token', async () => {
+    const warn = jest.spyOn(service['logger'], 'warn').mockImplementation(() => undefined)
+    fetchMock.mockResolvedValueOnce(new Response('{}', { status: 403 }))
+    await expect(service.exchange('local-user')).rejects.toBeInstanceOf(UnauthorizedException)
+    expect(warn.mock.calls.flat().join(' ')).not.toContain('server-only-token')
   })
 })

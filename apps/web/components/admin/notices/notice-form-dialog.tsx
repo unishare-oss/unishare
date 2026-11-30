@@ -1,5 +1,7 @@
 'use client'
 
+import { NOTICE_LIMITS } from '@unishare/config'
+
 import { useEffect } from 'react'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useForm } from 'react-hook-form'
@@ -19,8 +21,7 @@ import {
 import { useUniversitiesControllerFindAll } from '@/src/lib/api/generated/universities/universities'
 import type { CreateSiteNoticeDto } from '@/src/lib/api/generated/unishareAPI.schemas'
 
-/** Matches `NOTICE_MESSAGE_MAX` on the API. */
-export const NOTICE_MESSAGE_MAX = 280
+export const NOTICE_MESSAGE_MAX = NOTICE_LIMITS.messageMax
 // Radix Select has no empty value, so "everyone" needs a stand-in.
 const EVERYONE = 'ALL'
 
@@ -30,14 +31,14 @@ const noticeSchema = z
     message: z
       .string()
       .trim()
-      .min(3, 'Write at least 3 characters')
+      .min(NOTICE_LIMITS.messageMin, `Write at least ${NOTICE_LIMITS.messageMin} characters`)
       .max(NOTICE_MESSAGE_MAX, `Keep it under ${NOTICE_MESSAGE_MAX} characters`),
     linkUrl: z
       .string()
       .trim()
-      .max(500)
+      .max(NOTICE_LIMITS.linkUrlMax)
       .refine((v) => v === '' || /^https:\/\/\S+$/.test(v), 'Use a full https:// link'),
-    linkLabel: z.string().trim().max(40),
+    linkLabel: z.string().trim().max(NOTICE_LIMITS.linkLabelMax),
     universityId: z.string(),
     startsAt: z.string(),
     endsAt: z.string(),
@@ -211,7 +212,7 @@ export function NoticeFormDialog({ open, onClose, onSubmit }: NoticeFormDialogPr
                     <FormControl>
                       <Input
                         id="notice-link-label"
-                        maxLength={40}
+                        maxLength={NOTICE_LIMITS.linkLabelMax}
                         placeholder="Read more"
                         {...field}
                       />

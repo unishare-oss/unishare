@@ -1,7 +1,8 @@
 import { All, Controller, Get, Logger, Req, Res, UseFilters, UseGuards } from '@nestjs/common'
 import { ApiExcludeController } from '@nestjs/swagger'
 import { OptionalAuth } from '@thallesp/nestjs-better-auth'
-import { Throttle } from '@nestjs/throttler'
+import { SkipThrottle, Throttle } from '@nestjs/throttler'
+import { GLOBAL_THROTTLER } from '@/common/guards/global-throttler.guard'
 import type { Response } from 'express'
 import { McpExceptionFilter } from '@/common/filters/mcp-exception.filter'
 import { McpAuthGuard, type RequestWithMcpSession } from '@/common/guards/mcp-auth.guard'
@@ -28,6 +29,10 @@ export class McpController {
   @All('mcp')
   @UseGuards(McpAuthGuard, UserThrottlerGuard)
   @Throttle({ default: { limit: 30, ttl: 60000 } })
+  // The global guard runs before McpAuthGuard has found the account, so it would count a
+  // bearer-only request by address and let ten accounts behind one address lock out the rest.
+  // The per-account limit above, applied after the token is verified, covers this route.
+  @SkipThrottle({ [GLOBAL_THROTTLER]: true })
   async handle(@Req() req: RequestWithMcpSession, @Res() res: Response) {
     try {
       await this.mcpService.handleRequest(req, res, req.mcpSession!, req.body)

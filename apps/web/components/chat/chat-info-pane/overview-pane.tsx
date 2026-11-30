@@ -1,5 +1,7 @@
 'use client'
 
+import { CHAT_LIMITS } from '@unishare/config'
+
 import { useState, useRef } from 'react'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { ScrollArea } from '@/components/ui/scroll-area'
@@ -215,7 +217,7 @@ export function OverviewPane({
                           if (e.key === 'Escape') cancelEdit()
                         }}
                         className="h-7 text-sm text-center font-semibold max-w-[140px]"
-                        maxLength={50}
+                        maxLength={CHAT_LIMITS.roomNameMax}
                       />
                       <Button
                         size="icon-xs"

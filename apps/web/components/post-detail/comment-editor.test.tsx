@@ -1,5 +1,6 @@
+import { COMMENT_LIMITS } from '@unishare/config'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { CommentSection } from '@/components/post-detail/comment-section'
@@ -94,6 +95,34 @@ describe('editing a comment with mentions', () => {
       expect.objectContaining({
         data: { content: 'hi @Bea Lee thanks @Kai Ono', mentions: ['b', 'k'] },
       }),
+    )
+  })
+
+  it('stops at the length the API accepts, counting characters as it does', async () => {
+    renderSection()
+    await userEvent.click(screen.getByRole('button', { name: 'Edit comment' }))
+    const box = screen.getByDisplayValue('hi @Bea Lee thanks')
+
+    fireEvent.change(box, { target: { value: '😀'.repeat(COMMENT_LIMITS.contentMax + 3) } })
+
+    expect(Array.from((box as HTMLTextAreaElement).value)).toHaveLength(COMMENT_LIMITS.contentMax)
+  })
+
+  it('does not insert or count a mention that would not fit whole', async () => {
+    renderSection()
+    await userEvent.click(screen.getByRole('button', { name: 'Edit comment' }))
+    const box = screen.getByDisplayValue('hi @Bea Lee thanks')
+    // Room for " @ka" but not for " @Kai Ono ". A mention needs a space before its "@".
+    const nearlyFull = 'x'.repeat(COMMENT_LIMITS.contentMax - 4)
+    await userEvent.clear(box)
+    await userEvent.click(box)
+    await userEvent.paste(nearlyFull)
+    await userEvent.type(box, ' @ka')
+    await userEvent.click(await screen.findByRole('option', { name: /Kai Ono/ }))
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+    expect(mocks.update).toHaveBeenCalledWith(
+      expect.objectContaining({ data: { content: nearlyFull + ' @ka', mentions: [] } }),
     )
   })
 })

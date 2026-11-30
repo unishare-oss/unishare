@@ -1,5 +1,7 @@
 'use client'
 
+import { PROFILE_LIMITS } from '@unishare/config'
+
 import { useEffect, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
@@ -34,8 +36,8 @@ interface EditProfileFormProps {
 }
 
 const editProfileSchema = z.object({
-  name: z.string().max(100),
-  bio: z.string().max(300),
+  name: z.string().max(PROFILE_LIMITS.nameMax),
+  bio: z.string().max(PROFILE_LIMITS.bioMax),
   departmentId: z.string(),
   enrollmentYear: z
     .string()
@@ -152,7 +154,7 @@ export function EditProfileForm({ user, isGuest = false }: EditProfileFormProps)
                     placeholder="Tell others a bit about yourself..."
                     className="resize-none placeholder:text-text-muted/50"
                     rows={3}
-                    maxLength={300}
+                    maxLength={PROFILE_LIMITS.bioMax}
                   />
                 </FormControl>
                 <p className="text-xs text-text-muted mt-1.5">{bioValue.length}/300</p>

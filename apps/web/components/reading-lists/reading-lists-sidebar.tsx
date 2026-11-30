@@ -1,5 +1,7 @@
 'use client'
 
+import { READING_LIST_LIMITS } from '@unishare/config'
+
 import { useState } from 'react'
 import { Plus, BookMarked, Trash2, Globe, Lock, Pencil, Share2, MoreHorizontal } from 'lucide-react'
 import { useQueryClient } from '@tanstack/react-query'
@@ -219,7 +221,7 @@ export function ReadingListsSidebar({ selectedListId, onSelect }: ReadingListsSi
                 placeholder="e.g. Finals Revision"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                maxLength={80}
+                maxLength={READING_LIST_LIMITS.nameMax}
                 onKeyDown={(e) => {
                   if ((e.shiftKey || e.ctrlKey) && e.key === 'Enter' && name.trim()) {
                     createList({
@@ -238,7 +240,7 @@ export function ReadingListsSidebar({ selectedListId, onSelect }: ReadingListsSi
                 placeholder="What's this list for?"
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
-                maxLength={300}
+                maxLength={READING_LIST_LIMITS.descriptionMax}
                 rows={2}
                 onKeyDown={(e) => {
                   if ((e.shiftKey || e.ctrlKey) && e.key === 'Enter' && name.trim()) {
@@ -288,7 +290,7 @@ export function ReadingListsSidebar({ selectedListId, onSelect }: ReadingListsSi
                 placeholder="e.g. Finals Revision"
                 value={editName}
                 onChange={(e) => setEditName(e.target.value)}
-                maxLength={80}
+                maxLength={READING_LIST_LIMITS.nameMax}
                 onKeyDown={(e) => {
                   if (
                     (e.shiftKey || e.ctrlKey) &&
@@ -317,7 +319,7 @@ export function ReadingListsSidebar({ selectedListId, onSelect }: ReadingListsSi
                 placeholder="What's this list for?"
                 value={editDescription}
                 onChange={(e) => setEditDescription(e.target.value)}
-                maxLength={300}
+                maxLength={READING_LIST_LIMITS.descriptionMax}
                 rows={2}
                 onKeyDown={(e) => {
                   if (

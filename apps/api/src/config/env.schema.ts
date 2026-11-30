@@ -18,6 +18,8 @@ import { FEATURE_NAMES, FEATURES, readFeature } from './features'
  */
 
 export const REDIS_URL_DEFAULT = 'redis://localhost:6379'
+/** Requests a minute per visitor across all routes (GlobalThrottlerGuard). */
+export const RATE_LIMIT_DEFAULT = 300
 
 /** Blank and whitespace-only values mean "not set". */
 const blank = (value: unknown) =>
@@ -62,6 +64,7 @@ const schema = z.looseObject({
   S3_ACCESS_KEY_ID: optionalString(),
   S3_SECRET_ACCESS_KEY: optionalString(),
   STORAGE_PUBLIC_URL: optionalUrl(),
+  S3_BUCKET_QUOTA_BYTES: z.preprocess(blank, int(1).optional()),
 
   // AI: unset provider means the feature answers 503, as before
   AI_SUMMARY_PROVIDER: z.preprocess(blank, z.enum(['gemini', 'groq', 'ollama']).optional()),
@@ -82,6 +85,9 @@ const schema = z.looseObject({
   PRESENTON_ADMIN_PASSWORD: optionalString(),
   PRESENTON_ACCOUNT_SECRET: optionalString(),
   DECK_EDITOR_URL: optionalUrl(),
+
+  // Abuse limits
+  RATE_LIMIT_PER_MINUTE: z.preprocess(blank, int(1).default(RATE_LIMIT_DEFAULT)),
 
   // Academic calendar and realtime
   ACADEMIC_START_MONTH: z.preprocess(blank, int(1, 12).default(9)),

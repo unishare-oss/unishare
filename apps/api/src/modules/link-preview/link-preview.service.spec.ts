@@ -1,23 +1,29 @@
 import { BadRequestException } from '@nestjs/common'
 import * as dns from 'dns'
 import { LinkPreviewService } from './link-preview.service'
-import { fetchPinned, type FetchedPage } from './pinned-request'
+import { fetchPinned } from './pinned-request'
+import type { SafeFetchResult } from './safe-fetch'
+import { Readable } from 'stream'
 
 jest.mock('./pinned-request', () => ({ fetchPinned: jest.fn() }))
 
 const HTML =
   '<html><head><title>Example</title><meta property="og:title" content="Example page"></head></html>'
 
-const page = (overrides: Partial<FetchedPage> = {}): FetchedPage => ({
+const page = (overrides: Partial<SafeFetchResult> = {}): SafeFetchResult => ({
   status: 200,
   headers: { 'content-type': 'text/html; charset=utf-8' },
-  body: HTML,
+  finalUrl: 'https://example.com/page',
+  hops: [],
+  body: Readable.from([HTML]),
   ...overrides,
 })
-const redirect = (location: string): FetchedPage => ({
+const redirect = (location: string): SafeFetchResult => ({
   status: 302,
   headers: { location },
-  body: '',
+  finalUrl: 'https://example.com/page',
+  hops: [],
+  body: Readable.from([]),
 })
 
 describe('LinkPreviewService', () => {
@@ -121,6 +127,14 @@ describe('LinkPreviewService', () => {
     expect(fetch).toHaveBeenCalledTimes(1)
   })
 
+  it('preserves the non-http message for a redirect', async () => {
+    fetch.mockResolvedValueOnce(redirect('ftp://example.com/file'))
+
+    await expect(service.getLinkPreview('https://example.com')).rejects.toThrow(
+      'Only http and https URLs are allowed',
+    )
+  })
+
   it('refuses a redirect to a name that resolves privately', async () => {
     resolves({ 'example.com': ['93.184.216.34'], 'evil.example.com': ['127.0.0.1'] })
     fetch.mockResolvedValueOnce(redirect('https://evil.example.com/'))
@@ -138,6 +152,12 @@ describe('LinkPreviewService', () => {
     expect(fetch).toHaveBeenCalledTimes(4)
   })
 
+  it('preserves the URL length message for a redirect', async () => {
+    fetch.mockResolvedValueOnce(redirect(`https://example.com/${'a'.repeat(2001)}`))
+
+    await expect(service.getLinkPreview('https://example.com')).rejects.toThrow('URL too long')
+  })
+
   it('treats a malformed redirect location as a bad request', async () => {
     fetch.mockResolvedValueOnce(redirect('http://['))
 
@@ -145,6 +165,15 @@ describe('LinkPreviewService', () => {
       BadRequestException,
     )
     expect(fetch).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    ['a non-web redirect', 'ftp://example.com/file', 'Only http and https URLs are allowed'],
+    ['an over-long redirect', `https://example.com/${'a'.repeat(2001)}`, 'URL too long'],
+  ])('keeps the existing message for %s', async (_label, location, message) => {
+    fetch.mockResolvedValueOnce(redirect(location))
+
+    await expect(service.getLinkPreview('https://example.com')).rejects.toThrow(message)
   })
 
   it('previews only HTML', async () => {
@@ -155,8 +184,32 @@ describe('LinkPreviewService', () => {
     )
   })
 
+  it('previews the first 512 KB when the response is larger', async () => {
+    const prefix = Buffer.alloc(512 * 1024, 0x20)
+    Buffer.from('<html><head><title>Example</title></head><body>', 'utf8').copy(prefix)
+    fetch.mockResolvedValue(
+      page({
+        headers: {
+          'content-type': 'prefix text/html suffix',
+          'content-length': String(prefix.length + 10),
+        },
+        body: Readable.from([Buffer.concat([prefix, Buffer.from('more')])]),
+      }),
+    )
+
+    await expect(service.getLinkPreview('https://example.com')).resolves.toMatchObject({
+      title: 'Example',
+    })
+  })
+
   it.each([
-    ['an error status', () => fetch.mockResolvedValue(page({ status: 404 }))],
+    [
+      'an error status with a non-HTML body',
+      () =>
+        fetch.mockResolvedValue(
+          page({ status: 404, headers: { 'content-type': 'application/pdf' } }),
+        ),
+    ],
     ['a failed request', () => fetch.mockRejectedValue(new Error('timed out'))],
   ])('reports %s as a bad request, not a server fault', async (_name, arrange) => {
     arrange()

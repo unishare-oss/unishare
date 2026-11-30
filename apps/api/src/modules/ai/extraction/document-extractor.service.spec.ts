@@ -4,7 +4,8 @@ import { readFileSync } from 'fs'
 import { join } from 'path'
 import mammoth from 'mammoth'
 import { PDFParse } from 'pdf-parse'
-import { DocumentExtractorService, stripUnstorableChars } from './document-extractor.service'
+import { stripUnstorableChars } from '@/common/utils/strip-unstorable-chars'
+import { DocumentExtractorService } from './document-extractor.service'
 
 const FIXTURES = join(__dirname, '../../../../test/fixtures')
 
@@ -23,6 +24,21 @@ describe('DocumentExtractorService', () => {
 
   describe('extractFromBuffer — pdf', () => {
     const buffer = () => readFileSync(join(FIXTURES, 'sample.pdf'))
+
+    it('destroys the PDF parser when text extraction fails', async () => {
+      const failure = new Error('invalid PDF')
+      const getText = jest.spyOn(PDFParse.prototype, 'getText').mockRejectedValueOnce(failure)
+      const destroy = jest.spyOn(PDFParse.prototype, 'destroy')
+      try {
+        await expect(service.extractFromBuffer(buffer(), 'application/pdf')).rejects.toThrow(
+          failure,
+        )
+        expect(destroy).toHaveBeenCalledTimes(1)
+      } finally {
+        getText.mockRestore()
+        destroy.mockRestore()
+      }
+    })
 
     it('returns one entry per page with 1-based numbering', async () => {
       const doc = await service.extractFromBuffer(buffer(), 'application/pdf')
@@ -89,6 +105,17 @@ describe('DocumentExtractorService', () => {
       expect(doc.pages[0].num).toBe(1)
       expect(doc.pages[0].text).toContain('DOCX CONTENT DELTA')
       expect(doc.hasPageNumbers).toBe(false)
+    })
+
+    it('rejects a broken ZIP before Mammoth is called', async () => {
+      const mammothExtract = jest.spyOn(mammoth, 'extractRawText')
+      await expect(
+        service.extractFromBuffer(
+          Buffer.from([0x50, 0x4b, 0x03, 0x04, ...Buffer.from('broken')]),
+          'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        ),
+      ).rejects.toThrow('Invalid ZIP archive')
+      expect(mammothExtract).not.toHaveBeenCalled()
     })
   })
 
@@ -178,7 +205,7 @@ describe('DocumentExtractorService', () => {
         .mockResolvedValue({ value: 'docx\u0000body', messages: [] } as never)
 
       const doc = await service.extractFromBuffer(
-        Buffer.from('x'),
+        readFileSync(join(FIXTURES, 'sample.docx')),
         'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
       )
 

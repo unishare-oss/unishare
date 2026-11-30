@@ -10,6 +10,7 @@ import {
 import { nanoid } from 'nanoid'
 import {
   IngestStatus,
+  LinkCopyStatus,
   PostStatus,
   PostType,
   UserRole,
@@ -37,6 +38,37 @@ import { SUPPORTED_MIME_TYPES } from '../ai/extraction/document-extractor.servic
 import { EmbeddingService } from '../ai/embedding/embedding.service'
 import { AuditService } from '../audit/audit.service'
 import { AuditAction } from '../audit/audit.actions'
+import { EventEmitter2 } from '@nestjs/event-emitter'
+import {
+  POST_CREATED_LINK_COPY_EVENT,
+  POST_UPDATED_LINK_COPY_EVENT,
+} from '../link-copies/link-copies.constants'
+import { extractUrlsFromText, normalizeLinkUrl } from '../link-copies/link-candidate-url'
+import type { LinkCopyRequest } from '../link-copies/link-copy-request'
+
+interface LinkCopyView {
+  url: string
+  status: LinkCopyStatus
+  fileId: string | null
+}
+
+// Hide released copies (kept only for quota) and copies whose link is no longer on the post.
+function withVisibleLinkCopies<
+  T extends { externalUrl?: string | null; description?: string | null },
+>(post: T): T {
+  const { linkCopies } = post as T & { linkCopies?: LinkCopyView[] }
+  if (!linkCopies) return post
+  const liveUrls = new Set(
+    [post.externalUrl ?? '', ...extractUrlsFromText(post.description)].map(normalizeLinkUrl),
+  )
+  return {
+    ...post,
+    linkCopies: linkCopies.filter(
+      (copy) =>
+        liveUrls.has(copy.url) && (copy.status !== LinkCopyStatus.COPIED || copy.fileId !== null),
+    ),
+  }
+}
 
 type PostSummaryOptions = { summary: string; summarizedAt: Date }
 
@@ -53,6 +85,7 @@ export class PostsService {
     private readonly aiSummaryService: AiSummaryService,
     private readonly embedding: EmbeddingService,
     private readonly audit: AuditService,
+    private readonly eventEmitter: EventEmitter2,
   ) {}
 
   /**
@@ -92,11 +125,18 @@ export class PostsService {
       { shortCode, authorId: userId, ...postData, ...(summaryOptions ?? {}) },
       { id: userId },
     )
-
     // Add tags if provided
     if (tags && tags.length > 0) {
       await this.applyTags(post.id, tags)
     }
+
+    const linkCopyRequest: LinkCopyRequest = {
+      id: post.id,
+      authorId: userId,
+      externalUrl: post.externalUrl,
+      description: post.description,
+    }
+    this.eventEmitter.emit(POST_CREATED_LINK_COPY_EVENT, linkCopyRequest)
 
     // Re-fetch so the response includes any applied tags
     const created = await this.postsRepository.findById(post.id, { id: userId })
@@ -174,7 +214,7 @@ export class PostsService {
     const post = await this.postsRepository.findInScope(id, scope, viewer)
     if (!post) throw new NotFoundException('Post not found')
     if (viewer?.id) void this.postsRepository.recordView(id, viewer.id)
-    return post
+    return withVisibleLinkCopies(post)
   }
 
   async findByShortCode(
@@ -184,7 +224,7 @@ export class PostsService {
   ) {
     const post = await this.postsRepository.findByShortCode(shortCode, scope, viewer)
     if (!post) throw new NotFoundException('Post not found')
-    return post
+    return withVisibleLinkCopies(post)
   }
 
   async assertPostInScope(id: string, scope: UniversityScope) {
@@ -217,18 +257,30 @@ export class PostsService {
       ;(postData as Record<string, unknown>).externalUrl = null
     }
 
-    const updatedPost = await this.postsRepository.update(
+    const { post: updatedPost, authorId } = await this.postsRepository.update(
       id,
       { ...postData, editedAt: new Date() },
       { id: userId },
     )
+
+    if (
+      post.externalUrl !== updatedPost.externalUrl ||
+      post.description !== updatedPost.description
+    ) {
+      await this.eventEmitter.emitAsync(
+        POST_UPDATED_LINK_COPY_EVENT,
+        { id, authorId },
+        { externalUrl: post.externalUrl, description: post.description },
+        { externalUrl: updatedPost.externalUrl, description: updatedPost.description },
+      )
+    }
 
     // Update tags if provided
     if (tags) {
       await this.applyTags(id, tags)
     }
 
-    // Re-fetch so the response includes updated tags
+    // Re-fetch so the response includes updated tags and attachments.
     return (await this.postsRepository.findById(id, { id: userId })) ?? updatedPost
   }
 

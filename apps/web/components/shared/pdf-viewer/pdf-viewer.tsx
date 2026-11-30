@@ -4,13 +4,13 @@ import { useMemo, useRef, useEffect, useState, CSSProperties, useCallback } from
 import { createPortal } from 'react-dom'
 import { EmbedPDF } from '@embedpdf/core/react'
 import { createPluginRegistration } from '@embedpdf/core'
-import { usePdfiumEngine } from '@embedpdf/engines/react'
+import { useSharedPdfEngine } from './pdf-engine-provider'
 import { DocumentManagerPluginPackage } from '@embedpdf/plugin-document-manager'
 import { DocumentContent } from '@embedpdf/plugin-document-manager/react'
 import { ViewportPluginPackage } from '@embedpdf/plugin-viewport'
 import { Viewport, useViewportElement } from '@embedpdf/plugin-viewport/react'
 import { ScrollPluginPackage } from '@embedpdf/plugin-scroll'
-import { Scroller, useScroll } from '@embedpdf/plugin-scroll/react'
+import { Scroller, useScroll, useScrollCapability } from '@embedpdf/plugin-scroll/react'
 import { RenderPluginPackage } from '@embedpdf/plugin-render'
 import { RenderLayer } from '@embedpdf/plugin-render/react'
 import { TilingPluginPackage } from '@embedpdf/plugin-tiling'
@@ -48,11 +48,13 @@ interface PdfViewerProps {
   storageKey?: string
   className?: string
   style?: CSSProperties
+  initialPage?: number
 }
 
 interface PdfDocumentProps {
   documentId: string
   storageKey: string
+  initialPage?: number
 }
 
 const PAN_MODE_ID = 'pan'
@@ -110,7 +112,19 @@ function PanOverlay({
   )
 }
 
-function PdfDocument({ documentId, storageKey }: PdfDocumentProps) {
+function PdfDocument({ documentId, storageKey, initialPage }: PdfDocumentProps) {
+  const { provides: scrollCapability } = useScrollCapability()
+  useEffect(() => {
+    if (!scrollCapability || !initialPage) return
+    return scrollCapability.onLayoutReady((event) => {
+      if (event.documentId === documentId && event.isInitial && initialPage <= event.totalPages) {
+        scrollCapability
+          .forDocument(documentId)
+          .scrollToPage({ pageNumber: initialPage, behavior: 'instant' })
+      }
+    })
+  }, [scrollCapability, documentId, initialPage])
+
   const [showSearch, setShowSearch] = useState(false)
   const [showBookmarks, setShowBookmarks] = useState(false)
   const { provides: scrollProvides } = useScroll(documentId)
@@ -307,8 +321,8 @@ function PdfDocument({ documentId, storageKey }: PdfDocumentProps) {
   )
 }
 
-export function PdfViewer({ url, storageKey, className, style }: PdfViewerProps) {
-  const { engine } = usePdfiumEngine()
+export function PdfViewer({ url, storageKey, className, style, initialPage }: PdfViewerProps) {
+  const engine = useSharedPdfEngine()
 
   const plugins = useMemo(
     () => [
@@ -351,7 +365,11 @@ export function PdfViewer({ url, storageKey, className, style }: PdfViewerProps)
           <DocumentContent documentId={activeDocumentId}>
             {({ isLoaded }) =>
               isLoaded && activeDocumentId ? (
-                <PdfDocument documentId={activeDocumentId} storageKey={storageKey ?? url} />
+                <PdfDocument
+                  documentId={activeDocumentId}
+                  storageKey={storageKey ?? url}
+                  initialPage={initialPage}
+                />
               ) : null
             }
           </DocumentContent>

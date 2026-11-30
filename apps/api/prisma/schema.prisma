@@ -46,6 +46,7 @@ model User {
   followers               Follow[]                 @relation("Following")
   notifications           Notification[]
   posts                   Post[]                   @relation("AuthorPosts")
+  requestedLinkCopies     LinkCopy[]
   postRequests            PostRequest[]            @relation("PostRequestAuthor")
   postRequestFulfillments PostRequestFulfillment[]
   postRequestUpvotes      PostRequestUpvote[]
@@ -251,6 +252,7 @@ model Post {
   contentWarning      String?
   comments            Comment[]
   files               File[]
+  linkCopies          LinkCopy[]
   notifications       Notification[]
   author              User                     @relation("AuthorPosts", fields: [authorId], references: [id])
   chunks              PostChunk[]
@@ -300,23 +302,79 @@ model Reaction {
 }
 
 model File {
-  id              String       @id @default(cuid())
+  id              String        @id @default(cuid())
   key             String
   name            String
   size            Int
   mimeType        String
   postId          String
-  createdAt       DateTime     @default(now())
-  downloads       Int          @default(0)
-  ingestStatus    IngestStatus @default(PENDING)
+  createdAt       DateTime      @default(now())
+  downloads       Int           @default(0)
+  copiedFromUrl   String?
+  copiedAt        DateTime?
+  ingestStatus    IngestStatus  @default(PENDING)
   ingestError     String?
   ingestStartedAt DateTime?
   ingestedAt      DateTime?
-  post            Post         @relation(fields: [postId], references: [id], onDelete: Cascade)
+  readingDoc      Json?
+  readingStatus   ReadingStatus @default(NOT_BUILT)
+  readingVersion  Int?
+  post            Post          @relation(fields: [postId], references: [id], onDelete: Cascade)
   chunks          PostChunk[]
+  linkCopies      LinkCopy[]
 
   @@index([postId])
+  @@index([copiedFromUrl, copiedAt])
   @@map("file")
+}
+
+enum ReadingStatus {
+  NOT_BUILT
+  READY
+  SCANNED
+  TOO_LONG
+  FAILED
+}
+
+enum LinkCopyStatus {
+  QUEUED
+  COPIED
+  FAILED
+}
+
+enum LinkCopyReason {
+  blocked
+  unreachable
+  redirects
+  too_large
+  timeout
+  wrong_type
+  not_a_file
+  needs_sign_in
+  couldnt_export
+  daily_limit
+}
+
+model LinkCopy {
+  id            String          @id @default(cuid())
+  postId        String
+  url           String
+  requestedById String
+  status        LinkCopyStatus  @default(QUEUED)
+  reason        LinkCopyReason?
+  bytes         Int?
+  fileId        String?
+  startedAt     DateTime?
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @updatedAt
+  post          Post            @relation(fields: [postId], references: [id], onDelete: Cascade)
+  requestedBy   User            @relation(fields: [requestedById], references: [id], onDelete: Cascade)
+  file          File?           @relation(fields: [fileId], references: [id], onDelete: SetNull)
+
+  @@unique([postId, url])
+  @@index([requestedById, createdAt])
+  @@index([postId])
+  @@map("link_copy")
 }
 
 model PendingUpload {

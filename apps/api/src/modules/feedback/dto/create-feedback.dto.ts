@@ -1,3 +1,4 @@
+import { FEEDBACK_LIMITS } from '@unishare/config'
 import { IsEnum, IsString, MaxLength, MinLength } from 'class-validator'
 import { ApiProperty } from '@nestjs/swagger'
 import { FeedbackType } from '@/generated/prisma/client'
@@ -7,9 +8,13 @@ export class CreateFeedbackDto {
   @IsEnum(FeedbackType)
   type: FeedbackType
 
-  @ApiProperty({ description: 'Feedback message', minLength: 10, maxLength: 2000 })
+  @ApiProperty({
+    description: 'Feedback message',
+    minLength: FEEDBACK_LIMITS.messageMin,
+    maxLength: FEEDBACK_LIMITS.messageMax,
+  })
   @IsString()
-  @MinLength(10)
-  @MaxLength(2000)
+  @MinLength(FEEDBACK_LIMITS.messageMin)
+  @MaxLength(FEEDBACK_LIMITS.messageMax)
   message: string
 }

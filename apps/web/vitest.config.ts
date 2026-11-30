@@ -13,6 +13,10 @@ export default defineConfig({
   },
   resolve: {
     alias: {
+      '@fixtures/link-candidate-cases.json': path.resolve(
+        __dirname,
+        '../../packages/types/src/link-candidate-cases.json',
+      ),
       '@': path.resolve(__dirname, '.'),
     },
   },

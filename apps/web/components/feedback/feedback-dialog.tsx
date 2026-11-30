@@ -1,5 +1,7 @@
 'use client'
 
+import { FEEDBACK_LIMITS } from '@unishare/config'
+
 import { useState } from 'react'
 import { useForm, useWatch } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
@@ -21,7 +23,13 @@ import { CreateFeedbackDtoType } from '@/src/lib/api/generated/unishareAPI.schem
 
 const schema = z.object({
   type: z.enum(['FEEDBACK', 'BUG_REPORT']),
-  message: z.string().min(10, 'Please describe in at least 10 characters').max(2000),
+  message: z
+    .string()
+    .min(
+      FEEDBACK_LIMITS.messageMin,
+      `Please describe in at least ${FEEDBACK_LIMITS.messageMin} characters`,
+    )
+    .max(FEEDBACK_LIMITS.messageMax),
 })
 
 type FormValues = z.infer<typeof schema>

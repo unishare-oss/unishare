@@ -1,3 +1,4 @@
+import { UPLOAD_LIMITS } from '@unishare/config'
 import {
   AbortMultipartUploadCommand,
   CompleteMultipartUploadCommand,
@@ -69,11 +70,11 @@ const FILE_TYPE_CONFIG: Record<UploadType, { allowedMimeTypes: string[]; maxSize
       'image/heic',
       'image/heif',
     ],
-    maxSize: 50 * 1024 * 1024, // 50MB
+    maxSize: UPLOAD_LIMITS.documentBytes,
   },
   image: {
     allowedMimeTypes: ['image/jpeg', 'image/png', 'image/webp'],
-    maxSize: 10 * 1024 * 1024, // 10MB
+    maxSize: UPLOAD_LIMITS.imageBytes,
   },
   video: {
     allowedMimeTypes: [
@@ -84,13 +85,13 @@ const FILE_TYPE_CONFIG: Record<UploadType, { allowedMimeTypes: string[]; maxSize
       'video/x-msvideo',
       'video/x-matroska',
     ],
-    maxSize: 500 * 1024 * 1024, // 500MB
+    maxSize: UPLOAD_LIMITS.videoBytes,
   },
   // Client-side AES-GCM ciphertext (board images — see docs/board-e2e-encryption/planning.md).
   // The real image MIME type is meaningless once encrypted, so only one "type" is allowed.
   'encrypted-blob': {
     allowedMimeTypes: ['application/octet-stream'],
-    maxSize: 10 * 1024 * 1024, // 10MB — matches the plaintext `image` cap plus GCM/base64 overhead
+    maxSize: UPLOAD_LIMITS.encryptedBlobBytes,
   },
 }
 
@@ -291,6 +292,19 @@ export class StorageService implements OnModuleInit {
     return { key, publicUrl: this.getPublicUrl(key) }
   }
 
+  /** Stores a server-fetched object at the caller's stable, validated key. */
+  async putObject(key: string, buffer: Buffer, contentType: string): Promise<void> {
+    this.assertSafeKey(key)
+    await this.s3Client.send(
+      new PutObjectCommand({
+        Bucket: this.bucket,
+        Key: key,
+        Body: buffer,
+        ContentType: contentType,
+      }),
+    )
+  }
+
   /**
    * Turns a stored `publicUrl` (built by getPublicUrl, e.g. on a chat message or
    * room avatar) into a fresh presigned GET so the browser can actually load it —
@@ -325,29 +339,54 @@ export class StorageService implements OnModuleInit {
     }
   }
 
-  async deleteFile(key: string): Promise<void> {
+  async deleteFile(key: string, signal?: AbortSignal): Promise<void> {
     this.assertSafeKey(key)
+    signal?.throwIfAborted()
     const command = new DeleteObjectCommand({ Bucket: this.bucket, Key: key })
-    await this.s3Client.send(command)
+    await this.s3Client.send(command, { abortSignal: signal })
+  }
+
+  getBucketName(): string {
+    return this.bucket
+  }
+
+  async sumBucketObjectBytes(): Promise<number> {
+    let bytes = 0
+    let continuationToken: string | undefined
+    do {
+      const page = await this.s3Client.send(
+        new ListObjectsV2Command({ Bucket: this.bucket, ContinuationToken: continuationToken }),
+      )
+      for (const object of page.Contents ?? []) bytes += object.Size ?? 0
+      continuationToken = page.IsTruncated ? page.NextContinuationToken : undefined
+    } while (continuationToken)
+    return bytes
   }
 
   /** Deletes every object under a folder prefix, e.g. `boards/{slug}/` on room deletion. */
-  async deleteFolder(prefix: string): Promise<void> {
+  async deleteFolder(prefix: string, signal?: AbortSignal): Promise<void> {
     this.assertSafeKey(prefix)
     let continuationToken: string | undefined
     do {
+      signal?.throwIfAborted()
       const listing = await this.s3Client.send(
         new ListObjectsV2Command({
           Bucket: this.bucket,
           Prefix: `${prefix}/`,
           ContinuationToken: continuationToken,
         }),
+        { abortSignal: signal },
       )
       const keys = (listing.Contents ?? []).flatMap((obj) => (obj.Key ? [{ Key: obj.Key }] : []))
       if (keys.length > 0) {
-        await this.s3Client.send(
+        signal?.throwIfAborted()
+        const deletion = await this.s3Client.send(
           new DeleteObjectsCommand({ Bucket: this.bucket, Delete: { Objects: keys } }),
+          { abortSignal: signal },
         )
+        if (deletion.Errors?.length) {
+          throw new Error(`Failed to delete ${deletion.Errors.length} objects under ${prefix}/`)
+        }
       }
       continuationToken = listing.IsTruncated ? listing.NextContinuationToken : undefined
     } while (continuationToken)
