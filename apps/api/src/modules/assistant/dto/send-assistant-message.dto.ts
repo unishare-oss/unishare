@@ -8,6 +8,7 @@ import {
   MinLength,
   ValidateNested,
 } from 'class-validator'
+import { ASSISTANT_LIMITS } from '@unishare/config'
 
 /** The page a message was sent from. Only ids: access is still checked when a tool reads them. */
 export class PageContextDto {
@@ -31,11 +32,11 @@ export class PageContextDto {
 }
 
 export class SendAssistantMessageDto {
-  @ApiProperty({ minLength: 1, maxLength: 4000 })
+  @ApiProperty({ minLength: 1, maxLength: ASSISTANT_LIMITS.messageMax })
   @Transform(({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value))
   @IsString()
   @MinLength(1)
-  @MaxLength(4000)
+  @MaxLength(ASSISTANT_LIMITS.messageMax)
   text!: string
 
   @ApiPropertyOptional({ type: PageContextDto })

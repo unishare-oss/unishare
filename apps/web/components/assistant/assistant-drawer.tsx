@@ -17,6 +17,7 @@ import {
 import { Noto } from '@/components/noto/noto'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { AiSuggestedPrompts } from '@/components/ai/ai-suggested-prompts'
+import { ASSISTANT_LIMITS } from '@unishare/config'
 import { AiComposer } from '@/components/ai/ai-composer'
 import { AiMessage, AiThinking } from '@/components/ai/ai-message'
 import { Notice } from '@/components/shared/notice'
@@ -237,7 +238,7 @@ function PastChats({ assistant, onPicked }: { assistant: Assistant; onPicked: ()
                 autoFocus
                 aria-label="Chat name"
                 value={name}
-                maxLength={80}
+                maxLength={ASSISTANT_LIMITS.titleMax}
                 onChange={(e) => setName(e.target.value)}
                 onBlur={() => setEditing(null)}
                 onKeyDown={(e) => {
@@ -760,7 +761,7 @@ export function AssistantDrawer() {
                     onSend={ask}
                     disabled={assistant.isPending}
                     placeholder="Ask Noto"
-                    maxLength={4000}
+                    maxLength={ASSISTANT_LIMITS.messageMax}
                     value={draft}
                     onValueChange={setDraft}
                   />
