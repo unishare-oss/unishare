@@ -145,16 +145,15 @@ export class AssistantRepository {
     content: string,
     parts?: Prisma.InputJsonValue,
   ) {
+    // GREATEST in one statement: two saves can commit out of order, and the later activity must
+    // win, so the chat never moves down the list.
     const [message] = await this.prisma.$transaction([
       this.prisma.assistantMessage.create({
         data: { conversationId, role, content, ...(parts !== undefined && { parts }) },
         select: MESSAGE_FIELDS,
       }),
-      this.prisma.assistantConversation.update({
-        where: { id: conversationId },
-        data: { updatedAt: new Date() },
-        select: { id: true },
-      }),
+      this.prisma
+        .$executeRaw`UPDATE "assistant_conversation" SET "updatedAt" = GREATEST("updatedAt", ${new Date()}) WHERE "id" = ${conversationId}`,
     ])
     return message
   }

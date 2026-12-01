@@ -250,6 +250,24 @@ describe('GeminiAgentService', () => {
     expect(turns.contents.at(-1)).toEqual({ role: 'model', parts: [{ text: text[0].delta }] })
   })
 
+  it('says it could not answer when Gemini sends only spaces', async () => {
+    generateContentStream.mockResolvedValueOnce(chunks({ text: '  ' }, { text: '\n' }))
+    const service = new GeminiAgentService(config({ ASSISTANT_GEMINI_API_KEY: 'k' }))
+
+    const events = await collect(
+      service.stream([{ role: 'user', parts: [{ text: 'q' }] }], 'p', undefined, {
+        declarations: [],
+        run: jest.fn(),
+        label: () => '',
+      }),
+    )
+
+    const text = (events.filter((e) => e.type === 'text') as { delta: string }[])
+      .map((t) => t.delta)
+      .join('')
+    expect(text).toMatch(/couldn.t find an answer/i)
+  })
+
   describe('function calling', () => {
     const DECLARATIONS = [{ name: 'search_posts', description: 'Search', parametersJsonSchema: {} }]
     const callPart = (name: string, args: object) => ({

@@ -123,7 +123,8 @@ export class GeminiAgentService {
         if (chunkParts?.length) parts.push(...chunkParts)
         else if (chunk.text) parts.push({ text: chunk.text })
         if (chunk.text) {
-          sentText = true
+          // Spaces alone are not an answer: the empty-answer fallback still applies.
+          if (chunk.text.trim()) sentText = true
           yield { type: 'text', delta: chunk.text }
         }
         const reason = chunk.candidates?.[0]?.finishReason

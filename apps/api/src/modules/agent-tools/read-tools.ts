@@ -31,8 +31,12 @@ interface PostLike {
   files?: { name: string }[]
 }
 
-const cut = (text: string | null | undefined, length: number) =>
-  text ? (text.length > length ? `${text.slice(0, length - 1)}…` : text) : undefined
+/** At most `length` characters, counted by code point so an emoji is never split in half. */
+function cut(text: string | null | undefined, length: number) {
+  if (!text) return undefined
+  const chars = Array.from(text)
+  return chars.length > length ? `${chars.slice(0, length - 1).join('')}…` : text
+}
 
 const titleOf = (post: PostLike) => post.title || 'Untitled post'
 
@@ -88,7 +92,10 @@ export function readTools(deps: ReadToolDeps): AgentTool[] {
       input: z.object({ postId: z.string().min(1).describe('The post id') }),
       label: () => 'Reading a post…',
       run: async (ctx, input: { postId: string }) => {
-        const post = (await deps.posts.findOne(input.postId, ctx.scope, viewer(ctx))) as PostLike
+        // Noto reading a post is not the student opening it, so no view is recorded.
+        const post = (await deps.posts.findOne(input.postId, ctx.scope, viewer(ctx), {
+          recordView: false,
+        })) as PostLike
         return {
           id: post.id,
           title: titleOf(post),
@@ -190,21 +197,26 @@ export function readTools(deps: ReadToolDeps): AgentTool[] {
     {
       ...assistant,
       name: 'list_saved_posts',
-      description: "List the student's saved posts, newest first.",
-      input: z.object({}),
+      description: `List the student's saved posts, ${SAVED_LIMIT} a page, most recently published first (not by when they were saved). The result says the total and how many pages there are; ask for a later page to see more.`,
+      input: z.object({
+        page: z.number().int().min(1).optional().describe('Which page, 1 by default'),
+      }),
       label: () => 'Checking your saved posts…',
-      run: async (ctx) => {
-        const page = (await deps.postsRepository.findSaved(viewer(ctx), ctx.scope, {
-          page: 1,
+      run: async (ctx, input: { page?: number }) => {
+        const result = (await deps.postsRepository.findSaved(viewer(ctx), ctx.scope, {
+          page: input.page ?? 1,
           limit: SAVED_LIMIT,
-        })) as { items: PostLike[] }
+        })) as { items: PostLike[]; total: number; page: number; totalPages: number }
         return {
-          posts: page.items.map((p) => ({
+          posts: result.items.map((p) => ({
             id: p.id,
             title: titleOf(p),
             courseCode: p.course?.code,
             type: p.type,
           })),
+          total: result.total,
+          page: result.page,
+          totalPages: result.totalPages,
         }
       },
       sources: postsSources,

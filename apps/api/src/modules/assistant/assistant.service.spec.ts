@@ -136,7 +136,17 @@ describe('AssistantService', () => {
               role: 'model',
               parts: [{ functionCall: { name: 'point_at', args: { target: 'calendar' } } }],
             },
-            { role: 'user', parts: [{ functionResponse: { name: 'point_at', response: {} } }] },
+            {
+              role: 'user',
+              parts: [
+                {
+                  functionResponse: {
+                    name: 'point_at',
+                    response: { result: { pointed: 'calendar' } },
+                  },
+                },
+              ],
+            },
             { role: 'model', parts: [{ text: 'It is the Calendar link in the sidebar.' }] },
           ],
           createdAt: QUESTION_AT,
@@ -161,6 +171,50 @@ describe('AssistantService', () => {
           pointedAt: ['calendar'],
         },
       ])
+    })
+
+    // A point_at past the step limit was answered with an error and never shown, so a reload
+    // must not bring it back.
+    it('brings back only the pointing that ran, not a call cut off by the step limit', async () => {
+      repo.findConversation.mockResolvedValue(CONVERSATION)
+      repo.listMessages.mockResolvedValue([
+        {
+          id: 'm2',
+          role: 'MODEL',
+          content: 'Here.',
+          parts: [
+            {
+              role: 'model',
+              parts: [
+                { functionCall: { name: 'point_at', args: { target: 'saved' } } },
+                { functionCall: { name: 'point_at', args: { target: 'calendar' } } },
+              ],
+            },
+            {
+              role: 'user',
+              parts: [
+                {
+                  functionResponse: {
+                    name: 'point_at',
+                    response: { result: { pointed: 'saved' } },
+                  },
+                },
+                {
+                  functionResponse: {
+                    name: 'point_at',
+                    response: { error: 'Step limit reached. Answer with what you have.' },
+                  },
+                },
+              ],
+            },
+          ],
+          createdAt: QUESTION_AT,
+        },
+      ])
+
+      const [message] = await service.getMessages('c1', STUDENT)
+
+      expect(message.pointedAt).toEqual(['saved'])
     })
 
     it('renames by title alone, so a message saved at the same moment keeps its place in the list', async () => {
@@ -545,6 +599,19 @@ describe('AssistantService', () => {
       expect(repo.withdrawQuestion).not.toHaveBeenCalled()
     })
 
+    // Cards are shown under the reply saved after them; without a row of its own, this turn's card
+    // would show under the next reply after a reload.
+    it('saves an interrupted reply for a turn that showed a card before any words', async () => {
+      agent.stream.mockImplementation(async function* () {
+        yield { type: 'action' as const, id: 'a1', summary: 'Save Week 1' }
+        throw new ServiceUnavailableException('busy')
+      })
+
+      await expect(collect(service.sendMessage('c1', STUDENT, 'hi'))).rejects.toThrow('busy')
+
+      expect(repo.addMessage).toHaveBeenCalledWith('c1', 'MODEL', '(interrupted)')
+    })
+
     it('ends the history with this question, even when another was saved in the same millisecond', async () => {
       repo.recentMessages.mockResolvedValue([
         { id: 'm0', role: 'USER', content: 'earlier', createdAt: new Date('2026-11-30T09:00:00Z') },
@@ -848,8 +915,10 @@ describe('AssistantService', () => {
         // so it must not tell the student nothing changed.
         expect((outcome as { error: string }).error).not.toMatch(/nothing changed/i)
         expect((outcome as { error: string }).error).toMatch(/check/i)
+        // Stored as uncertain, so later turns don't tell Gemini it failed.
         expect(repo.finishAction).toHaveBeenCalledWith('a1', 'FAILED', {
           error: (outcome as { error: string }).error,
+          uncertain: true,
         })
       })
 
@@ -1058,6 +1127,35 @@ describe('AssistantService', () => {
       const note: string = agent.stream.mock.calls[0][0].at(-1).parts[1].text
       expect(note).toMatch(/Comment "Thanks!" on Week 1: [^\n]*waiting for the student/)
       expect(note).toMatch(/Comment "Thanks!" on Week 1: [^\n]*not done/i)
+    })
+
+    it('tells Gemini not to claim either outcome for an action that may have gone through', async () => {
+      repo.recentMessages.mockResolvedValue([
+        { id: 'q1', role: 'USER', content: 'react', createdAt: new Date('2026-11-11T09:59:00Z') },
+        {
+          id: 'r1',
+          role: 'MODEL',
+          content: 'Waiting.',
+          createdAt: new Date('2026-11-11T10:00:00Z'),
+        },
+        { id: 'q2', role: 'USER', content: 'ok?', createdAt: new Date('2026-11-11T10:05:00Z') },
+      ])
+      repo.decidedActionsSince.mockResolvedValue([
+        {
+          id: 'a1',
+          summary: 'React LIKE to Week 1',
+          status: 'FAILED',
+          result: { error: 'Something went wrong, and it may have gone through.', uncertain: true },
+        },
+        { id: 'a2', summary: 'Save Week 2', status: 'FAILED', result: { error: 'Post not found' } },
+      ])
+
+      await collect(service.sendMessage('c1', STUDENT, 'ok?'))
+
+      const note: string = agent.stream.mock.calls[0][0].at(-1).parts[1].text
+      expect(note).toMatch(/React LIKE to Week 1: [^\n]*not known/)
+      expect(note).not.toMatch(/React LIKE to Week 1: confirmed, but it failed/)
+      expect(note).toMatch(/Save Week 2: [^\n]*failed \(Post not found\)/)
     })
 
     it('reports an unknown action once when both lookups find it', async () => {

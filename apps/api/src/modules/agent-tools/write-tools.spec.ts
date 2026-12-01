@@ -68,7 +68,12 @@ describe('write tools', () => {
         targetType: 'post',
         targetId: 'p1',
       })
-      expect(deps.posts.findOne).toHaveBeenCalledWith('p1', SCOPE, { id: 'u1', role: 'STUDENT' })
+      expect(deps.posts.findOne).toHaveBeenCalledWith(
+        'p1',
+        SCOPE,
+        { id: 'u1', role: 'STUDENT' },
+        { recordView: false },
+      )
     })
 
     // Reacting toggles: the same reaction again removes it, so the card says what Do it will do.

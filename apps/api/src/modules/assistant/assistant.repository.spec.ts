@@ -54,3 +54,24 @@ describe('AssistantRepository.unfinishedActions', () => {
     })
   })
 })
+
+describe('AssistantRepository.addMessage', () => {
+  // Two saves can commit out of order; the later activity must win, so the chat never moves
+  // down the list. One statement in the database, not a read then a write.
+  it('moves the chat to the newer of its stored activity time and this message', async () => {
+    const executeRaw = jest.fn().mockResolvedValue(1)
+    const create = jest.fn().mockResolvedValue({ id: 'm1' })
+    const prisma = {
+      assistantMessage: { create },
+      $executeRaw: executeRaw,
+      $transaction: jest.fn((ops: Promise<unknown>[]) => Promise.all(ops)),
+    }
+    const repository = new AssistantRepository(prisma as any)
+
+    await expect(repository.addMessage('c1', 'USER', 'hi')).resolves.toEqual({ id: 'm1' })
+
+    const sql = (executeRaw.mock.calls[0][0] as TemplateStringsArray).join('?')
+    expect(sql).toMatch(/GREATEST\("updatedAt", \?\)/)
+    expect(executeRaw.mock.calls[0]).toContain('c1')
+  })
+})

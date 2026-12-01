@@ -410,6 +410,17 @@ describe('PostsService', () => {
       expect(repoMock.recordView).not.toHaveBeenCalled()
     })
 
+    it('findOne records a view for the viewer unless told not to', async () => {
+      repoMock.findInScope.mockResolvedValue({ id: 'p1', linkCopies: [] })
+
+      await service.findOne('p1', U1, { id: 'user-1' })
+      expect(repoMock.recordView).toHaveBeenCalledWith('p1', 'user-1')
+
+      repoMock.recordView.mockClear()
+      await service.findOne('p1', U1, { id: 'user-1' }, { recordView: false })
+      expect(repoMock.recordView).not.toHaveBeenCalled()
+    })
+
     it('findOne answers 404 to a member with no university', async () => {
       repoMock.findInScope.mockResolvedValue(null)
 

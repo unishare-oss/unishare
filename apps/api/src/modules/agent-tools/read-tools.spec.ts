@@ -82,7 +82,13 @@ describe('read tools', () => {
 
     const result = await tools.get_post.run(CTX, { postId: 'p1' })
 
-    expect(deps.posts.findOne).toHaveBeenCalledWith('p1', SCOPE, { id: 'u1', role: 'STUDENT' })
+    // Reading a post for Noto is not the student opening it, so no view is recorded.
+    expect(deps.posts.findOne).toHaveBeenCalledWith(
+      'p1',
+      SCOPE,
+      { id: 'u1', role: 'STUDENT' },
+      { recordView: false },
+    )
     expect(result).toMatchObject({
       id: 'p1',
       title: 'Week 1: Variables',
@@ -195,8 +201,14 @@ describe('read tools', () => {
     })
   })
 
-  it('list_saved_posts lists the student’s newest 20 saved posts in scope', async () => {
-    deps.postsRepository.findSaved.mockResolvedValue({ items: [post()] })
+  it('list_saved_posts lists a page of 20 saved posts in scope, and says how many there are', async () => {
+    deps.postsRepository.findSaved.mockResolvedValue({
+      items: [post()],
+      total: 21,
+      page: 1,
+      limit: 20,
+      totalPages: 2,
+    })
 
     const result = await tools.list_saved_posts.run(CTX, {})
 
@@ -207,7 +219,49 @@ describe('read tools', () => {
     )
     expect(result).toEqual({
       posts: [{ id: 'p1', title: 'Week 1: Variables', courseCode: 'CSC102', type: 'NOTE' }],
+      total: 21,
+      page: 1,
+      totalPages: 2,
     })
+  })
+
+  it('list_saved_posts reads a later page when asked', async () => {
+    deps.postsRepository.findSaved.mockResolvedValue({
+      items: [],
+      total: 21,
+      page: 2,
+      limit: 20,
+      totalPages: 2,
+    })
+
+    await tools.list_saved_posts.run(CTX, { page: 2 })
+
+    expect(deps.postsRepository.findSaved.mock.calls[0][2]).toEqual({ page: 2, limit: 20 })
+    expect(tools.list_saved_posts.input.safeParse({ page: 0 }).success).toBe(false)
+  })
+
+  // The repository orders by when the post was published, not when it was saved.
+  it('list_saved_posts tells Gemini the order is by when each post was published', () => {
+    expect(tools.list_saved_posts.description).toMatch(/published/i)
+    expect(tools.list_saved_posts.description).not.toMatch(/newest first/i)
+  })
+
+  it('cuts a long summary without splitting an emoji', async () => {
+    deps.posts.searchPosts.mockResolvedValue({
+      results: [post({ summary: `${'a'.repeat(498)}😀${'b'.repeat(10)}` })],
+    })
+
+    const result = (await tools.search_posts.run(CTX, { query: 'x' })) as {
+      posts: { summary: string }[]
+    }
+
+    const summary = result.posts[0].summary
+    expect(summary.endsWith('…')).toBe(true)
+    // No lone surrogate: every code unit pair is whole.
+    expect(summary).not.toMatch(
+      /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/,
+    )
+    expect([...summary].length).toBeLessThanOrEqual(500)
   })
 
   it('gives every read tool a short status label', () => {

@@ -23,8 +23,12 @@ const viewer = (ctx: ToolContext) => ({ id: ctx.user.id, role: ctx.user.role as 
 export function writeTools(deps: WriteToolDeps): AgentTool[] {
   const write = { surfaces: ['assistant'] as AgentTool['surfaces'], kind: 'write' as const }
 
+  // Describing a card reads the post; that is not the student opening it, so no view is recorded.
+  const readPost = (ctx: ToolContext, postId: string) =>
+    deps.posts.findOne(postId, ctx.scope, viewer(ctx), { recordView: false })
+
   async function postTitle(ctx: ToolContext, postId: string) {
-    const post = (await deps.posts.findOne(postId, ctx.scope, viewer(ctx))) as {
+    const post = (await readPost(ctx, postId)) as {
       title?: string | null
     }
     return post.title || 'this post'
@@ -67,7 +71,7 @@ export function writeTools(deps: WriteToolDeps): AgentTool[] {
       label: () => 'Preparing a reaction…',
       // A toggle: the card says what Do it will do with the student's current reaction.
       describe: async (ctx, input: { postId: string; type: ReactionType }) => {
-        const post = (await deps.posts.findOne(input.postId, ctx.scope, viewer(ctx))) as {
+        const post = (await readPost(ctx, input.postId)) as {
           title?: string | null
           userReaction?: string | null
         }

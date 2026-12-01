@@ -210,10 +210,19 @@ export class PostsService {
     })
   }
 
-  async findOne(id: string, scope: UniversityScope, viewer?: { id?: string; role?: UserRole }) {
+  /**
+   * A post in the viewer's scope. Opening it counts a view; `recordView: false` reads it without
+   * one, for lookups the viewer didn't make themselves (Noto reading a post for them).
+   */
+  async findOne(
+    id: string,
+    scope: UniversityScope,
+    viewer?: { id?: string; role?: UserRole },
+    { recordView = true }: { recordView?: boolean } = {},
+  ) {
     const post = await this.postsRepository.findInScope(id, scope, viewer)
     if (!post) throw new NotFoundException('Post not found')
-    if (viewer?.id) void this.postsRepository.recordView(id, viewer.id)
+    if (recordView && viewer?.id) void this.postsRepository.recordView(id, viewer.id)
     return withVisibleLinkCopies(post)
   }
 

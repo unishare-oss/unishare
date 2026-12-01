@@ -72,8 +72,11 @@ function decisionNote(decisions: Decision[]) {
       // Running, or the server stopped midway: Unishare can't tell which without risking a
       // second write, so the outcome is reported as unknown.
       return `- ${d.summary}: confirmed by the student; whether it went through is not known yet. Don't say it is done or that it failed.`
-    const error = (d.result as { error?: string } | null)?.error ?? 'unknown error'
-    return `- ${d.summary}: confirmed, but it failed (${error}).`
+    const failure = d.result as { error?: string; uncertain?: boolean } | null
+    // Stopped by an unexpected error, possibly after the write: as unknown as RUNNING.
+    if (failure?.uncertain)
+      return `- ${d.summary}: confirmed by the student, then something went wrong; whether it went through is not known. Don't say it is done or that it failed.`
+    return `- ${d.summary}: confirmed, but it failed (${failure?.error ?? 'unknown error'}).`
   })
   return `[Unishare update, not written by the student. Actions in this chat:\n${lines.join('\n')}]`
 }
@@ -100,14 +103,20 @@ function fromFirstQuestion(history: Content[]): Content[] {
   return start === -1 ? [] : history.slice(start)
 }
 
-/** The controls a saved reply pointed at (US-44), read from its point_at calls. */
+/**
+ * The controls a saved reply pointed at (US-44), read from point_at's successful responses
+ * (`{ result: { pointed } }`). A call cut off by the step limit got an error back and was never
+ * shown, so it isn't brought back.
+ */
 function pointedAt(parts: unknown): string[] {
   if (!Array.isArray(parts)) return []
   return (parts as Content[]).flatMap((content) =>
     (content.parts ?? []).flatMap((part) => {
-      const call = part.functionCall
-      const target = (call?.args as { target?: unknown } | undefined)?.target
-      return call?.name === 'point_at' && typeof target === 'string' ? [target] : []
+      const response = part.functionResponse
+      if (response?.name !== 'point_at') return []
+      const pointed = (response.response as { result?: { pointed?: unknown } } | undefined)?.result
+        ?.pointed
+      return typeof pointed === 'string' ? [pointed] : []
     }),
   )
 }
@@ -415,9 +424,16 @@ export class AssistantService {
     send: { reply: string; streamed: boolean; proposed: boolean; spent: boolean },
   ) {
     let kept = send.proposed
-    if (!send.streamed && send.reply.trim()) {
+    // A card shows under the reply saved after it, so a turn that showed one needs its own row
+    // even with no words, or after a reload the card would sit under the next turn's reply.
+    if (!send.streamed && (send.reply.trim() || send.proposed)) {
       try {
-        await this.repo.addMessage(conversationId, 'MODEL', `${send.reply.trim()} (interrupted)`)
+        const words = send.reply.trim()
+        await this.repo.addMessage(
+          conversationId,
+          'MODEL',
+          words ? `${words} (interrupted)` : '(interrupted)',
+        )
         kept = true
       } catch (err) {
         this.logger.error(`Interrupted reply in ${conversationId} not saved: ${String(err)}`)
@@ -471,7 +487,11 @@ export class AssistantService {
       if (!(err instanceof HttpException)) {
         this.logger.warn(`Assistant action ${id} failed: ${String(err)}`)
       }
-      await this.repo.finishAction(id, 'FAILED', { error })
+      // `uncertain` keeps the difference for later turns: a refusal failed, this may not have.
+      await this.repo.finishAction(id, 'FAILED', {
+        error,
+        ...(!(err instanceof HttpException) && { uncertain: true }),
+      })
       return { id, status: 'FAILED' as const, error }
     }
 
