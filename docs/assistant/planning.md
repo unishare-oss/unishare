@@ -76,7 +76,8 @@ apps/web/
 - **Only ids from the page.** Noto gets the route and a post or course id, never what is on the screen. Nothing is sent from `/chat`, whose messages are end-to-end encrypted.
 - **No web search.** Noto answers from Unishare's own notes, courses and exams. Web search would cost more per answer and bring outside content into replies, and the stories don't ask for it.
 - **A 50-message daily limit per student.** It keeps the Gemini bill predictable while there is no paid plan.
-- **Controls found with selectors the page already has.** Links by their address, the search box by its placeholder. Courses is the exception: its address depends on the department, so the nav marks it with `data-nav-item`.
+- **Nav controls found by a mark, not by address.** The sidebar and the phone nav put `data-nav-item` on their links, and Noto points at those. An exam chip or the logo can link to the same page and come first, so matching by address rang the wrong thing. Share a note and the search box use what the page already has: the link and the placeholder.
+- **Gemini hears about unfinished actions on every turn.** Cards still waiting and actions whose outcome is unknown are listed in each message's update. Without that, it once said a waiting comment had been posted.
 
 ## Step-by-step implementation plan
 
