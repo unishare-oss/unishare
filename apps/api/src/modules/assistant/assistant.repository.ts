@@ -164,6 +164,22 @@ export class AssistantRepository {
     await this.prisma.assistantMessage.deleteMany({ where: { id } })
   }
 
+  /**
+   * Takes back a question nobody answered and gives its message back, in one transaction. The
+   * message is given back only when this call deleted the question, so a retry after a commit
+   * whose answer was lost doesn't give it back twice.
+   */
+  async withdrawQuestion(messageId: string, userId: string, day: Date) {
+    await this.prisma.$transaction(async (tx) => {
+      const { count } = await tx.assistantMessage.deleteMany({ where: { id: messageId } })
+      if (count !== 1) return
+      await tx.assistantUsage.updateMany({
+        where: { userId, day, count: { gt: 0 } },
+        data: { count: { decrement: 1 } },
+      })
+    })
+  }
+
   createAction(data: {
     conversationId: string
     ownerId: string
@@ -215,7 +231,16 @@ export class AssistantRepository {
     return this.prisma.assistantAction.findMany({
       where: { conversationId, status: { not: 'PENDING' }, decidedAt: { gt: since } },
       orderBy: { decidedAt: 'asc' },
-      select: { summary: true, status: true, result: true },
+      select: { id: true, summary: true, status: true, result: true },
+    })
+  }
+
+  /** Confirmed actions whose outcome is still unknown, however long ago they were decided. */
+  unfinishedActions(conversationId: string) {
+    return this.prisma.assistantAction.findMany({
+      where: { conversationId, status: 'RUNNING' },
+      orderBy: { decidedAt: 'asc' },
+      select: { id: true, summary: true, status: true, result: true },
     })
   }
 

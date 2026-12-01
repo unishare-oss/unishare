@@ -24,6 +24,8 @@ export const DAILY_MESSAGE_LIMIT = 50
 const HISTORY_SIZE = 30
 const DEFAULT_TITLE = 'New chat'
 const TITLE_LENGTH = 60
+/** Tries at saving a done action's result before it is left RUNNING (unknown). */
+const RESULT_SAVE_TRIES = 3
 
 export interface AssistantUser {
   id: string
@@ -49,6 +51,7 @@ interface SavedMessage {
 }
 
 interface Decision {
+  id: string
   summary: string
   status: AssistantActionStatus
   result: unknown
@@ -292,9 +295,12 @@ export class AssistantService {
     }
     let reply = ''
     let turns: Content[] | undefined
+    // Gemini has finished answering; the reply may not be saved yet.
+    let streamed = false
+    // The reply is saved and the send is over.
     let finished = false
-    // Only words or an action card count as an answer; looking things up does not.
-    let answered = false
+    // A card was shown, so the question stays: the card belongs to it.
+    let proposed = false
     // Everything after the question is saved is covered, so a failure at any point gives the
     // question and today's message back instead of leaving a question nobody answered.
     try {
@@ -325,7 +331,16 @@ export class AssistantService {
           : newestFirst.slice(lastReply + 1).find((m) => m.role === 'USER')?.createdAt
       const since = askedAt ?? newestFirst[lastReply]?.createdAt
       if (lastReply !== -1 && since) {
-        const decisions = await this.repo.decidedActionsSince(id, since)
+        // An action whose outcome is unknown is reported on every turn, not only the one after
+        // it was decided, or Gemini would lose track of it and guess.
+        const [recentDecisions, unfinished] = await Promise.all([
+          this.repo.decidedActionsSince(id, since),
+          this.repo.unfinishedActions(id),
+        ])
+        const decisions = [
+          ...recentDecisions,
+          ...unfinished.filter((u) => !recentDecisions.some((d) => d.id === u.id)),
+        ]
         const last = history[history.length - 1]
         if (decisions.length > 0 && last?.role === 'user') {
           last.parts = [...(last.parts ?? []), { text: decisionNote(decisions) }]
@@ -344,26 +359,57 @@ export class AssistantService {
           continue
         }
         if (event.type === 'text') reply += event.delta
-        if ((event.type === 'text' && event.delta.trim()) || event.type === 'action')
-          answered = true
+        if (event.type === 'action') proposed = true
         yield event
       }
+      streamed = true
+      const save = () =>
+        turns
+          ? this.repo.addMessage(id, 'MODEL', reply, turns as unknown as Prisma.InputJsonValue)
+          : this.repo.addMessage(id, 'MODEL', reply)
+      // One more try with the reply already in hand, rather than asking Gemini again.
+      const saved = await save().catch((err: unknown) => {
+        this.logger.warn(`Assistant reply in ${id} not saved, trying again: ${String(err)}`)
+        return save()
+      })
       finished = true
-      const saved = turns
-        ? await this.repo.addMessage(id, 'MODEL', reply, turns as unknown as Prisma.InputJsonValue)
-        : await this.repo.addMessage(id, 'MODEL', reply)
       yield { type: 'done', messageId: saved.id }
     } finally {
-      // Stopped by the student or failed midway: keep what was written so far.
-      if (!finished && reply.trim()) {
-        await this.repo.addMessage(id, 'MODEL', `${reply.trim()} (interrupted)`)
+      if (!finished)
+        await this.cleanUpUnfinished(id, question.id, user.id, today, reply, streamed, proposed)
+    }
+  }
+
+  /**
+   * A send that ended without its reply saved. Words Gemini wrote before it stopped are kept,
+   * marked as interrupted (a finished reply was already tried twice). With no words saved and no
+   * card shown, the question is taken back, so it doesn't use up the day's limit or leave two
+   * questions in a row in the history. Failures here are logged, so the original error is the
+   * one the student hears about.
+   */
+  private async cleanUpUnfinished(
+    conversationId: string,
+    questionId: string,
+    userId: string,
+    day: Date,
+    reply: string,
+    streamed: boolean,
+    proposed: boolean,
+  ) {
+    let kept = proposed
+    if (!streamed && reply.trim()) {
+      try {
+        await this.repo.addMessage(conversationId, 'MODEL', `${reply.trim()} (interrupted)`)
+        kept = true
+      } catch (err) {
+        this.logger.error(`Interrupted reply in ${conversationId} not saved: ${String(err)}`)
       }
-      // Failed before any answer: take the question back, so it does not use up the daily limit
-      // or leave two questions in a row in the history.
-      if (!finished && !answered) {
-        await this.repo.deleteMessage(question.id)
-        await this.repo.releaseMessage(user.id, today)
-      }
+    }
+    if (kept) return
+    try {
+      await this.repo.withdrawQuestion(questionId, userId, day)
+    } catch (err) {
+      this.logger.error(`Question ${questionId} not taken back: ${String(err)}`)
     }
   }
 
@@ -412,11 +458,7 @@ export class AssistantService {
 
     // The change is made. Bookkeeping that fails now must not report it as failed, and the
     // audit entry does not depend on the result being saved.
-    try {
-      await this.repo.finishAction(id, 'CONFIRMED', result ?? null)
-    } catch (err) {
-      this.logger.error(`Assistant action ${id} ran but its result was not saved: ${String(err)}`)
-    }
+    await this.saveResult(id, action, result ?? null)
     try {
       this.audit.record({
         action: `assistant.${action.tool}` as AuditActionValue,
@@ -429,6 +471,33 @@ export class AssistantService {
       this.logger.error(`Assistant action ${id} ran but was not audited: ${String(err)}`)
     }
     return { id, status: 'CONFIRMED' as const, result: result ?? null }
+  }
+
+  /**
+   * Records a done action's result, trying a few times: an action left RUNNING is reported as
+   * unknown forever. The write is never run again. If every try fails, the log says what the write
+   * made, so the action can be fixed by hand.
+   */
+  private async saveResult(
+    id: string,
+    action: { targetType: string; targetId: string },
+    result: unknown,
+  ) {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        await this.repo.finishAction(id, 'CONFIRMED', result)
+        return
+      } catch (err) {
+        if (attempt === RESULT_SAVE_TRIES) {
+          const made = (result as { id?: unknown } | null)?.id
+          this.logger.error(
+            `Assistant action ${id} ran (made ${String(made ?? 'nothing with an id')} on ${action.targetType} ${action.targetId}) but its result was not saved; it stays RUNNING: ${String(err)}`,
+          )
+          return
+        }
+        await new Promise((resolve) => setTimeout(resolve, 200 * attempt))
+      }
+    }
   }
 
   async cancelAction(id: string, user: AssistantUser) {

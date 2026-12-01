@@ -1,6 +1,7 @@
 import { Test } from '@nestjs/testing'
 import {
   ConflictException,
+  Logger,
   ForbiddenException,
   HttpException,
   HttpStatus,
@@ -58,6 +59,8 @@ describe('AssistantService', () => {
       releaseMessage: jest.fn(),
       nameIfUntitled: jest.fn(),
       deleteMessage: jest.fn(),
+      withdrawQuestion: jest.fn(),
+      unfinishedActions: jest.fn().mockResolvedValue([]),
       profile: jest.fn(),
       createAction: jest.fn(),
       findAction: jest.fn(),
@@ -497,8 +500,7 @@ describe('AssistantService', () => {
 
       await expect(collect(service.sendMessage('c1', STUDENT, 'hi'))).rejects.toThrow('db down')
 
-      expect(repo.deleteMessage).toHaveBeenCalledWith('m-user')
-      expect(repo.releaseMessage).toHaveBeenCalledTimes(1)
+      expect(repo.withdrawQuestion).toHaveBeenCalledWith('m-user', 'u1', expect.any(Date))
     })
 
     it('gives the message back when Gemini fails after only looking things up', async () => {
@@ -510,8 +512,7 @@ describe('AssistantService', () => {
 
       await expect(collect(service.sendMessage('c1', STUDENT, 'hi'))).rejects.toThrow('busy')
 
-      expect(repo.deleteMessage).toHaveBeenCalledWith('m-user')
-      expect(repo.releaseMessage).toHaveBeenCalledTimes(1)
+      expect(repo.withdrawQuestion).toHaveBeenCalledWith('m-user', 'u1', expect.any(Date))
     })
 
     it('keeps the message when Gemini proposed an action before failing, since its card is shown', async () => {
@@ -522,8 +523,7 @@ describe('AssistantService', () => {
 
       await expect(collect(service.sendMessage('c1', STUDENT, 'hi'))).rejects.toThrow('busy')
 
-      expect(repo.deleteMessage).not.toHaveBeenCalled()
-      expect(repo.releaseMessage).not.toHaveBeenCalled()
+      expect(repo.withdrawQuestion).not.toHaveBeenCalled()
     })
 
     it('ends the history with this question, even when another was saved in the same millisecond', async () => {
@@ -548,10 +548,11 @@ describe('AssistantService', () => {
       })
       await expect(collect(service.sendMessage('c1', STUDENT, 'hi'))).rejects.toThrow('busy')
 
-      expect(repo.deleteMessage).toHaveBeenCalledWith('m-user')
-      const [ownerId, day]: [string, Date] = repo.releaseMessage.mock.calls[0]
-      expect(ownerId).toBe('u1')
-      expect(day).toEqual(repo.reserveMessage.mock.calls[0][1])
+      expect(repo.withdrawQuestion).toHaveBeenCalledWith(
+        'm-user',
+        'u1',
+        repo.reserveMessage.mock.calls[0][1],
+      )
     })
 
     it('keeps the message once Gemini has started answering', async () => {
@@ -561,8 +562,55 @@ describe('AssistantService', () => {
       })
       await expect(collect(service.sendMessage('c1', STUDENT, 'hi'))).rejects.toThrow('busy')
 
-      expect(repo.deleteMessage).not.toHaveBeenCalled()
-      expect(repo.releaseMessage).not.toHaveBeenCalled()
+      expect(repo.withdrawQuestion).not.toHaveBeenCalled()
+    })
+
+    // The reply is saved after it has streamed; a failed save must not lose it or the slot.
+    const modelSaveFails = (times: number) => {
+      let left = times
+      repo.addMessage.mockImplementation((_c: string, role: string) => {
+        if (role === 'MODEL' && left-- > 0) return Promise.reject(new Error('db down'))
+        return Promise.resolve({
+          id: role === 'USER' ? 'm-user' : 'm-model',
+          createdAt: QUESTION_AT,
+        })
+      })
+    }
+
+    it('saves a finished reply on a second try, without asking Gemini again', async () => {
+      modelSaveFails(1)
+
+      const events = await collect(service.sendMessage('c1', STUDENT, 'hi'))
+
+      expect(events.at(-1)).toEqual({ type: 'done', messageId: 'm-model' })
+      const replySaves = repo.addMessage.mock.calls.filter((c) => c[1] === 'MODEL')
+      expect(replySaves).toHaveLength(2)
+      expect(replySaves[1][2]).toBe('Hi')
+      expect(agent.stream).toHaveBeenCalledTimes(1)
+      expect(repo.withdrawQuestion).not.toHaveBeenCalled()
+    })
+
+    it('takes the question back when a finished reply can’t be saved at all', async () => {
+      modelSaveFails(10)
+
+      await expect(collect(service.sendMessage('c1', STUDENT, 'hi'))).rejects.toThrow('db down')
+
+      // Two tries of the finished reply, and no "(interrupted)" copy of a reply that finished.
+      const replySaves = repo.addMessage.mock.calls.filter((c) => c[1] === 'MODEL')
+      expect(replySaves.map((c) => c[2])).toEqual(['Hi', 'Hi'])
+      expect(repo.withdrawQuestion).toHaveBeenCalledWith('m-user', 'u1', expect.any(Date))
+    })
+
+    it('keeps the question when the reply can’t be saved but its action card was shown', async () => {
+      modelSaveFails(10)
+      agent.stream.mockImplementation(async function* () {
+        yield { type: 'action' as const, id: 'a1', summary: 'Save Week 1' }
+        yield { type: 'text' as const, delta: 'Confirm it on the card.' }
+      })
+
+      await expect(collect(service.sendMessage('c1', STUDENT, 'hi'))).rejects.toThrow('db down')
+
+      expect(repo.withdrawQuestion).not.toHaveBeenCalled()
     })
 
     it('tells Gemini which page the student is on', async () => {
@@ -773,6 +821,33 @@ describe('AssistantService', () => {
         )
       })
 
+      it('saves the result of a done action on a later try', async () => {
+        repo.findAction.mockResolvedValue(ACTION)
+        repo.claimAction.mockResolvedValue(true)
+        tools.runConfirmed.mockResolvedValue({ id: 'comment-1' })
+        repo.finishAction.mockRejectedValueOnce(new Error('db blip'))
+
+        await service.confirmAction('a1', STUDENT)
+
+        expect(repo.finishAction).toHaveBeenCalledTimes(2)
+        expect(repo.finishAction).toHaveBeenLastCalledWith('a1', 'CONFIRMED', { id: 'comment-1' })
+        expect(tools.runConfirmed).toHaveBeenCalledTimes(1)
+      })
+
+      it('logs what a done action made when its result can’t be saved, so it can be fixed by hand', async () => {
+        repo.findAction.mockResolvedValue(ACTION)
+        repo.claimAction.mockResolvedValue(true)
+        tools.runConfirmed.mockResolvedValue({ id: 'comment-1' })
+        repo.finishAction.mockRejectedValue(new Error('db down'))
+        const logged = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined)
+
+        await service.confirmAction('a1', STUDENT)
+
+        expect(tools.runConfirmed).toHaveBeenCalledTimes(1)
+        expect(logged.mock.calls.map((c) => String(c[0])).join('\n')).toMatch(/a1.*comment-1/)
+        logged.mockRestore()
+      })
+
       it('is not marked done while the write is still running', async () => {
         repo.findAction.mockResolvedValue(ACTION)
         repo.claimAction.mockResolvedValue(true)
@@ -856,6 +931,73 @@ describe('AssistantService', () => {
       // Running, or stopped midway: Unishare can't tell which, so Gemini must not say either way.
       expect(note).toContain('React LIKE to Week 3: confirmed by the student')
       expect(note).toMatch(/React LIKE to Week 3: [^\n]*not known/)
+    })
+
+    it('keeps telling Gemini about an action whose outcome is unknown, on every later turn', async () => {
+      repo.recentMessages.mockResolvedValue([
+        {
+          id: 'q1',
+          role: 'USER',
+          content: 'comment thanks',
+          createdAt: new Date('2026-11-11T09:59:00Z'),
+        },
+        {
+          id: 'r1',
+          role: 'MODEL',
+          content: 'Waiting for you.',
+          createdAt: new Date('2026-11-11T10:00:00Z'),
+        },
+        {
+          id: 'q2',
+          role: 'USER',
+          content: 'did it work?',
+          createdAt: new Date('2026-11-11T10:05:00Z'),
+        },
+        {
+          id: 'r2',
+          role: 'MODEL',
+          content: 'Not known yet.',
+          createdAt: new Date('2026-11-11T10:06:00Z'),
+        },
+        {
+          id: 'q3',
+          role: 'USER',
+          content: 'and now?',
+          createdAt: new Date('2026-11-11T10:30:00Z'),
+        },
+      ])
+      // Decided before the last reply, so the time window no longer finds it.
+      repo.decidedActionsSince.mockResolvedValue([])
+      repo.unfinishedActions.mockResolvedValue([
+        { id: 'a1', summary: 'Comment "Thanks!" on Week 1', status: 'RUNNING', result: null },
+      ])
+
+      await collect(service.sendMessage('c1', STUDENT, 'and now?'))
+
+      expect(repo.unfinishedActions).toHaveBeenCalledWith('c1')
+      const note: string = agent.stream.mock.calls[0][0].at(-1).parts[1].text
+      expect(note).toMatch(/Comment "Thanks!" on Week 1: [^\n]*not known/)
+    })
+
+    it('reports an unknown action once when both lookups find it', async () => {
+      repo.recentMessages.mockResolvedValue([
+        { id: 'q1', role: 'USER', content: 'comment', createdAt: new Date('2026-11-11T09:59:00Z') },
+        {
+          id: 'r1',
+          role: 'MODEL',
+          content: 'Waiting.',
+          createdAt: new Date('2026-11-11T10:00:00Z'),
+        },
+        { id: 'q2', role: 'USER', content: 'ok?', createdAt: new Date('2026-11-11T10:05:00Z') },
+      ])
+      const running = { id: 'a1', summary: 'Save Week 1', status: 'RUNNING', result: null }
+      repo.decidedActionsSince.mockResolvedValue([running])
+      repo.unfinishedActions.mockResolvedValue([running])
+
+      await collect(service.sendMessage('c1', STUDENT, 'ok?'))
+
+      const note: string = agent.stream.mock.calls[0][0].at(-1).parts[1].text
+      expect(note.match(/Save Week 1/g)).toHaveLength(1)
     })
 
     it('lists a conversation’s actions for its owner only', async () => {
