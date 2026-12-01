@@ -384,7 +384,9 @@ function Conversation({
 
   const last = messages.length - 1
   return (
-    <div className="grid gap-2">
+    // grid-cols-1 (minmax(0, 1fr)) holds the column to the drawer; a plain grid column would grow
+    // to the widest message and scroll the whole chat sideways.
+    <div className="grid grid-cols-1 gap-2">
       {messages.map((turn, i) => {
         const streaming = isPending && i === last && turn.role === 'assistant'
         // A saved reply with no words and nothing under them (an older empty answer) would be an

@@ -134,7 +134,9 @@ export function AiReply({
   return (
     <div
       className={cn(
-        'flex flex-col gap-1.5 [&>*:first-child]:mt-0 [&>*:last-child]:mb-0',
+        // min-w-0: a reply sits in a flex row and would otherwise be as wide as its widest code line
+        // or formula. Wide blocks scroll inside themselves, and long words and links wrap.
+        'flex min-w-0 flex-col gap-1.5 wrap-break-word [&>*:first-child]:mt-0 [&>*:last-child]:mb-0',
         // A caret on the last block while words are still arriving. Drawn by CSS, so it is never part
         // of the text a student selects or copies, and it holds still for anyone who asked for less motion.
         streaming &&

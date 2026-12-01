@@ -294,6 +294,20 @@ describe('AssistantDrawer', () => {
     expect(screen.queryByRole('button', { name: '+4 more' })).toBeNull()
   })
 
+  it('keeps the chat to the drawer width, however wide a reply is', () => {
+    mocks.assistant = assistant({
+      messages: [
+        { key: 'a1', role: 'assistant', content: 'Hi.', steps: [], sources: [], points: [] },
+      ],
+    })
+    render(<AssistantDrawer />)
+    open()
+
+    // A plain grid column grows to its widest message; grid-cols-1 is minmax(0, 1fr), which can't.
+    const list = screen.getByText('Hi.').closest('.text-sm')!.parentElement!
+    expect(list.className).toContain('grid-cols-1')
+  })
+
   it('draws no empty bubble for a saved reply that has nothing to show', () => {
     mocks.assistant = assistant({
       messages: [

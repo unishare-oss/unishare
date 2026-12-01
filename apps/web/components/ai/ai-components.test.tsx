@@ -6,6 +6,16 @@ import { AiSuggestedPrompts } from '@/components/ai/ai-suggested-prompts'
 import { AiComposer } from '@/components/ai/ai-composer'
 
 describe('AiMessage', () => {
+  // jsdom has no layout, so this checks the classes the browser needs. Without them a reply's
+  // widest line sets its width, and one code block pushes the whole chat sideways.
+  it('lets a reply shrink to its bubble, so wide code scrolls inside it and long words wrap', () => {
+    render(<AiMessage message={{ role: 'assistant', content: '```\nconst x = 1\n```' }} />)
+
+    const reply = screen.getByText('const x = 1').closest('pre')!.parentElement!
+    expect(reply.className).toContain('min-w-0')
+    expect(reply.className).toContain('wrap-break-word')
+  })
+
   it('renders the assistant’s text as markdown', () => {
     render(<AiMessage message={{ role: 'assistant', content: '**Eigenvalues** are scalars' }} />)
 
