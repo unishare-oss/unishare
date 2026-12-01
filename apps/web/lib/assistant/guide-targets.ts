@@ -2,23 +2,24 @@
  * The controls Noto can point at (US-44) and where to find each on screen. Keep the names in step
  * with GUIDE_TARGETS in apps/api/src/modules/agent-tools/ui-tools.ts.
  *
- * Selectors use what the page already has (links by href, the search box by placeholder), so the
- * desktop sidebar and the phone tab bar both match. Courses is the exception: its link depends on
- * the student's department, so both navs mark it with data-nav-item="courses".
+ * Nav items are found by the data-nav-item mark the sidebar and the phone nav put on their links,
+ * not by address: an exam chip, the logo or a card can link to the same page and come first. A
+ * page with no nav item for a target (Calendar on a phone) has nothing to point at. The other two
+ * use what the page already has: the Share a note link and the search box's placeholder.
  */
+const navItem = (name: string) => `a[data-nav-item="${name}"]`
+
 const SELECTORS = {
   share_note: 'a[href="/posts/new"]',
   search_posts: 'input[placeholder="Search posts or #tags"]',
-  today: 'a[href="/feed"]',
-  // The nav item, marked by the sidebar and the phone tab bar: a course's own link also
-  // starts with /courses, and the nav link goes to the student's department.
-  courses: 'a[data-nav-item="courses"]',
-  saved: 'a[href="/saved"]',
-  calendar: 'a[href="/calendar"]',
-  boards: 'a[href="/boards"]',
-  chat: 'a[href="/chat"]',
-  notifications: 'a[href="/notifications"]',
-  profile: 'a[href="/profile"]',
+  today: navItem('today'),
+  courses: navItem('courses'),
+  saved: navItem('saved'),
+  calendar: navItem('calendar'),
+  boards: navItem('boards'),
+  chat: navItem('chat'),
+  notifications: navItem('notifications'),
+  profile: navItem('profile'),
 } as const
 
 export type GuideTarget = keyof typeof SELECTORS

@@ -630,6 +630,8 @@ describe('AssistantDrawer', () => {
       const link = document.createElement('a')
       link.href = '/calendar'
       link.textContent = 'Calendar'
+      // As the sidebar marks it.
+      link.dataset.navItem = 'calendar'
       link.dataset.testTarget = ''
       document.body.append(link)
       mocks.assistant = assistant({ pointTarget: 'calendar' })

@@ -37,6 +37,7 @@ function TopBarLink({
   return (
     <Link
       href={href}
+      data-nav-item={label.toLowerCase()}
       aria-label={count ? `${label} (${countLabel(count)})` : label}
       aria-current={isRouteActive(pathname, href) ? 'page' : undefined}
       className={pill}

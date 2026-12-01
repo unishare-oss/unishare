@@ -19,6 +19,29 @@ describe('findGuideElement', () => {
     expect(findGuideElement('courses')?.textContent).toBe('Courses')
   })
 
+  // An exam chip, a logo or a card can link to the same page as a nav item and come first.
+  it.each([
+    ['today', '/feed'],
+    ['saved', '/saved'],
+    ['calendar', '/calendar'],
+    ['boards', '/boards'],
+    ['chat', '/chat'],
+    ['notifications', '/notifications'],
+    ['profile', '/profile'],
+  ])('finds the %s nav item, not another link to %s that comes before it', (target, href) => {
+    document.body.innerHTML = `<a href="${href}">Other link</a><a data-nav-item="${target}" href="${href}">Nav item</a>`
+
+    expect(findGuideElement(target)?.textContent).toBe('Nav item')
+  })
+
+  it('answers null when a page only has other links to the page, not its nav item', () => {
+    document.body.innerHTML = '<a href="/calendar">CSC102 Midterm · in 3 days</a>'
+
+    expect(findGuideElement('calendar')).toBeNull()
+    // The reply's button still opens it.
+    expect(guideControl('calendar')?.href).toBe('/calendar')
+  })
+
   it('opens Courses where the page’s own Courses link goes, or the department list', () => {
     document.body.innerHTML = '<a data-nav-item="courses" href="/departments/d1">Courses</a>'
     expect(guideControl('courses')?.href).toBe('/departments/d1')
