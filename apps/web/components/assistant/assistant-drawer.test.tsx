@@ -38,6 +38,7 @@ function assistant(overrides: Record<string, unknown> = {}) {
     newChat: vi.fn(),
     confirm: vi.fn(),
     cancel: vi.fn(),
+    recheck: vi.fn(),
     removeConversation: vi.fn(),
     renameConversation: vi.fn(),
     ...overrides,
@@ -306,6 +307,34 @@ describe('AssistantDrawer', () => {
     // A plain grid column grows to its widest message; grid-cols-1 is minmax(0, 1fr), which can't.
     const list = screen.getByText('Hi.').closest('.text-sm')!.parentElement!
     expect(list.className).toContain('grid-cols-1')
+  })
+
+  it('offers a check beside an action whose outcome is unknown, and only checks', () => {
+    const recheck = vi.fn()
+    mocks.assistant = assistant({
+      messages: [
+        {
+          key: 'a1-turn',
+          role: 'assistant',
+          content: 'Saving it.',
+          steps: [],
+          sources: [],
+          points: [],
+        },
+      ],
+      actionNotes: [
+        { id: 'a1', text: 'Not sure this went through yet.', unknown: true, turnKey: 'a1-turn' },
+        { id: 'a2', text: 'Done.', turnKey: 'a1-turn' },
+      ],
+      recheck,
+    })
+    render(<AssistantDrawer />)
+    open()
+
+    expect(screen.getAllByRole('button', { name: 'Check again' })).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Check again' }))
+    expect(recheck).toHaveBeenCalledWith('a1')
+    expect(mocks.assistant.confirm).not.toHaveBeenCalled()
   })
 
   it('draws no empty bubble for a saved reply that has nothing to show', () => {

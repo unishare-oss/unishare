@@ -225,6 +225,91 @@ describe('useAssistant', () => {
     ])
   })
 
+  describe('an action whose outcome is unknown', () => {
+    const confirmUnknown = async () => {
+      mocks.events = [{ type: 'action', id: 'a1', summary: 'Save Week 1' }]
+      mocks.confirm.mockResolvedValue({ data: { id: 'a1', status: 'RUNNING' } })
+      const hook = setup()
+      await act(() => hook.result.current.send('Save it', null))
+      await act(() => hook.result.current.confirm('a1'))
+      return hook
+    }
+
+    it('is marked unknown, so the drawer can offer a check', async () => {
+      const { result } = await confirmUnknown()
+
+      expect(result.current.actionNotes).toEqual([
+        expect.objectContaining({
+          id: 'a1',
+          unknown: true,
+          text: expect.stringMatching(/not sure/i),
+        }),
+      ])
+    })
+
+    it('is checked again without sending another answer, and shows what happened', async () => {
+      const { result } = await confirmUnknown()
+      mocks.listActions.mockResolvedValue({
+        data: [{ id: 'a1', summary: 'Save Week 1', status: 'CONFIRMED' }],
+      })
+
+      await act(() => result.current.recheck('a1'))
+
+      expect(mocks.listActions).toHaveBeenLastCalledWith('c1')
+      expect(mocks.confirm).toHaveBeenCalledTimes(1)
+      expect(result.current.actionNotes).toEqual([
+        expect.objectContaining({ id: 'a1', text: 'Done.' }),
+      ])
+      expect(result.current.actionNotes[0].unknown).toBeFalsy()
+    })
+
+    it('keeps the check when it is still unknown or the server can’t be reached', async () => {
+      const { result } = await confirmUnknown()
+      mocks.listActions.mockResolvedValue({
+        data: [{ id: 'a1', summary: 'Save Week 1', status: 'RUNNING' }],
+      })
+      await act(() => result.current.recheck('a1'))
+      expect(result.current.actionNotes).toEqual([
+        expect.objectContaining({
+          id: 'a1',
+          unknown: true,
+          text: expect.stringMatching(/still not sure/i),
+        }),
+      ])
+
+      mocks.listActions.mockRejectedValue(new TypeError('Failed to fetch'))
+      await act(() => result.current.recheck('a1'))
+      expect(result.current.actionNotes).toEqual([
+        expect.objectContaining({
+          id: 'a1',
+          unknown: true,
+          text: expect.stringMatching(/couldn.t reach/i),
+        }),
+      ])
+    })
+
+    it('is marked unknown when a saved chat is opened', async () => {
+      mocks.getMessages.mockResolvedValue({ data: [] })
+      mocks.listActions.mockResolvedValue({
+        data: [
+          {
+            id: 'a1',
+            summary: 'Save Week 1',
+            status: 'RUNNING',
+            createdAt: '2026-11-30T10:00:03Z',
+          },
+        ],
+      })
+      const { result } = setup()
+
+      await act(() => result.current.openConversation('c9'))
+
+      expect(result.current.actionNotes).toEqual([
+        expect.objectContaining({ id: 'a1', unknown: true }),
+      ])
+    })
+  })
+
   it('cancels an action without running it', async () => {
     mocks.events = [{ type: 'action', id: 'a1', summary: 'Delete my post' }]
     mocks.cancel.mockResolvedValue({ data: { id: 'a1', status: 'CANCELLED' } })

@@ -46,7 +46,12 @@ export interface ActionNote {
   id: string
   text: string
   turnKey?: string
+  /** Confirmed, but whether it went through is not known yet: the drawer offers a check. */
+  unknown?: true
 }
+
+/** A note's flag for an outcome Unishare can't tell yet. */
+const unknownIf = (yes: boolean) => (yes ? { unknown: true as const } : {})
 
 /** The words for an answered action, the same live and after a reload. */
 function outcomeText(status: string, error?: string) {
@@ -186,6 +191,7 @@ export function useAssistant({ active }: { active: boolean }) {
               id: a.id,
               text: outcomeText(a.status, (a.result as { error?: string } | null)?.error),
               turnKey: a.turnKey,
+              ...unknownIf(a.status === 'RUNNING'),
             })),
         )
       } catch (err) {
@@ -330,8 +336,11 @@ export function useAssistant({ active }: { active: boolean }) {
       const card = pendingActions.find((a) => a.id === id)
       const turnKey = card?.turnKey
       // One line per card: a second answer replaces the first.
-      const note = (text: string) =>
-        setActionNotes((prev) => [...prev.filter((n) => n.id !== id), { id, text, turnKey }])
+      const note = (text: string, unknown = false) =>
+        setActionNotes((prev) => [
+          ...prev.filter((n) => n.id !== id),
+          { id, text, turnKey, ...unknownIf(unknown) },
+        ])
       setPendingActions((prev) => prev.filter((a) => a.id !== id))
       let outcome: { status: string; error?: string }
       try {
@@ -369,9 +378,42 @@ export function useAssistant({ active }: { active: boolean }) {
           : { status: 'FAILED', error: fallback }
       }
       if (chat.current !== token) return
-      note(outcomeText(outcome.status, outcome.error))
+      note(outcomeText(outcome.status, outcome.error), outcome.status === 'RUNNING')
     },
     [conversationId, pendingActions],
+  )
+
+  /**
+   * Asks the server what became of an action whose outcome was unknown. Only reads its status:
+   * answering the card again could run a write that already happened.
+   */
+  const recheck = useCallback(
+    async (id: string) => {
+      const token = chat.current
+      const owner = conversationId
+      if (!owner) return
+      const note = (text: string, unknown: boolean) =>
+        setActionNotes((prev) =>
+          prev.map((n) =>
+            n.id === id ? { id, text, turnKey: n.turnKey, ...unknownIf(unknown) } : n,
+          ),
+        )
+      try {
+        const res = await assistantControllerListActions(owner)
+        if (chat.current !== token) return
+        const saved = res.data.find((a) => a.id === id)
+        if (!saved) return
+        if (saved.status === 'RUNNING') {
+          note('Still not sure this went through. Check again in a minute.', true)
+        } else {
+          note(outcomeText(saved.status, (saved.result as { error?: string } | null)?.error), false)
+        }
+      } catch {
+        if (chat.current !== token) return
+        note('Couldn’t reach Unishare. Check again in a minute.', true)
+      }
+    },
+    [conversationId],
   )
 
   const removeConversation = useCallback(
@@ -423,6 +465,7 @@ export function useAssistant({ active }: { active: boolean }) {
     newChat,
     confirm: (id: string) => decide(id, 'confirm'),
     cancel: (id: string) => decide(id, 'cancel'),
+    recheck,
     removeConversation,
     renameConversation,
   }

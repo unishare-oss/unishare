@@ -332,11 +332,26 @@ function Conversation({
     <>
       {assistant.actionNotes
         .filter((note) => belongsTo(note.turnKey, key))
-        .map((note) => (
-          <p key={note.id} role="status" className="text-[13px] text-muted-foreground">
-            {note.text}
-          </p>
-        ))}
+        .map((note) =>
+          note.unknown ? (
+            <div key={note.id} className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <p role="status" className="text-[13px] text-muted-foreground">
+                {note.text}
+              </p>
+              <button
+                type="button"
+                className={cn(buttonVariants({ variant: 'neutral', size: 'sm' }), 'max-md:h-11')}
+                onClick={() => void assistant.recheck(note.id)}
+              >
+                Check again
+              </button>
+            </div>
+          ) : (
+            <p key={note.id} role="status" className="text-[13px] text-muted-foreground">
+              {note.text}
+            </p>
+          ),
+        )}
       {assistant.pendingActions
         .filter((action) => belongsTo(action.turnKey, key))
         .map((action) => (
