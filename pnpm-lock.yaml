@@ -195,6 +195,9 @@ importers:
       '@unishare-oss/unitheme':
         specifier: 0.2.0
         version: 0.2.0(react-dom@19.2.5(react@19.2.5))(react@19.2.5)
+      '@unishare/config':
+        specifier: workspace:*
+        version: link:../../packages/config
       '@unishare/types':
         specifier: workspace:*
         version: link:../../packages/types
@@ -460,6 +463,9 @@ importers:
       '@unishare-oss/unitheme':
         specifier: 0.2.0
         version: 0.2.0(react-dom@19.2.5(react@19.2.5))(react@19.2.5)
+      '@unishare/config':
+        specifier: workspace:*
+        version: link:../../packages/config
       better-auth:
         specifier: ^1.7.6
         version: 1.7.6(@opentelemetry/api@1.9.1)(@prisma/client@7.9.1(prisma@7.9.1(@types/node@25.9.5)(@types/react-dom@19.2.3(@types/react@19.2.18))(@types/react@19.2.18)(react-dom@19.2.5(react@19.2.5))(react@19.2.5)(typescript@6.0.3))(typescript@6.0.3))(mysql2@3.24.4(@types/node@25.9.5))(next@16.4.1(@babel/core@7.29.7)(@opentelemetry/api@1.9.1)(@types/node@25.9.5)(react-dom@19.2.5(react@19.2.5))(react@19.2.5))(pg@8.23.0)(prisma@7.9.1(@types/node@25.9.5)(@types/react-dom@19.2.3(@types/react@19.2.18))(@types/react@19.2.18)(react-dom@19.2.5(react@19.2.5))(react@19.2.5)(typescript@6.0.3))(react-dom@19.2.5(react@19.2.5))(react@19.2.5)(svelte@5.55.7(@typescript-eslint/types@8.67.0))(vitest@4.1.12(@opentelemetry/api@1.9.1)(@types/node@25.9.5)(jsdom@29.1.1(@noble/hashes@2.2.0))(vite@8.3.5(@types/node@25.9.5)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.46.1)(yaml@2.9.0)))(vue@3.5.42(typescript@6.0.3))
@@ -614,6 +620,12 @@ importers:
       vitest:
         specifier: ^4.1.12
         version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@25.9.5)(jsdom@29.1.1(@noble/hashes@2.2.0))(vite@8.3.5(@types/node@25.9.5)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.46.1)(yaml@2.9.0))
+
+  packages/config:
+    devDependencies:
+      '@unishare/tsconfig':
+        specifier: workspace:*
+        version: link:../tsconfig
 
   packages/tsconfig: {}
 

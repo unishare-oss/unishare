@@ -1,3 +1,4 @@
+import { NOTICE_LIMITS } from '@unishare/config'
 import { ApiProperty, ApiPropertyOptional, PartialType } from '@nestjs/swagger'
 import { Transform, Type } from 'class-transformer'
 import {
@@ -12,32 +13,32 @@ import {
 } from 'class-validator'
 import { SiteNoticeKind } from '@/generated/prisma/client'
 
-export const NOTICE_MESSAGE_MAX = 280
+export const NOTICE_MESSAGE_MAX = NOTICE_LIMITS.messageMax
 
 export class CreateSiteNoticeDto {
   @ApiProperty({ enum: SiteNoticeKind })
   @IsEnum(SiteNoticeKind)
   kind: SiteNoticeKind
 
-  @ApiProperty({ minLength: 3, maxLength: NOTICE_MESSAGE_MAX })
+  @ApiProperty({ minLength: NOTICE_LIMITS.messageMin, maxLength: NOTICE_MESSAGE_MAX })
   // Trimmed first, so a message of only spaces fails the length check.
   @Transform(({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value))
   @IsString()
-  @MinLength(3)
+  @MinLength(NOTICE_LIMITS.messageMin)
   @MaxLength(NOTICE_MESSAGE_MAX)
   message: string
 
-  @ApiPropertyOptional({ nullable: true, type: String, maxLength: 500 })
+  @ApiPropertyOptional({ nullable: true, type: String, maxLength: NOTICE_LIMITS.linkUrlMax })
   @IsOptional()
   @ValidateIf((o: CreateSiteNoticeDto) => o.linkUrl != null && o.linkUrl !== '')
   @IsUrl({ protocols: ['https'], require_protocol: true })
-  @MaxLength(500)
+  @MaxLength(NOTICE_LIMITS.linkUrlMax)
   linkUrl?: string | null
 
-  @ApiPropertyOptional({ nullable: true, type: String, maxLength: 40 })
+  @ApiPropertyOptional({ nullable: true, type: String, maxLength: NOTICE_LIMITS.linkLabelMax })
   @IsOptional()
   @IsString()
-  @MaxLength(40)
+  @MaxLength(NOTICE_LIMITS.linkLabelMax)
   linkLabel?: string | null
 
   @ApiPropertyOptional({

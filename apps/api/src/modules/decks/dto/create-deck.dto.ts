@@ -1,3 +1,4 @@
+import { DECK_LIMITS } from '@unishare/config'
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger'
 import {
   IsBoolean,
@@ -25,8 +26,8 @@ export class CreateDeckDto {
     example: 'The causes and consequences of the 1997 Asian financial crisis',
   })
   @IsString()
-  @MinLength(10, { message: 'Give a bit more detail — at least 10 characters' })
-  @MaxLength(2000)
+  @MinLength(DECK_LIMITS.promptMin, { message: 'Give a bit more detail — at least 10 characters' })
+  @MaxLength(DECK_LIMITS.promptMax)
   prompt: string
 
   @ApiPropertyOptional({ minimum: MIN_SLIDES, maximum: MAX_SLIDES, default: DEFAULT_SLIDES })
@@ -61,7 +62,7 @@ export class CreateDeckDto {
   @ApiPropertyOptional({ description: 'Extra guidance for the generator' })
   @IsOptional()
   @IsString()
-  @MaxLength(1000)
+  @MaxLength(DECK_LIMITS.instructionsMax)
   instructions?: string
 
   @ApiPropertyOptional({ default: true })

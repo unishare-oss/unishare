@@ -1,5 +1,7 @@
 'use client'
 
+import { CHAT_LIMITS } from '@unishare/config'
+
 import { useState, useMemo, useRef } from 'react'
 import { useRouter } from 'next/navigation'
 import { useForm, useWatch } from 'react-hook-form'
@@ -32,7 +34,7 @@ import { UserRow, SelectedBadge } from '@/components/chat/group-chat-user-row'
 import { useAuth } from '@/contexts/auth-context'
 import { useCrypto } from '@/hooks/use-crypto'
 
-const GROUP_NAME_MAX = 30
+const GROUP_NAME_MAX = CHAT_LIMITS.groupNameMax
 
 const createGroupSchema = z.object({
   name: z

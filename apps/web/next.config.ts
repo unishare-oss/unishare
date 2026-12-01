@@ -4,6 +4,8 @@ import { imageHosts } from './lib/image-hosts'
 const API_URL = process.env.API_URL ?? 'http://localhost:3001'
 
 const nextConfig: NextConfig = {
+  // Workspace packages ship TypeScript source, not built JS.
+  transpilePackages: ['@unishare/config'],
   allowedDevOrigins: ['127.0.0.1'],
   output: 'standalone',
   compress: false,

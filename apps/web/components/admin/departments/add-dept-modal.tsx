@@ -1,5 +1,7 @@
 'use client'
 
+import { DEPARTMENT_LIMITS } from '@unishare/config'
+
 import { useEffect } from 'react'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useForm, useWatch } from 'react-hook-form'
@@ -20,7 +22,11 @@ import { useFacultiesControllerFindAll } from '@/src/lib/api/generated/faculties
 import type { DepartmentEntity } from '@/src/lib/api/generated/unishareAPI.schemas'
 
 const deptSchema = z.object({
-  name: z.string().trim().min(2, 'Name must be at least 2 characters').max(100),
+  name: z
+    .string()
+    .trim()
+    .min(DEPARTMENT_LIMITS.nameMin, `Name must be at least ${DEPARTMENT_LIMITS.nameMin} characters`)
+    .max(DEPARTMENT_LIMITS.nameMax),
   universityId: z.string().min(1, 'Pick a university'),
   facultyId: z.string().min(1, 'Pick a faculty'),
 })
