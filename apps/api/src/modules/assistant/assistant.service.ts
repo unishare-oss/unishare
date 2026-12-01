@@ -183,7 +183,13 @@ export class AssistantService {
       declarations: this.tools.geminiDeclarations(),
       run: (name, args) =>
         this.tools.isWrite(name)
-          ? this.proposeAction(ctx, conversationId, user.id, name, args)
+          ? this.proposeAction(ctx, conversationId, user.id, name, args).catch(
+              (err: unknown): ToolOutcome => {
+                // Like a read that fails: Gemini hears it didn't work, and the reply goes on.
+                this.logger.warn(`Assistant proposal ${name} failed: ${String(err)}`)
+                return { result: { error: 'That did not work. Try again later.' }, sources: [] }
+              },
+            )
           : this.tools.runForAssistant(ctx, name, args),
       label: (name, args) => this.tools.labelFor(name, args),
     }
@@ -306,6 +312,8 @@ export class AssistantService {
     let finished = false
     // A card was shown, so the question stays: the card belongs to it.
     let proposed = false
+    // A lookup ran: Gemini calls and reads were spent, so the day's message stays used.
+    let lookedUp = false
     // Everything after the question is saved is covered, so a failure at any point gives the
     // question and today's message back instead of leaving a question nobody answered.
     try {
@@ -365,6 +373,7 @@ export class AssistantService {
         }
         if (event.type === 'text') reply += event.delta
         if (event.type === 'action') proposed = true
+        if (event.type === 'tool_call') lookedUp = true
         yield event
       }
       streamed = true
@@ -381,30 +390,34 @@ export class AssistantService {
       yield { type: 'done', messageId: saved.id }
     } finally {
       if (!finished)
-        await this.cleanUpUnfinished(id, question.id, user.id, today, reply, streamed, proposed)
+        await this.cleanUpUnfinished(id, question.id, user.id, today, {
+          reply,
+          streamed,
+          proposed,
+          spent: lookedUp || Boolean(signal?.aborted),
+        })
     }
   }
 
   /**
    * A send that ended without its reply saved. Words Gemini wrote before it stopped are kept,
    * marked as interrupted (a finished reply was already tried twice). With no words saved and no
-   * card shown, the question is taken back, so it doesn't use up the day's limit or leave two
-   * questions in a row in the history. Failures here are logged, so the original error is the
-   * one the student hears about.
+   * card shown, the question is taken back so the history doesn't have two questions in a row. The
+   * day's message is given back too, unless the send already cost something: a lookup ran, or the
+   * student stopped it after Gemini started. Failures here are logged, so the original error is
+   * the one the student hears about.
    */
   private async cleanUpUnfinished(
     conversationId: string,
     questionId: string,
     userId: string,
     day: Date,
-    reply: string,
-    streamed: boolean,
-    proposed: boolean,
+    send: { reply: string; streamed: boolean; proposed: boolean; spent: boolean },
   ) {
-    let kept = proposed
-    if (!streamed && reply.trim()) {
+    let kept = send.proposed
+    if (!send.streamed && send.reply.trim()) {
       try {
-        await this.repo.addMessage(conversationId, 'MODEL', `${reply.trim()} (interrupted)`)
+        await this.repo.addMessage(conversationId, 'MODEL', `${send.reply.trim()} (interrupted)`)
         kept = true
       } catch (err) {
         this.logger.error(`Interrupted reply in ${conversationId} not saved: ${String(err)}`)
@@ -412,7 +425,8 @@ export class AssistantService {
     }
     if (kept) return
     try {
-      await this.repo.withdrawQuestion(questionId, userId, day)
+      if (send.spent) await this.repo.deleteMessage(questionId)
+      else await this.repo.withdrawQuestion(questionId, userId, day)
     } catch (err) {
       this.logger.error(`Question ${questionId} not taken back: ${String(err)}`)
     }

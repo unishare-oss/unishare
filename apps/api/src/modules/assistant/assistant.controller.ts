@@ -28,7 +28,7 @@ import { ResponseMessage } from '@/common/decorators/response-message.decorator'
 import { ThrottleBucket } from '@/common/decorators/throttle-bucket.decorator'
 import { UserThrottlerGuard } from '@/common/guards/user-throttler.guard'
 import { formatSseEvent, SSE_HEADERS } from '@/common/utils/sse'
-import { AssistantService } from './assistant.service'
+import { AssistantService, type AssistantStreamEvent } from './assistant.service'
 import { RenameConversationDto } from './dto/rename-conversation.dto'
 import { SendAssistantMessageDto } from './dto/send-assistant-message.dto'
 import {
@@ -158,7 +158,14 @@ export class AssistantController {
       dto.context,
     )
     const iterator = stream[Symbol.asyncIterator]()
-    const first = await iterator.next()
+    let first: IteratorResult<AssistantStreamEvent>
+    try {
+      first = await iterator.next()
+    } catch (err) {
+      // The student left, and stopping Gemini made the first pull fail: nobody to answer.
+      if (clientGone) return
+      throw err
+    }
     if (clientGone) {
       await iterator.return?.(undefined)
       return

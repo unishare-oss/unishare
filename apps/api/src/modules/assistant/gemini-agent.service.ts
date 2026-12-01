@@ -118,7 +118,7 @@ export class GeminiAgentService {
       // Gemini's own parts are kept as they are: function calls carry a thought signature that
       // has to go back unchanged on the next call.
       const parts: Part[] = []
-      for await (const chunk of chunks) {
+      for await (const chunk of this.mapErrors(chunks)) {
         const chunkParts = chunk.candidates?.[0]?.content?.parts
         if (chunkParts?.length) parts.push(...chunkParts)
         else if (chunk.text) parts.push({ text: chunk.text })
@@ -193,6 +193,15 @@ export class GeminiAgentService {
       yield { type: 'text', delta: NO_ANSWER }
     }
     if (toolset) yield { type: 'turns', contents: produced }
+  }
+
+  /** The stream's chunks, with a failure partway through mapped like one when the call opens. */
+  private async *mapErrors(chunks: AsyncIterable<StreamChunk>) {
+    try {
+      yield* chunks
+    } catch (err) {
+      throw this.toHttpError(err)
+    }
   }
 
   private toHttpError(err: unknown) {

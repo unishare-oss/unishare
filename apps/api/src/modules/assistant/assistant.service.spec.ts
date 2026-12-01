@@ -503,7 +503,9 @@ describe('AssistantService', () => {
       expect(repo.withdrawQuestion).toHaveBeenCalledWith('m-user', 'u1', expect.any(Date))
     })
 
-    it('gives the message back when Gemini fails after only looking things up', async () => {
+    // Lookups cost Gemini calls and reads (explain_post is an LLM call of its own), so once one
+    // ran the question is taken back but the day's message stays used.
+    it('takes the question back but keeps the message used when Gemini fails after looking things up', async () => {
       agent.stream.mockImplementation(async function* () {
         yield { type: 'tool_call' as const, name: 'search_posts', label: 'Searching posts…' }
         yield { type: 'sources' as const, posts: [{ id: 'p1', title: 'Week 1' }] }
@@ -512,7 +514,24 @@ describe('AssistantService', () => {
 
       await expect(collect(service.sendMessage('c1', STUDENT, 'hi'))).rejects.toThrow('busy')
 
-      expect(repo.withdrawQuestion).toHaveBeenCalledWith('m-user', 'u1', expect.any(Date))
+      expect(repo.deleteMessage).toHaveBeenCalledWith('m-user')
+      expect(repo.withdrawQuestion).not.toHaveBeenCalled()
+    })
+
+    it('keeps the message used when the student stops the reply before any words', async () => {
+      const abort = new AbortController()
+      agent.stream.mockImplementation(async function* () {
+        yield* []
+        abort.abort()
+        throw new ServiceUnavailableException('The Assistant is not available right now')
+      })
+
+      await expect(collect(service.sendMessage('c1', STUDENT, 'hi', abort.signal))).rejects.toThrow(
+        ServiceUnavailableException,
+      )
+
+      expect(repo.deleteMessage).toHaveBeenCalledWith('m-user')
+      expect(repo.withdrawQuestion).not.toHaveBeenCalled()
     })
 
     it('keeps the message when Gemini proposed an action before failing, since its card is shown', async () => {
@@ -718,6 +737,36 @@ describe('AssistantService', () => {
 
       expect(repo.createAction).not.toHaveBeenCalled()
       expect(outcome).toEqual({ result: { error: 'Not found' }, sources: [] })
+    })
+
+    // Like a read that fails: Gemini hears it didn't work and tells the student, instead of the
+    // whole reply ending in "Something went wrong".
+    it.each([
+      ['checking it fails', () => tools.proposeWrite.mockRejectedValue(new Error('db down'))],
+      [
+        'saving the card fails',
+        () => {
+          tools.proposeWrite.mockResolvedValue({
+            ok: true,
+            tool: 'comment_on_post',
+            args: { postId: 'p1', body: 'Thanks!' },
+            summary: 'Comment',
+            targetType: 'post',
+            targetId: 'p1',
+          })
+          repo.createAction.mockRejectedValue(new Error('db down'))
+        },
+      ],
+    ])('answers Gemini with an error when %s, and shows no card', async (_name, arrange) => {
+      arrange()
+      const toolset = await toolsetFromAMessage()
+
+      const outcome = await toolset.run('comment_on_post', { postId: 'p1', body: 'Thanks!' })
+
+      expect(outcome).toEqual({
+        result: { error: 'That did not work. Try again later.' },
+        sources: [],
+      })
     })
 
     it('tells Gemini that writes wait for the student and must not be called done', async () => {

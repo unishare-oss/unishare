@@ -1,3 +1,4 @@
+import { ServiceUnavailableException } from '@nestjs/common'
 import { EventEmitter } from 'node:events'
 import { HttpException, HttpStatus, NotFoundException } from '@nestjs/common'
 import type { Response } from 'express'
@@ -166,6 +167,41 @@ describe('AssistantController', () => {
 
       expect(signal?.aborted).toBe(true)
       expect(res.write).not.toHaveBeenCalled()
+    })
+
+    // Gemini's abort surfaces as an error from the first pull. Nobody is listening any more, so
+    // there is nothing to answer and nothing to report.
+    it('ends quietly when the student leaves and the abort makes the first pull fail', async () => {
+      const res = fakeResponse()
+      service.sendMessage.mockImplementation(async function* (
+        _id: string,
+        _u: unknown,
+        _t: string,
+        s: AbortSignal,
+      ) {
+        res.emit('close')
+        if (s.aborted)
+          throw new ServiceUnavailableException('The Assistant is not available right now')
+        yield { type: 'text', delta: 'never' }
+      })
+
+      await expect(
+        controller.sendMessage('c1', { text: 'Hello' }, SESSION, res as unknown as Response),
+      ).resolves.toBeUndefined()
+      expect(res.write).not.toHaveBeenCalled()
+      expect(res.writeHead).not.toHaveBeenCalled()
+    })
+
+    it('still answers with the real status when the first pull fails and the student is there', async () => {
+      const res = fakeResponse()
+      service.sendMessage.mockImplementation(async function* () {
+        yield* []
+        throw new ServiceUnavailableException('The Assistant is busy, try again in a minute')
+      })
+
+      await expect(
+        controller.sendMessage('c1', { text: 'Hello' }, SESSION, res as unknown as Response),
+      ).rejects.toThrow(ServiceUnavailableException)
     })
 
     it('aborts when the student leaves while their profile is still loading', async () => {

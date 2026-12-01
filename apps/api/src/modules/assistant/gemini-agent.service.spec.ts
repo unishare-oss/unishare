@@ -113,6 +113,35 @@ describe('GeminiAgentService', () => {
     await expect(promise).rejects.toThrow('The Assistant is busy, try again in a minute')
   })
 
+  // Gemini can fail after it has started answering, not only when the call opens.
+  it('answers 503 "busy" when Gemini rate-limits partway through a reply', async () => {
+    generateContentStream.mockResolvedValue(
+      (async function* () {
+        yield { text: 'Half' }
+        throw new ApiError(429)
+      })(),
+    )
+    const service = new GeminiAgentService(config({ ASSISTANT_GEMINI_API_KEY: 'k' }))
+
+    const promise = collect(service.stream([{ role: 'user', parts: [{ text: 'Hi' }] }], 'p'))
+
+    await expect(promise).rejects.toThrow('The Assistant is busy, try again in a minute')
+  })
+
+  it('answers 503 when the connection drops partway through a reply', async () => {
+    generateContentStream.mockResolvedValue(
+      (async function* () {
+        yield { text: 'Half' }
+        throw new TypeError('fetch failed')
+      })(),
+    )
+    const service = new GeminiAgentService(config({ ASSISTANT_GEMINI_API_KEY: 'k' }))
+
+    await expect(
+      collect(service.stream([{ role: 'user', parts: [{ text: 'Hi' }] }], 'p')),
+    ).rejects.toThrow(ServiceUnavailableException)
+  })
+
   it('answers 503 when the stream cannot start for another reason', async () => {
     generateContentStream.mockRejectedValue(new ApiError(402, 'limit'))
     const service = new GeminiAgentService(config({ ASSISTANT_GEMINI_API_KEY: 'k' }))
