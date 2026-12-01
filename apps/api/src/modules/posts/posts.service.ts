@@ -210,10 +210,19 @@ export class PostsService {
     })
   }
 
-  async findOne(id: string, scope: UniversityScope, viewer?: { id?: string; role?: UserRole }) {
+  /**
+   * A post in the viewer's scope. Opening it counts a view; `recordView: false` reads it without
+   * one, for lookups the viewer didn't make themselves (Noto reading a post for them).
+   */
+  async findOne(
+    id: string,
+    scope: UniversityScope,
+    viewer?: { id?: string; role?: UserRole },
+    { recordView = true }: { recordView?: boolean } = {},
+  ) {
     const post = await this.postsRepository.findInScope(id, scope, viewer)
     if (!post) throw new NotFoundException('Post not found')
-    if (viewer?.id) void this.postsRepository.recordView(id, viewer.id)
+    if (recordView && viewer?.id) void this.postsRepository.recordView(id, viewer.id)
     return withVisibleLinkCopies(post)
   }
 
@@ -385,13 +394,15 @@ export class PostsService {
 
   /**
    * Search posts by full-text search
-   * Searches across title, description, and course code using PostgreSQL FTS
+   * Searches across title, description, and course code using PostgreSQL FTS.
+   * `courseCode` keeps one course, before the limit, so a page is full of that course's posts.
    */
   async searchPosts(
     query: string,
     scope: UniversityScope,
     limit: number = 20,
     page: number = 1,
+    courseCode?: string,
   ): Promise<{
     results: any[]
     total: number
@@ -412,6 +423,9 @@ export class PostsService {
       scope.kind === 'university'
         ? Prisma.sql`AND f."universityId" = ${scope.universityId}`
         : Prisma.empty
+    const inCourse = courseCode
+      ? Prisma.sql`AND UPPER(c.code) = ${courseCode.toUpperCase()}`
+      : Prisma.empty
 
     // Use raw SQL only to get ordered IDs — avoids deserializing the Unsupported tsvector column.
     // Uses 'simple' dictionary (no stemming) so alphanumeric course codes like "csc217" are
@@ -433,6 +447,7 @@ export class PostsService {
         AND p."publicationStatus" = ${'PUBLISHED'}
         AND p."deletedAt" IS NULL
         ${inUniversity}
+        ${inCourse}
       ORDER BY p.id, relevance DESC, p."createdAt" DESC
       LIMIT ${limit}
       OFFSET ${(page - 1) * limit}
@@ -454,6 +469,7 @@ export class PostsService {
         AND p."publicationStatus" = ${'PUBLISHED'}
         AND p."deletedAt" IS NULL
         ${inUniversity}
+        ${inCourse}
     `) as { count: bigint }[]
 
     const total = Number(totalResult[0]?.count ?? 0n)

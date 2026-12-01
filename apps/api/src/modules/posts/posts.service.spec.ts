@@ -410,6 +410,17 @@ describe('PostsService', () => {
       expect(repoMock.recordView).not.toHaveBeenCalled()
     })
 
+    it('findOne records a view for the viewer unless told not to', async () => {
+      repoMock.findInScope.mockResolvedValue({ id: 'p1', linkCopies: [] })
+
+      await service.findOne('p1', U1, { id: 'user-1' })
+      expect(repoMock.recordView).toHaveBeenCalledWith('p1', 'user-1')
+
+      repoMock.recordView.mockClear()
+      await service.findOne('p1', U1, { id: 'user-1' }, { recordView: false })
+      expect(repoMock.recordView).not.toHaveBeenCalled()
+    })
+
     it('findOne answers 404 to a member with no university', async () => {
       repoMock.findInScope.mockResolvedValue(null)
 
@@ -554,6 +565,24 @@ describe('PostsService', () => {
           const query = sqlOf(call)
           expect(query.sql).not.toContain('"faculty"')
           expect(query.sql).not.toContain('universityId')
+        }
+      })
+
+      it('keeps one course in both queries when a course code is given', async () => {
+        await service.searchPosts('calc', U1, 8, 1, 'CSC165')
+
+        for (const call of prismaMock.$queryRaw.mock.calls) {
+          const query = sqlOf(call)
+          expect(query.sql).toContain('AND UPPER(c.code) = ?')
+          expect(query.values).toContain('CSC165')
+        }
+      })
+
+      it('searches every course when no course code is given', async () => {
+        await service.searchPosts('calc', U1)
+
+        for (const call of prismaMock.$queryRaw.mock.calls) {
+          expect(sqlOf(call).sql).not.toContain('UPPER(c.code)')
         }
       })
 

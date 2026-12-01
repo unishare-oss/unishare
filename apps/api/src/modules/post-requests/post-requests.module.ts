@@ -8,5 +8,6 @@ import { NotificationsModule } from '../notifications/notifications.module'
   imports: [NotificationsModule],
   controllers: [PostRequestsController],
   providers: [PostRequestsService, PostRequestsRepository],
+  exports: [PostRequestsService],
 })
 export class PostRequestsModule {}

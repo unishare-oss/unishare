@@ -34,6 +34,6 @@ import { LinkPreviewModule } from '../link-preview/link-preview.module'
     CommentsRepository,
     UserThrottlerGuard,
   ],
-  exports: [PostsService, PostsRepository],
+  exports: [PostsService, PostsRepository, CommentsService],
 })
 export class PostsModule {}

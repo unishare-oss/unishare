@@ -37,6 +37,11 @@ export const customFetch = async <T>(url: string, options: RequestInit = {}): Pr
     },
   })
 
+  // 204 No Content has no body to read (the API answers some deletes this way).
+  if (response.status === 204) {
+    return { data: undefined, status: response.status, headers: response.headers } as unknown as T
+  }
+
   const json: ApiResponse<unknown> = await response.json()
 
   if (!response.ok) {

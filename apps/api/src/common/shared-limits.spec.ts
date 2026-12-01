@@ -1,5 +1,6 @@
 import { getMetadataStorage } from 'class-validator'
 import {
+  ASSISTANT_LIMITS,
   CHAT_LIMITS,
   COMMENT_LIMITS,
   COURSE_LIMITS,
@@ -30,6 +31,8 @@ import { UpdateProfileDto } from '@/modules/users/dto/update-profile.dto'
 import { CreateReadingListDto } from '@/modules/reading-lists/dto/create-reading-list.dto'
 import { CreateReportDto } from '@/modules/reports/dto/create-report.dto'
 import { MAX_SLIDES, MIN_SLIDES } from '@/modules/decks/decks.constants'
+import { SendAssistantMessageDto } from '@/modules/assistant/dto/send-assistant-message.dto'
+import { RenameConversationDto } from '@/modules/assistant/dto/rename-conversation.dto'
 
 /** The number a validator of this kind on this field was given, or undefined. */
 function constraint(dto: new () => object, field: string, kind: string): number | undefined {
@@ -69,6 +72,8 @@ describe('API validators match the limits shared with the web', () => {
     [UpdateProfileDto, 'name', 'maxLength', PROFILE_LIMITS.nameMax],
     [UpdateProfileDto, 'bio', 'maxLength', PROFILE_LIMITS.bioMax],
     [CreateReadingListDto, 'name', 'maxLength', READING_LIST_LIMITS.nameMax],
+    [SendAssistantMessageDto, 'text', 'maxLength', ASSISTANT_LIMITS.messageMax],
+    [RenameConversationDto, 'title', 'maxLength', ASSISTANT_LIMITS.titleMax],
     [CreateReadingListDto, 'description', 'maxLength', READING_LIST_LIMITS.descriptionMax],
     [CreateDepartmentDto, 'name', 'minLength', DEPARTMENT_LIMITS.nameMin],
     [CreateDepartmentDto, 'name', 'maxLength', DEPARTMENT_LIMITS.nameMax],

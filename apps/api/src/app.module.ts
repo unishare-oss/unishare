@@ -42,6 +42,7 @@ import { NoticesModule } from './modules/notices/notices.module'
 import { MyCoursesModule } from './modules/my-courses/my-courses.module'
 import { UniversitiesModule } from './modules/universities/universities.module'
 import { UniauthModule } from './modules/uniauth/uniauth.module'
+import { AssistantModule } from './modules/assistant/assistant.module'
 import { RedisThrottlerStorageModule } from './common/redis-throttler-storage.module'
 import { RedisThrottlerStorageService } from './common/redis-throttler-storage.service'
 import { PrometheusModule } from '@willsoto/nestjs-prometheus'
@@ -147,6 +148,7 @@ import { AppConfigModule } from './config/app-config.module'
     UniversitiesModule,
     UniauthModule,
     McpModule,
+    AssistantModule,
   ],
   controllers: [AppController],
   // Global guards run in this order: the auth guard sets the session user the guest check reads.

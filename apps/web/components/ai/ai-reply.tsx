@@ -101,10 +101,17 @@ const ALLOWED = [
  */
 const CODE_SEGMENT = /(```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)|`[^`\n]+`)/
 
+/** Display math on lines of its own, which is the only layout the parser reads as a block. */
+const displayBlock = (body: string) => ['', '', '$$', body.trim(), '$$', '', ''].join('\n')
+
 /**
  * Models write math as `\( ... \)` and `\[ ... \]` as often as `$ ... $`, and only the dollar form
  * is math to the parser. Rewriting the bracket forms means a formula renders whichever way the
  * model happened to write it. Only prose is rewritten; code is left exactly as written.
+ *
+ * Display math spread over several lines also gets its `$$` lines of their own. The parser reads a
+ * line starting with `$$` as a fence and drops the rest of that line, so `$$\begin{aligned}` lost
+ * its `\begin`, and only a line of `$$` alone closes the block.
  */
 function normaliseMath(text: string): string {
   // Splitting on a capturing group puts prose at even indices and code at odd ones.
@@ -114,10 +121,14 @@ function normaliseMath(text: string): string {
       i % 2 === 1
         ? segment
         : segment
+            // One-line `$$x$$` already renders; only blocks over several lines are moved.
+            .replace(/\$\$([\s\S]+?)\$\$/g, (match, body: string) =>
+              body.includes('\n') ? displayBlock(body) : match,
+            )
             .replace(
               /\\\[([\s\S]+?)\\\]/g,
               // Display math has to sit on lines of its own for the parser to treat it as a block.
-              (_m, body: string) => ['', '', '$$', body.trim(), '$$', '', ''].join('\n'),
+              (_m, body: string) => displayBlock(body),
             )
             .replace(/\\\(([\s\S]+?)\\\)/g, (_m, body: string) => `$${body}$`),
     )
@@ -134,7 +145,9 @@ export function AiReply({
   return (
     <div
       className={cn(
-        'flex flex-col gap-1.5 [&>*:first-child]:mt-0 [&>*:last-child]:mb-0',
+        // min-w-0: a reply sits in a flex row and would otherwise be as wide as its widest code line
+        // or formula. Wide blocks scroll inside themselves, and long words and links wrap.
+        'flex min-w-0 flex-col gap-1.5 wrap-break-word [&>*:first-child]:mt-0 [&>*:last-child]:mb-0',
         // A caret on the last block while words are still arriving. Drawn by CSS, so it is never part
         // of the text a student selects or copies, and it holds still for anyone who asked for less motion.
         streaming &&

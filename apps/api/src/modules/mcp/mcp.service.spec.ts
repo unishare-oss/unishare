@@ -1,7 +1,8 @@
 import { RequireScope } from '@/common/decorators/require-scope.decorator'
-import { createPostToolDescription, McpService } from './mcp.service'
-import type { McpToolsService } from './mcp-tools.service'
+import { McpService } from './mcp.service'
 import type { McpAuthSession } from './dto/mcp-auth-session.dto'
+import type { AgentToolsService } from '@/modules/agent-tools/agent-tools.service'
+import { createPostToolDescription } from '@/modules/agent-tools/mcp-tools'
 import { drawingGuide } from './mcp-drawing-guide'
 import { postGuide } from './mcp-post-guide'
 
@@ -10,18 +11,19 @@ jest.mock('./mcp-tools.service', () => ({
 }))
 
 describe('McpService', () => {
-  const mcpToolsService = {
-    listBoards: jest.fn(),
-    createBoard: jest.fn(),
-    getBoard: jest.fn(),
-    deleteBoard: jest.fn(),
-    drawBoard: jest.fn(),
-    listCourses: jest.fn(),
-    createUploadUrl: jest.fn(),
-    createPost: jest.fn(),
-    deletePost: jest.fn(),
+  // Tools now come from the shared list (AgentToolsService); a small stand-in with real scopes.
+  class ScopedTools {
+    @RequireScope('boards:read') async boards() {}
+    @RequireScope('courses:read') async courses() {}
   }
-  const service = new McpService(mcpToolsService as unknown as McpToolsService)
+  const scoped = new ScopedTools()
+  const sharedTools = [
+    { name: 'list_boards', scopedBy: scoped.boards },
+    { name: 'read_me' },
+    { name: 'list_courses', scopedBy: scoped.courses },
+  ]
+  const agentTools = { forMcp: jest.fn(() => sharedTools) }
+  const service = new McpService(agentTools as unknown as AgentToolsService)
 
   beforeEach(() => {
     jest.clearAllMocks()
@@ -47,6 +49,27 @@ describe('McpService', () => {
     expect(guidance).toContain('•')
     expect(guidance).toContain('let the user edit it')
     expect(guidance).toContain('cannot skip the summary')
+  })
+
+  describe('toolsFor', () => {
+    it('takes its tools from the shared list', () => {
+      service.toolsFor({ userId: 'u1', scopes: 'openid boards:read courses:read' })
+      expect(agentTools.forMcp).toHaveBeenCalled()
+    })
+
+    it('keeps every tool when the token has all their scopes', () => {
+      const names = service
+        .toolsFor({ userId: 'u1', scopes: 'openid boards:read courses:read' })
+        .map((t) => t.name)
+      expect(names).toEqual(['list_boards', 'read_me', 'list_courses'])
+    })
+
+    it('leaves out a tool whose scope the token lacks, and always offers read_me', () => {
+      const names = service
+        .toolsFor({ userId: 'u1', scopes: 'openid courses:read' })
+        .map((t) => t.name)
+      expect(names).toEqual(['read_me', 'list_courses'])
+    })
   })
 
   describe('isAllowed', () => {

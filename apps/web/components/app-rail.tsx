@@ -72,6 +72,7 @@ function SidebarLink({
   const link = (
     <Link
       href={item.href}
+      data-nav-item={item.label.toLowerCase()}
       aria-label={name}
       aria-current={active ? 'page' : undefined}
       className={cn(

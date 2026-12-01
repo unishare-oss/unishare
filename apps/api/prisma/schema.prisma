@@ -37,6 +37,9 @@ model User {
   keyBackup               String?
   accounts                Account[]
   adminActions            AdminAction[]            @relation("AdminActions")
+  assistantActions        AssistantAction[]
+  assistantConversations  AssistantConversation[]
+  assistantUsage          AssistantUsage[]
   chatMessages            ChatMessage[]
   chatParticipants        ChatRoomParticipant[]
   comments                Comment[]
@@ -1082,4 +1085,86 @@ model IdentityReconcile {
   updatedAt DateTime @updatedAt
 
   @@map("identity_reconcile")
+}
+
+/// A student's saved conversation with the Assistant (US-41). Readable on the server, unlike DMs.
+model AssistantConversation {
+  id        String             @id @default(cuid())
+  ownerId   String
+  title     String             @default("New chat")
+  createdAt DateTime           @default(now())
+  updatedAt DateTime           @updatedAt
+  owner     User               @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  messages  AssistantMessage[]
+  actions   AssistantAction[]
+
+  @@index([ownerId, updatedAt])
+  @@map("assistant_conversation")
+}
+
+model AssistantMessage {
+  id             String                @id @default(cuid())
+  conversationId String
+  role           AssistantRole
+  /// The text shown to the student
+  content        String
+  /// Gemini parts, including function calls and their results (US-42)
+  parts          Json?
+  createdAt      DateTime              @default(now())
+  conversation   AssistantConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@index([conversationId, createdAt])
+  @@map("assistant_message")
+}
+
+/// Messages a student sent the Assistant each day (UTC), for the daily limit. Kept apart from the
+/// messages so deleting a conversation does not give its messages back.
+model AssistantUsage {
+  userId String
+  day    DateTime @db.Date
+  count  Int      @default(0)
+  user   User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, day])
+  @@map("assistant_usage")
+}
+
+enum AssistantRole {
+  USER
+  MODEL
+}
+
+/// A change the Assistant proposed (US-43). Nothing runs until the student confirms it, and then
+/// only with exactly these arguments, once.
+model AssistantAction {
+  id             String                @id @default(cuid())
+  conversationId String
+  ownerId        String
+  /// The write tool, e.g. comment_on_post
+  tool           String
+  /// Validated input: shown on the card and run on confirm
+  args           Json
+  /// Plain words for the card: Comment "Thanks!" on Week 1
+  summary        String
+  /// What it changes, for the audit log: post or course, and its id
+  targetType     String
+  targetId       String
+  status         AssistantActionStatus @default(PENDING)
+  result         Json?
+  createdAt      DateTime              @default(now())
+  decidedAt      DateTime?
+  conversation   AssistantConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  owner          User                  @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+
+  @@index([conversationId])
+  @@map("assistant_action")
+}
+
+enum AssistantActionStatus {
+  PENDING
+  /// Confirmed and its write is running; CONFIRMED or FAILED once it ends
+  RUNNING
+  CONFIRMED
+  CANCELLED
+  FAILED
 }

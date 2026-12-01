@@ -88,16 +88,20 @@ export function AiMessage({
         )}
       >
         <div className="flex flex-col gap-1.5">
-          <div className="flex items-start gap-1.5">
-            {message.offTopic && (
-              <AlertCircle className="size-3.5 shrink-0 mt-0.5 text-brand-edge" />
-            )}
-            {isUser ? (
-              <span>{message.content}</span>
-            ) : (
-              <AiReply streaming={typing}>{shown}</AiReply>
-            )}
-          </div>
+          {/* Before the first words arrive there is nothing to show here, and an empty row would
+              push a footer (status lines) off centre. */}
+          {(isUser || message.offTopic || message.content) && (
+            <div className="flex items-start gap-1.5">
+              {message.offTopic && (
+                <AlertCircle className="size-3.5 shrink-0 mt-0.5 text-brand-edge" />
+              )}
+              {isUser ? (
+                <span>{message.content}</span>
+              ) : (
+                <AiReply streaming={typing}>{shown}</AiReply>
+              )}
+            </div>
+          )}
           {footer}
         </div>
       </div>

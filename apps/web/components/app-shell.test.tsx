@@ -36,6 +36,9 @@ vi.mock('@/components/guest-university-picker', () => ({
   GuestUniversityPicker: () => <p>Guest picker</p>,
 }))
 vi.mock('@/components/shared/loading-spinner', () => ({ LoadingSpinner: () => <span /> }))
+vi.mock('@/components/assistant/assistant-drawer', () => ({
+  AssistantDrawer: () => <div data-testid="assistant" />,
+}))
 vi.mock('@/components/notices/site-notices', () => ({
   SiteNotices: () => <div data-testid="site-notices" />,
 }))
@@ -169,6 +172,55 @@ describe('AppShell navigation layout', () => {
       mocks.auth.user = { university: { id: 'u1' }, department: null }
       renderPage()
       expect(screen.getByText('Page content')).toBeInTheDocument()
+    })
+  })
+
+  describe('Noto, the Assistant', () => {
+    const member = (isGuest = false) => {
+      mocks.auth = {
+        session: { user: { isAnonymous: isGuest } },
+        user: { university: { id: 'u1' }, department: { id: 'd1' } },
+        isLoading: false,
+        isAuthenticated: !isGuest,
+        isGuest,
+      }
+    }
+    const renderPage = () => {
+      render(
+        <AppShell>
+          <p>Page content</p>
+        </AppShell>,
+      )
+      act(() => vi.advanceTimersByTime(1000))
+    }
+
+    it('is on every page for a signed-in student', () => {
+      member()
+      renderPage()
+      expect(screen.getByTestId('assistant')).toBeInTheDocument()
+    })
+
+    it('is never on chat pages', () => {
+      member()
+      mocks.pathname = '/chat/room-1'
+      renderPage()
+      expect(screen.queryByTestId('assistant')).not.toBeInTheDocument()
+    })
+
+    it('is not offered to guests', () => {
+      member(true)
+      renderPage()
+      expect(screen.queryByTestId('assistant')).not.toBeInTheDocument()
+    })
+
+    it('waits until the page has loaded', () => {
+      member()
+      render(
+        <AppShell>
+          <p>Page content</p>
+        </AppShell>,
+      )
+      expect(screen.queryByTestId('assistant')).not.toBeInTheDocument()
     })
   })
 })
