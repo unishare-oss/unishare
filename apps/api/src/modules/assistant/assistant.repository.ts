@@ -235,10 +235,13 @@ export class AssistantRepository {
     })
   }
 
-  /** Confirmed actions whose outcome is still unknown, however long ago they were decided. */
+  /**
+   * Actions not finished, however old: cards still waiting for the student, and confirmed ones
+   * whose outcome is unknown.
+   */
   unfinishedActions(conversationId: string) {
     return this.prisma.assistantAction.findMany({
-      where: { conversationId, status: 'RUNNING' },
+      where: { conversationId, status: { in: ['PENDING', 'RUNNING'] } },
       orderBy: { decidedAt: 'asc' },
       select: { id: true, summary: true, status: true, result: true },
     })

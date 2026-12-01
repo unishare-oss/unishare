@@ -57,9 +57,14 @@ interface Decision {
   result: unknown
 }
 
-/** One line per action the student decided since the last reply, for Gemini to know. */
+/**
+ * One line per action Gemini should know about: those the student decided since the last reply,
+ * and those not finished (a card still waiting, or an outcome still unknown).
+ */
 function decisionNote(decisions: Decision[]) {
   const lines = decisions.map((d) => {
+    if (d.status === 'PENDING')
+      return `- ${d.summary}: waiting for the student to answer its card. Not done.`
     if (d.status === 'CONFIRMED') return `- ${d.summary}: confirmed by the student and done.`
     if (d.status === 'CANCELLED')
       return `- ${d.summary}: cancelled by the student. Nothing changed.`
@@ -70,7 +75,7 @@ function decisionNote(decisions: Decision[]) {
     const error = (d.result as { error?: string } | null)?.error ?? 'unknown error'
     return `- ${d.summary}: confirmed, but it failed (${error}).`
   })
-  return `[Unishare update, not written by the student. Since your last reply:\n${lines.join('\n')}]`
+  return `[Unishare update, not written by the student. Actions in this chat:\n${lines.join('\n')}]`
 }
 
 /** A saved message as Gemini history: a reply with function calls replays all of them. */
@@ -331,8 +336,8 @@ export class AssistantService {
           : newestFirst.slice(lastReply + 1).find((m) => m.role === 'USER')?.createdAt
       const since = askedAt ?? newestFirst[lastReply]?.createdAt
       if (lastReply !== -1 && since) {
-        // An action whose outcome is unknown is reported on every turn, not only the one after
-        // it was decided, or Gemini would lose track of it and guess.
+        // Cards still waiting and actions whose outcome is unknown are reported on every turn, not
+        // only the one after they changed, or Gemini loses track of them and guesses.
         const [recentDecisions, unfinished] = await Promise.all([
           this.repo.decidedActionsSince(id, since),
           this.repo.unfinishedActions(id),

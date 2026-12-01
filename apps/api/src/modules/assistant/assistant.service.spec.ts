@@ -979,6 +979,38 @@ describe('AssistantService', () => {
       expect(note).toMatch(/Comment "Thanks!" on Week 1: [^\n]*not known/)
     })
 
+    it('tells Gemini a card is still waiting for the student, so it never says it is done', async () => {
+      repo.recentMessages.mockResolvedValue([
+        {
+          id: 'q1',
+          role: 'USER',
+          content: 'comment thanks',
+          createdAt: new Date('2026-11-11T09:59:00Z'),
+        },
+        {
+          id: 'r1',
+          role: 'MODEL',
+          content: 'Confirm it on the card.',
+          createdAt: new Date('2026-11-11T10:00:00Z'),
+        },
+        {
+          id: 'q2',
+          role: 'USER',
+          content: 'what are my saved posts?',
+          createdAt: new Date('2026-11-11T10:05:00Z'),
+        },
+      ])
+      repo.unfinishedActions.mockResolvedValue([
+        { id: 'a1', summary: 'Comment "Thanks!" on Week 1', status: 'PENDING', result: null },
+      ])
+
+      await collect(service.sendMessage('c1', STUDENT, 'what are my saved posts?'))
+
+      const note: string = agent.stream.mock.calls[0][0].at(-1).parts[1].text
+      expect(note).toMatch(/Comment "Thanks!" on Week 1: [^\n]*waiting for the student/)
+      expect(note).toMatch(/Comment "Thanks!" on Week 1: [^\n]*not done/i)
+    })
+
     it('reports an unknown action once when both lookups find it', async () => {
       repo.recentMessages.mockResolvedValue([
         { id: 'q1', role: 'USER', content: 'comment', createdAt: new Date('2026-11-11T09:59:00Z') },

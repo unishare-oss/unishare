@@ -38,3 +38,19 @@ describe('AssistantRepository.withdrawQuestion', () => {
     expect(tx.assistantUsage.updateMany).not.toHaveBeenCalled()
   })
 })
+
+describe('AssistantRepository.unfinishedActions', () => {
+  // Gemini hears about these on every turn: a card still waiting, or one confirmed whose outcome
+  // is unknown. Without them it guesses, and once said a waiting comment had been posted.
+  it('finds cards still waiting for the student and actions whose outcome is unknown', async () => {
+    const prisma = { assistantAction: { findMany: jest.fn().mockResolvedValue([]) } }
+    const repository = new AssistantRepository(prisma as any)
+
+    await repository.unfinishedActions('c1')
+
+    expect(prisma.assistantAction.findMany.mock.calls[0][0].where).toEqual({
+      conversationId: 'c1',
+      status: { in: ['PENDING', 'RUNNING'] },
+    })
+  })
+})
