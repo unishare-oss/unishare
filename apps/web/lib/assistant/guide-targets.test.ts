@@ -74,6 +74,34 @@ describe('findGuideElement', () => {
     expect(findGuideElement('calendar')).toBeNull()
   })
 
+  // Safari before 17.4 has no checkVisibility: a zero-size box means hidden, and with nothing
+  // shown the answer is null, not the first match.
+  it('answers null in a browser without checkVisibility when every match has no size', () => {
+    document.body.innerHTML = '<nav><a data-nav-item="calendar" href="/calendar">Calendar</a></nav>'
+    const link = document.querySelector('a')!
+    link.checkVisibility = undefined as never
+    link.getBoundingClientRect = () => new DOMRect(0, 0, 0, 0)
+
+    expect(findGuideElement('calendar')).toBeNull()
+  })
+
+  it('finds a sized match in a browser without checkVisibility', () => {
+    document.body.innerHTML = '<a data-nav-item="calendar" href="/calendar">Calendar</a>'
+    const link = document.querySelector('a')!
+    link.checkVisibility = undefined as never
+    link.getBoundingClientRect = () => new DOMRect(0, 0, 200, 40)
+
+    expect(findGuideElement('calendar')).toBe(link)
+  })
+
+  it('opens the feed for Search when this page has no search box, and uses the box when it has', () => {
+    document.body.innerHTML = ''
+    expect(guideControl('search_posts')?.href).toBe('/feed')
+
+    document.body.innerHTML = '<input placeholder="Search posts or #tags" />'
+    expect(guideControl('search_posts')?.href).toBeNull()
+  })
+
   it('answers null for a target it does not know', () => {
     document.body.innerHTML = '<a href="/posts/new">Share a note</a>'
 

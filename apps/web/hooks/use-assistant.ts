@@ -115,6 +115,14 @@ export function useAssistant({ active }: { active: boolean }) {
   const [failedLoad, setFailedLoad] = useState<string | null>(null)
   /** The control Noto last pointed at (US-44), until the next question. */
   const [pointTarget, setPointTarget] = useState<string | null>(null)
+  /** A saved chat's history is on its way: nothing can be sent until it is shown. */
+  const [isLoading, setIsLoading] = useState(false)
+  /**
+   * Cards the student answered whose answer hasn't come back, with the reply each belongs to in
+   * the chat as last loaded. A chat list read before the answer still says PENDING, and must not
+   * bring the card back.
+   */
+  const answering = useRef(new Map<string, string | undefined>())
   const abortRef = useRef<AbortController | null>(null)
   const turnCount = useRef(0)
   /**
@@ -123,11 +131,6 @@ export function useAssistant({ active }: { active: boolean }) {
    */
   const selection = useRef(0)
   const nextSelection = () => ++selection.current
-  /**
-   * Goes up only when the student opens another chat or starts a new one, not on a send. A card's
-   * result belongs to its chat, so it is kept through a send and dropped after a switch.
-   */
-  const chat = useRef(0)
   /** The open chat, read by work that finishes later (a delete). */
   const openId = useRef<string | null>(conversationId)
 
@@ -141,6 +144,9 @@ export function useAssistant({ active }: { active: boolean }) {
     setActionNotes([])
     setError(null)
     setFailedLoad(null)
+    // The highlight belongs to the chat that made it; each reply keeps its own Open button.
+    setPointTarget(null)
+    setIsLoading(false)
   }, [])
 
   const refresh = useCallback(() => {
@@ -156,6 +162,7 @@ export function useAssistant({ active }: { active: boolean }) {
    */
   const load = useCallback(
     async (id: string, token: number) => {
+      setIsLoading(true)
       try {
         const [history, actions] = await Promise.all([
           assistantControllerGetMessages(id),
@@ -179,9 +186,12 @@ export function useAssistant({ active }: { active: boolean }) {
           ...a,
           turnKey: replyFor(String(a.createdAt), replies),
         }))
+        for (const a of saved) {
+          if (answering.current.has(a.id)) answering.current.set(a.id, a.turnKey)
+        }
         setPendingActions(
           saved
-            .filter((a) => a.status === 'PENDING')
+            .filter((a) => a.status === 'PENDING' && !answering.current.has(a.id))
             .map((a) => ({ id: a.id, summary: a.summary, turnKey: a.turnKey })),
         )
         setActionNotes(
@@ -203,6 +213,8 @@ export function useAssistant({ active }: { active: boolean }) {
           setError('Couldn’t load this chat.')
           setFailedLoad(id)
         }
+      } finally {
+        if (selection.current === token) setIsLoading(false)
       }
     },
     [resetChat],
@@ -212,7 +224,6 @@ export function useAssistant({ active }: { active: boolean }) {
     async (id: string) => {
       abortRef.current?.abort()
       const token = nextSelection()
-      chat.current += 1
       // The old chat goes at once, so it never shows under the new one while that loads.
       resetChat(id)
       await load(id, token)
@@ -234,7 +245,6 @@ export function useAssistant({ active }: { active: boolean }) {
   const newChat = useCallback(() => {
     abortRef.current?.abort()
     nextSelection()
-    chat.current += 1
     resetChat(null)
     setPointTarget(null)
   }, [resetChat])
@@ -329,26 +339,35 @@ export function useAssistant({ active }: { active: boolean }) {
 
   const decide = useCallback(
     async (id: string, choice: 'confirm' | 'cancel') => {
-      // Notes belong to the chat the card was in. One that answers after the student opened
-      // another chat is dropped; the server has still done it.
-      const token = chat.current
       const owner = conversationId
       const card = pendingActions.find((a) => a.id === id)
-      const turnKey = card?.turnKey
-      // One line per card: a second answer replaces the first.
-      const note = (text: string, unknown = false) =>
+      answering.current.set(id, card?.turnKey)
+      setPendingActions((prev) => prev.filter((a) => a.id !== id))
+
+      // Shown only in the card's own chat, if that chat is open when the answer comes back (also
+      // after leaving and reopening it). One line per card: a second answer replaces the first.
+      // `cardBack` puts the card back when the answer never reached the server.
+      const show = (text: string, { unknown = false, cardBack = '' } = {}) => {
+        const turnKey = answering.current.get(id)
+        answering.current.delete(id)
+        if (openId.current !== owner) return
         setActionNotes((prev) => [
           ...prev.filter((n) => n.id !== id),
           { id, text, turnKey, ...unknownIf(unknown) },
         ])
-      setPendingActions((prev) => prev.filter((a) => a.id !== id))
-      let outcome: { status: string; error?: string }
+        setPendingActions((prev) => {
+          const rest = prev.filter((a) => a.id !== id)
+          return cardBack ? [...rest, { id, summary: cardBack, turnKey }] : rest
+        })
+      }
+
       try {
         const res =
           choice === 'confirm'
             ? await assistantControllerConfirmAction(id)
             : await assistantControllerCancelAction(id)
-        outcome = res.data as { status: string; error?: string }
+        const outcome = res.data as { status: string; error?: string }
+        show(outcomeText(outcome.status, outcome.error), { unknown: outcome.status === 'RUNNING' })
       } catch (err) {
         // The answer may be lost although the server acted, so ask what happened instead of
         // trying again, and put the card back if it is still waiting.
@@ -360,25 +379,26 @@ export function useAssistant({ active }: { active: boolean }) {
               () => ({ ok: false as const }),
             )
           : { ok: false as const }
-        if (chat.current !== token) return
         // Still waiting, or the server couldn't be asked either: the card comes back, so the
         // student can try again. A second click is safe, since the server runs it only once.
         if (!lookup.ok || lookup.saved?.status === 'PENDING') {
-          const summary = (lookup.ok && lookup.saved?.summary) || card?.summary
-          if (summary) setPendingActions((prev) => [...prev, { id, summary, turnKey }])
-          note(
+          show(
             lookup.ok
               ? fallback
               : 'Couldn’t reach Unishare, so this may not have gone through. Try again.',
+            { cardBack: (lookup.ok && lookup.saved?.summary) || card?.summary || '' },
           )
           return
         }
-        outcome = lookup.saved
-          ? { status: lookup.saved.status }
-          : { status: 'FAILED', error: fallback }
+        const saved = lookup.saved
+        show(
+          saved
+            ? // The stored reason, as a reload of the chat would show it.
+              outcomeText(saved.status, (saved.result as { error?: string } | null)?.error)
+            : outcomeText('FAILED', fallback),
+          { unknown: saved?.status === 'RUNNING' },
+        )
       }
-      if (chat.current !== token) return
-      note(outcomeText(outcome.status, outcome.error), outcome.status === 'RUNNING')
     },
     [conversationId, pendingActions],
   )
@@ -389,18 +409,19 @@ export function useAssistant({ active }: { active: boolean }) {
    */
   const recheck = useCallback(
     async (id: string) => {
-      const token = chat.current
       const owner = conversationId
       if (!owner) return
-      const note = (text: string, unknown: boolean) =>
+      // Only into its own chat, if that chat is still open when the answer comes back.
+      const note = (text: string, unknown: boolean) => {
+        if (openId.current !== owner) return
         setActionNotes((prev) =>
           prev.map((n) =>
             n.id === id ? { id, text, turnKey: n.turnKey, ...unknownIf(unknown) } : n,
           ),
         )
+      }
       try {
         const res = await assistantControllerListActions(owner)
-        if (chat.current !== token) return
         const saved = res.data.find((a) => a.id === id)
         if (!saved) return
         if (saved.status === 'RUNNING') {
@@ -409,7 +430,6 @@ export function useAssistant({ active }: { active: boolean }) {
           note(outcomeText(saved.status, (saved.result as { error?: string } | null)?.error), false)
         }
       } catch {
-        if (chat.current !== token) return
         note('Couldn’t reach Unishare. Check again in a minute.', true)
       }
     },
@@ -454,6 +474,7 @@ export function useAssistant({ active }: { active: boolean }) {
     pendingActions,
     actionNotes,
     isPending,
+    isLoading,
     unavailable,
     error,
     retry: failedLoad ? () => openConversation(failedLoad) : null,

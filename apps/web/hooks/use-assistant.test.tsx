@@ -310,6 +310,46 @@ describe('useAssistant', () => {
     })
   })
 
+  it('stops ringing the old chat’s control when another chat is opened', async () => {
+    mocks.getMessages.mockResolvedValue({ data: [] })
+    const { result } = setup()
+    act(() => result.current.pointAt('calendar'))
+
+    await act(() => result.current.openConversation('c2'))
+
+    expect(result.current.pointTarget).toBeNull()
+  })
+
+  it('is loading while a saved chat’s history is on its way, and not after', async () => {
+    let finish!: (value: unknown) => void
+    mocks.getMessages.mockReturnValue(new Promise((resolve) => (finish = resolve)))
+    const { result } = setup()
+
+    let opening!: Promise<void>
+    act(() => {
+      opening = result.current.openConversation('c9')
+    })
+    expect(result.current.isLoading).toBe(true)
+
+    await act(async () => {
+      finish({ data: [] })
+      await opening
+    })
+    expect(result.current.isLoading).toBe(false)
+  })
+
+  it('stops loading when the student starts a new chat before the old one loads', async () => {
+    mocks.getMessages.mockReturnValue(new Promise(() => {}))
+    const { result } = setup()
+    act(() => {
+      void result.current.openConversation('c9')
+    })
+
+    act(() => result.current.newChat())
+
+    expect(result.current.isLoading).toBe(false)
+  })
+
   it('cancels an action without running it', async () => {
     mocks.events = [{ type: 'action', id: 'a1', summary: 'Delete my post' }]
     mocks.cancel.mockResolvedValue({ data: { id: 'a1', status: 'CANCELLED' } })
@@ -792,6 +832,82 @@ describe('useAssistant', () => {
       expect(result.current.pendingActions).toEqual([
         expect.objectContaining({ id: 'a1', summary: 'Save Week 1' }),
       ])
+    })
+
+    it('keeps the stored reason when the check finds the action failed', async () => {
+      mocks.events = [{ type: 'action', id: 'a1', summary: 'Save Week 1' }]
+      mocks.confirm.mockRejectedValue(new TypeError('Failed to fetch'))
+      const { result } = setup()
+      await act(() => result.current.send('Save it', null))
+      mocks.listActions.mockResolvedValue({
+        data: [
+          {
+            id: 'a1',
+            summary: 'Save Week 1',
+            status: 'FAILED',
+            result: { error: 'That post was deleted' },
+          },
+        ],
+      })
+
+      await act(() => result.current.confirm('a1'))
+
+      expect(result.current.actionNotes).toEqual([
+        expect.objectContaining({ id: 'a1', text: 'That post was deleted' }),
+      ])
+    })
+
+    it('shows the outcome in its chat when the student left and came back before it answered', async () => {
+      mocks.events = [{ type: 'action', id: 'a1', summary: 'Save Week 1' }]
+      const answer = deferred<unknown>()
+      mocks.confirm.mockReturnValue(answer.promise)
+      const { result } = setup()
+      await act(() => result.current.send('Save it', null))
+      let confirming!: Promise<void>
+      act(() => {
+        confirming = result.current.confirm('a1')
+      })
+
+      // To another chat and back. The list for c1 is read before the answer and still says
+      // PENDING; it must not bring the card back.
+      mocks.getMessages.mockResolvedValue({ data: [] })
+      await act(() => result.current.openConversation('cB'))
+      mocks.listActions.mockResolvedValue({
+        data: [{ id: 'a1', summary: 'Save Week 1', status: 'PENDING', createdAt: '' }],
+      })
+      await act(() => result.current.openConversation('c1'))
+      expect(result.current.pendingActions).toEqual([])
+
+      await act(async () => {
+        answer.resolve({ data: { id: 'a1', status: 'CONFIRMED' } })
+        await confirming
+      })
+
+      expect(result.current.pendingActions).toEqual([])
+      expect(result.current.actionNotes).toEqual([
+        expect.objectContaining({ id: 'a1', text: 'Done.' }),
+      ])
+    })
+
+    it('keeps the outcome out of another chat that is open when it answers', async () => {
+      mocks.events = [{ type: 'action', id: 'a1', summary: 'Save Week 1' }]
+      const answer = deferred<unknown>()
+      mocks.confirm.mockReturnValue(answer.promise)
+      const { result } = setup()
+      await act(() => result.current.send('Save it', null))
+      let confirming!: Promise<void>
+      act(() => {
+        confirming = result.current.confirm('a1')
+      })
+      mocks.getMessages.mockResolvedValue({ data: [] })
+      await act(() => result.current.openConversation('cB'))
+
+      await act(async () => {
+        answer.resolve({ data: { id: 'a1', status: 'CONFIRMED' } })
+        await confirming
+      })
+
+      expect(result.current.actionNotes).toEqual([])
     })
 
     it('leaves the card gone when the action went through though the answer was lost', async () => {

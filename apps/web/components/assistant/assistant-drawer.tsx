@@ -1,6 +1,15 @@
 'use client'
 
-import { Fragment, useEffect, useId, useRef, useState } from 'react'
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react'
 import { formatDistanceToNow } from 'date-fns'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
@@ -22,6 +31,8 @@ import { AiComposer } from '@/components/ai/ai-composer'
 import { AiMessage, AiThinking } from '@/components/ai/ai-message'
 import { Notice } from '@/components/shared/notice'
 import { useAssistant, type AssistantTurn, type PendingAction } from '@/hooks/use-assistant'
+import { useMediaQuery } from '@/hooks/use-media-query'
+import { inertOutside } from '@/lib/dom/inert-outside'
 import { pageContextFor } from '@/lib/assistant/page-context'
 import { findGuideElement, guideControl } from '@/lib/assistant/guide-targets'
 import { cn } from '@/lib/utils'
@@ -386,7 +397,8 @@ function Conversation({
           <AiSuggestedPrompts
             prompts={starterQuestions(onPost)}
             onSelect={onAsk}
-            disabled={isPending}
+            // Nothing can be sent while the chat loads or with no messages left today.
+            disabled={isPending || assistant.isLoading || assistant.remainingToday === 0}
           />
         </div>
         <p className="text-[13px] leading-relaxed text-muted-foreground">
@@ -452,20 +464,52 @@ function Conversation({
  * Noto pointing at a control (US-44 point_at): a ring around it and a cursor on its corner. It
  * follows the control while the page scrolls or resizes.
  */
-function PointAt({ element }: { element: HTMLElement }) {
-  const [rect, setRect] = useState(() => element.getBoundingClientRect())
-  useEffect(() => {
-    const measure = () => setRect(element.getBoundingClientRect())
-    window.addEventListener('scroll', measure, true)
-    window.addEventListener('resize', measure)
-    const timer = setInterval(measure, 500)
-    return () => {
-      window.removeEventListener('scroll', measure, true)
-      window.removeEventListener('resize', measure)
-      clearInterval(timer)
-    }
-  }, [element])
+/**
+ * Where an element is on screen, kept up to date as the page scrolls, resizes or reflows. One
+ * measurement a frame at most. Null without an element.
+ */
+function useElementBox(element: HTMLElement | null): DOMRect | null {
+  const subscribe = useCallback(
+    (onChange: () => void) => {
+      if (!element) return () => {}
+      let frame = 0
+      const schedule = () => {
+        cancelAnimationFrame(frame)
+        frame = requestAnimationFrame(onChange)
+      }
+      window.addEventListener('scroll', schedule, { capture: true, passive: true })
+      window.addEventListener('resize', schedule, { passive: true })
+      const observer = new ResizeObserver(schedule)
+      observer.observe(element)
+      observer.observe(document.documentElement)
+      return () => {
+        cancelAnimationFrame(frame)
+        window.removeEventListener('scroll', schedule, { capture: true })
+        window.removeEventListener('resize', schedule)
+        observer.disconnect()
+      }
+    },
+    [element],
+  )
+  // A string snapshot, so React sees "unchanged" when the box hasn't moved.
+  const key = useSyncExternalStore(
+    subscribe,
+    () => {
+      if (!element) return ''
+      const { left, top, width, height } = element.getBoundingClientRect()
+      return `${left} ${top} ${width} ${height}`
+    },
+    () => '',
+  )
+  return useMemo(() => {
+    if (!key) return null
+    const [left, top, width, height] = key.split(' ').map(Number)
+    return new DOMRect(left, top, width, height)
+  }, [key])
+}
 
+/** The ring and cursor on the control Noto pointed at. */
+function PointAt({ rect }: { rect: DOMRect }) {
   return (
     <div data-testid="point-at" aria-hidden className="pointer-events-none">
       <div
@@ -623,21 +667,32 @@ export function AssistantDrawer() {
   // Pointed at something this screen doesn't show (the calendar on a phone): name it, and say
   // where the way there is.
   const missing = assistant.pointTarget && !pointed ? guideControl(assistant.pointTarget) : null
-  const pointedHalf = pointed
-    ? (() => {
-        const rect = pointed.getBoundingClientRect()
-        return (rect.top + rect.bottom) / 2 < window.innerHeight / 2 ? 'top' : 'bottom'
-      })()
+  // One measurement for the ring and the drawer's half, kept up to date on scroll and resize.
+  const pointedBox = useElementBox(pointed)
+  const pointedHalf = pointedBox
+    ? (pointedBox.top + pointedBox.bottom) / 2 < window.innerHeight / 2
+      ? 'top'
+      : 'bottom'
     : null
+  // Full screen on a phone, the drawer is a modal: the page behind it is inert, so Tab and screen
+  // readers stay in it. Sharing the screen with a control it points at, the page stays usable.
+  const isPhone = useMediaQuery('(max-width: 767px)')
+  const modal = open && isPhone && !pointedHalf
+  useEffect(() => {
+    if (!modal || !panelRef.current) return
+    return inertOutside(panelRef.current)
+  }, [modal])
   const icon = 'text-ink/80 hover:bg-surface-2 hover:text-ink'
 
   return (
     <>
-      {pointed && <PointAt element={pointed} />}
+      {pointedBox && <PointAt rect={pointedBox} />}
       {!open && <NotoButton onOpen={openDrawer} pending={assistant.pendingActions.length} />}
       <aside
         ref={panelRef}
         data-noto
+        role={modal ? 'dialog' : undefined}
+        aria-modal={modal || undefined}
         aria-label="Noto"
         aria-hidden={!open}
         inert={!open}
@@ -723,7 +778,9 @@ export function AssistantDrawer() {
                   {missing.href && ` Open ${missing.label} in the reply takes you there.`}
                 </p>
               )}
-              {assistant.error && !usedUp && (
+              {/* At the limit a refused message only repeats the notice below, but a chat that
+                  failed to load still needs its error and Try again. */}
+              {assistant.error && (!usedUp || assistant.retry) && (
                 <div
                   role="alert"
                   className="flex items-center gap-2.5 rounded-(--r-s) bg-brand-soft px-3 py-2 text-[13.5px] leading-snug text-ink"
@@ -759,7 +816,7 @@ export function AssistantDrawer() {
                 <>
                   <AiComposer
                     onSend={ask}
-                    disabled={assistant.isPending}
+                    disabled={assistant.isPending || assistant.isLoading}
                     placeholder="Ask Noto"
                     maxLength={ASSISTANT_LIMITS.messageMax}
                     value={draft}

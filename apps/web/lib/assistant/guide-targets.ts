@@ -52,16 +52,24 @@ const HREFS: Partial<Record<GuideTarget, string>> = {
   profile: '/profile',
 }
 
+/** Where a control's "Open" button goes, or null when it is used where it is (the search box). */
+function hrefFor(target: GuideTarget): string | null {
+  switch (target) {
+    // Where the page's own Courses link goes (the student's department), or the department list.
+    case 'courses':
+      return findGuideElement('courses')?.getAttribute('href') ?? '/departments'
+    // Used where it is; on a page without the box, the feed has it.
+    case 'search_posts':
+      return findGuideElement('search_posts') ? null : '/feed'
+    default:
+      return HREFS[target] ?? null
+  }
+}
+
 /** A control's name and, when it is a link, where it goes. Null for an unknown target. */
 export function guideControl(target: string) {
   if (!isTarget(target)) return null
-  // Courses goes where the page's own Courses link goes (the student's department), or to the
-  // department list when the page has none.
-  const href =
-    target === 'courses'
-      ? (findGuideElement('courses')?.getAttribute('href') ?? '/departments')
-      : (HREFS[target] ?? null)
-  return { target, label: GUIDE_LABELS[target], href }
+  return { target, label: GUIDE_LABELS[target], href: hrefFor(target) }
 }
 
 export const GUIDE_TARGETS = Object.keys(SELECTORS) as GuideTarget[]
@@ -76,17 +84,12 @@ export function findGuideElement(target: string): HTMLElement | null {
   const matches = Array.from(document.querySelectorAll<HTMLElement>(SELECTORS[target])).filter(
     (el) => !el.closest('[data-noto]'),
   )
-  // A hidden control (the desktop sidebar on a phone) can't be pointed at. Browsers answer
-  // checkVisibility; where it is missing, size tells, and a page with no layout at all (tests)
-  // takes the first match.
+  // A hidden control (the desktop sidebar on a phone) can't be pointed at. checkVisibility says;
+  // where a browser lacks it (Safari before 17.4), a box with no size is hidden.
   const shown = (el: HTMLElement) => {
     if (typeof el.checkVisibility === 'function') return el.checkVisibility()
     const rect = el.getBoundingClientRect()
     return rect.width > 0 && rect.height > 0
   }
-  const visible = matches.filter(shown)
-  if (visible.length > 0) return visible[0]
-  return matches.some((el) => typeof el.checkVisibility === 'function')
-    ? null
-    : (matches[0] ?? null)
+  return matches.find(shown) ?? null
 }

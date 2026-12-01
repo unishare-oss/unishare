@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { AssistantDrawer } from './assistant-drawer'
 
 const mocks = vi.hoisted(() => ({
@@ -504,6 +504,46 @@ describe('AssistantDrawer', () => {
     expect(screen.getByText(/used today.s messages\. noto is back tomorrow/i)).toBeTruthy()
   })
 
+  it('turns the starter questions off at 0 messages left', () => {
+    mocks.assistant = assistant({ remainingToday: 0 })
+    render(<AssistantDrawer />)
+    open()
+
+    expect(
+      (screen.getByRole('button', { name: 'What exams do I have soon?' }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true)
+  })
+
+  it('still shows a chat that failed to load, with Try again, at 0 messages left', () => {
+    const retry = vi.fn()
+    mocks.assistant = assistant({
+      remainingToday: 0,
+      conversationId: 'c9',
+      error: 'Couldn’t load this chat.',
+      retry,
+    })
+    render(<AssistantDrawer />)
+    open()
+
+    const alert = screen.getByRole('alert')
+    expect(alert.textContent).toContain('Couldn’t load this chat.')
+    fireEvent.click(within(alert).getByRole('button', { name: 'Try again' }))
+    expect(retry).toHaveBeenCalled()
+  })
+
+  it('lets nothing be sent while a saved chat is still loading', () => {
+    mocks.assistant = assistant({ isLoading: true })
+    render(<AssistantDrawer />)
+    open()
+
+    expect((within(drawer()).getByRole('textbox') as HTMLTextAreaElement).disabled).toBe(true)
+    expect(
+      (screen.getByRole('button', { name: 'What exams do I have soon?' }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true)
+  })
+
   it('shows how many messages are left today and that Google may use prompts', () => {
     render(<AssistantDrawer />)
     open()
@@ -619,6 +659,74 @@ describe('AssistantDrawer', () => {
     fireEvent.click(screen.getByRole('button', { name: 'New chat' }))
 
     expect(mocks.assistant.newChat).toHaveBeenCalled()
+  })
+
+  describe('on a phone', () => {
+    const real = window.matchMedia
+    beforeEach(() => {
+      window.matchMedia = ((q: string) => ({
+        matches: q.includes('max-width'),
+        media: q,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      })) as never
+    })
+    afterEach(() => {
+      window.matchMedia = real
+      document.body.querySelectorAll('[data-test-target]').forEach((el) => el.remove())
+    })
+
+    // Full screen, the drawer is a modal: Tab and screen readers stay inside it.
+    it('keeps focus inside while it covers the screen, and frees the page when closed', () => {
+      const pageButton = document.createElement('button')
+      pageButton.textContent = 'Page'
+      pageButton.dataset.testTarget = ''
+      document.body.append(pageButton)
+      render(<AssistantDrawer />)
+      open()
+
+      expect(screen.getByRole('dialog', { name: 'Noto' }).getAttribute('aria-modal')).toBe('true')
+      expect(pageButton.closest('[inert]')).not.toBeNull()
+
+      fireEvent.keyDown(window, { key: 'Escape' })
+      expect(pageButton.closest('[inert]')).toBeNull()
+    })
+
+    it('leaves the page usable while it shares the screen with a control Noto points at', () => {
+      const link = document.createElement('a')
+      link.href = '/calendar'
+      link.dataset.navItem = 'calendar'
+      link.textContent = 'Calendar'
+      link.dataset.testTarget = ''
+      document.body.append(link)
+      mocks.assistant = assistant({ pointTarget: 'calendar' })
+      render(<AssistantDrawer />)
+      open()
+
+      expect(screen.queryByRole('dialog', { name: 'Noto' })).toBeNull()
+      expect(link.closest('[inert]')).toBeNull()
+    })
+
+    it('moves to the other half when the control it points at scrolls into its half', async () => {
+      const link = document.createElement('a')
+      link.href = '/calendar'
+      link.dataset.navItem = 'calendar'
+      link.textContent = 'Calendar'
+      link.dataset.testTarget = ''
+      document.body.append(link)
+      let rect = new DOMRect(0, 40, 200, 40)
+      link.getBoundingClientRect = () => rect
+      mocks.assistant = assistant({ pointTarget: 'calendar' })
+      render(<AssistantDrawer />)
+      open()
+      const panel = () => screen.getByRole('complementary', { name: 'Noto' })
+      expect(panel().className).toContain('max-md:top-1/2')
+
+      rect = new DOMRect(0, window.innerHeight - 80, 200, 40)
+      fireEvent.scroll(window)
+
+      await waitFor(() => expect(panel().className).toContain('max-md:bottom-1/2'))
+    })
   })
 
   describe('pointing', () => {
