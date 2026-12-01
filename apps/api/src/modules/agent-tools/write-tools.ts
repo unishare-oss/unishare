@@ -65,8 +65,22 @@ export function writeTools(deps: WriteToolDeps): AgentTool[] {
         type: z.enum(Object.values(ReactionType) as [ReactionType, ...ReactionType[]]),
       }),
       label: () => 'Preparing a reaction…',
-      describe: (ctx, input: { postId: string; type: ReactionType }) =>
-        aboutPost(ctx, input.postId, (title) => `React ${input.type} to ${title}`),
+      // A toggle: the card says what Do it will do with the student's current reaction.
+      describe: async (ctx, input: { postId: string; type: ReactionType }) => {
+        const post = (await deps.posts.findOne(input.postId, ctx.scope, viewer(ctx))) as {
+          title?: string | null
+          userReaction?: string | null
+        }
+        const title = post.title || 'this post'
+        const current = post.userReaction
+        const summary =
+          current === input.type
+            ? `Remove your ${input.type} from ${title}`
+            : current
+              ? `Change your reaction on ${title} from ${current} to ${input.type}`
+              : `React ${input.type} to ${title}`
+        return { summary, targetType: 'post', targetId: input.postId }
+      },
       run: (ctx, input: { postId: string; type: ReactionType }) =>
         deps.posts.toggleReaction(
           input.postId,

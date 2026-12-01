@@ -71,6 +71,21 @@ describe('write tools', () => {
       expect(deps.posts.findOne).toHaveBeenCalledWith('p1', SCOPE, { id: 'u1', role: 'STUDENT' })
     })
 
+    // Reacting toggles: the same reaction again removes it, so the card says what Do it will do.
+    it.each([
+      ['HELPFUL', 'Remove your HELPFUL from Week 1: Variables'],
+      ['LIKE', 'Change your reaction on Week 1: Variables from HELPFUL to LIKE'],
+    ])(
+      'react_to_post says what %s does when the student already reacted',
+      async (type, summary) => {
+        deps.posts.findOne.mockResolvedValue({ ...POST, userReaction: 'HELPFUL' })
+
+        const described = await tools.react_to_post.describe!(CTX, { postId: 'p1', type })
+
+        expect(described.summary).toBe(summary)
+      },
+    )
+
     it('create_request finds the course by code in the student’s department', async () => {
       const described = await tools.create_request.describe!(CTX, {
         courseCode: 'csc209',
