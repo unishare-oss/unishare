@@ -10,6 +10,7 @@ import type { CoursesService } from '@/modules/courses/courses.service'
 import type { ExamsService } from '@/modules/exams/exams.service'
 import type { CommentsService } from '@/modules/posts/comments/comments.service'
 import type { PostRequestsService } from '@/modules/post-requests/post-requests.service'
+import type { MyCoursesService } from '@/modules/my-courses/my-courses.service'
 import { createBoardSchema, boardSlugSchema } from '@/modules/mcp/dto/board.dto'
 import { drawBoardSchema } from '@/modules/mcp/dto/draw-board.dto'
 import { requestUploadUrlSchema } from '@/modules/mcp/dto/request-upload-url.dto'
@@ -94,6 +95,7 @@ describe('AgentToolsService', () => {
       { findInRange: jest.fn() } as unknown as ExamsService,
       { create: jest.fn() } as unknown as CommentsService,
       { create: jest.fn() } as unknown as PostRequestsService,
+      { getForStudent: jest.fn() } as unknown as MyCoursesService,
     )
   })
 

@@ -25,7 +25,7 @@ describe('read tools', () => {
   let deps: {
     posts: Record<string, jest.Mock>
     postsRepository: Record<string, jest.Mock>
-    courses: Record<string, jest.Mock>
+    myCourses: Record<string, jest.Mock>
     exams: Record<string, jest.Mock>
   }
   let tools: Record<string, AgentTool>
@@ -34,7 +34,7 @@ describe('read tools', () => {
     deps = {
       posts: { searchPosts: jest.fn(), findOne: jest.fn(), chatWithPost: jest.fn() },
       postsRepository: { findSaved: jest.fn() },
-      courses: { findAll: jest.fn() },
+      myCourses: { getForStudent: jest.fn() },
       exams: { findInRange: jest.fn() },
     }
     tools = Object.fromEntries(readTools(deps as never).map((t) => [t.name, t]))
@@ -130,21 +130,30 @@ describe('read tools', () => {
     expect(deps.posts.chatWithPost).not.toHaveBeenCalled()
   })
 
-  it('list_my_courses lists the department’s courses for the student’s year', async () => {
-    deps.courses.findAll.mockResolvedValue({
-      items: [
-        { code: 'CSC102', name: 'Intro', yearLevel: 1 },
-        { code: 'CSC209', name: 'Data Structures', yearLevel: 2 },
+  // The same list as the My Courses panel: the year's courses minus those the student removed,
+  // plus those they added. list_my_exams already uses it, so the two answers agree.
+  it('list_my_courses lists the student’s own courses, the same as My Courses', async () => {
+    deps.myCourses.getForStudent.mockResolvedValue({
+      academicYear: 2026,
+      automatic: [],
+      removed: [],
+      added: [],
+      final: [
+        { id: 'c1', code: 'CSC102', name: 'Intro' },
+        { id: 'c9', code: 'CSC261', name: 'Statistics', yearLevel: 1 },
       ],
+      confirmed: true,
     })
-    const now = new Date('2026-11-11T12:00:00Z')
-    jest.useFakeTimers().setSystemTime(now)
 
     const result = await tools.list_my_courses.run(CTX, {})
 
-    jest.useRealTimers()
-    expect(deps.courses.findAll).toHaveBeenCalledWith({ page: 1, limit: 100 }, SCOPE, 'd1')
-    expect(result).toEqual({ courses: [{ code: 'CSC102', name: 'Intro' }] })
+    expect(deps.myCourses.getForStudent).toHaveBeenCalledWith(CTX.user.id)
+    expect(result).toEqual({
+      courses: [
+        { code: 'CSC102', name: 'Intro' },
+        { code: 'CSC261', name: 'Statistics' },
+      ],
+    })
   })
 
   it('list_my_courses explains when the student has no department', async () => {
@@ -153,7 +162,7 @@ describe('read tools', () => {
       {},
     )
     expect(result).toEqual({ courses: [], note: 'The student has not chosen a department yet' })
-    expect(deps.courses.findAll).not.toHaveBeenCalled()
+    expect(deps.myCourses.getForStudent).not.toHaveBeenCalled()
   })
 
   it('list_my_exams lists the next 30 days of exams for the student’s own courses by default', async () => {

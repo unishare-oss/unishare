@@ -1,5 +1,4 @@
 import { ForbiddenException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common'
-import { ConfigService } from '@nestjs/config'
 import { FeaturesService } from '@/config/features.service'
 import { z } from 'zod'
 import { McpToolsService } from '@/modules/mcp/mcp-tools.service'
@@ -7,6 +6,7 @@ import { PostsService } from '@/modules/posts/posts.service'
 import { PostsRepository } from '@/modules/posts/posts.repository'
 import { CoursesService } from '@/modules/courses/courses.service'
 import { ExamsService } from '@/modules/exams/exams.service'
+import { MyCoursesService } from '@/modules/my-courses/my-courses.service'
 import { CommentsService } from '@/modules/posts/comments/comments.service'
 import { PostRequestsService } from '@/modules/post-requests/post-requests.service'
 import type { AgentTool, SourcePost, ToolContext, WriteDescription } from './agent-tool.types'
@@ -57,18 +57,16 @@ export class AgentToolsService {
     exams: ExamsService,
     comments: CommentsService,
     postRequests: PostRequestsService,
-    @Optional() config?: ConfigService,
+    myCourses: MyCoursesService,
     @Optional() features?: FeaturesService,
   ) {
-    const academicStartMonth = Number(config?.get<string>('ACADEMIC_START_MONTH') ?? 8)
     this.tools = [
       ...mcpTools(mcpToolsService),
       ...readTools({
         posts,
         postsRepository,
-        courses,
+        myCourses,
         exams,
-        academicStartMonth,
         aiChatEnabled: () => features?.isEnabled('aiChat') ?? true,
       }),
       ...writeTools({ posts, comments, postRequests, courses }),

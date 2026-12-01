@@ -2,9 +2,8 @@ import { ServiceUnavailableException } from '@nestjs/common'
 import { z } from 'zod'
 import type { PostsService } from '@/modules/posts/posts.service'
 import type { PostsRepository } from '@/modules/posts/posts.repository'
-import type { CoursesService } from '@/modules/courses/courses.service'
+import type { MyCoursesService } from '@/modules/my-courses/my-courses.service'
 import type { ExamsService } from '@/modules/exams/exams.service'
-import { computeYearLevel } from '@/common/utils/academic-year'
 import type { AgentTool, SourcePost, ToolContext } from './agent-tool.types'
 
 const SEARCH_LIMIT = 8
@@ -16,9 +15,8 @@ const DAY = 86_400_000
 export interface ReadToolDeps {
   posts: Pick<PostsService, 'searchPosts' | 'findOne' | 'chatWithPost'>
   postsRepository: Pick<PostsRepository, 'findSaved'>
-  courses: Pick<CoursesService, 'findAll'>
+  myCourses: Pick<MyCoursesService, 'getForStudent'>
   exams: Pick<ExamsService, 'findInRange'>
-  academicStartMonth?: number
   /** FEATURE_AI_CHAT: explain_post uses the post AI chat, so it follows the same switch. */
   aiChatEnabled?: () => boolean
 }
@@ -139,27 +137,16 @@ export function readTools(deps: ReadToolDeps): AgentTool[] {
     {
       ...assistant,
       name: 'list_my_courses',
-      description: "List the courses of the student's department for their current year.",
+      description: 'List the courses the student is taking this year, as on their My Courses list.',
       input: z.object({}),
       label: () => 'Checking your courses…',
+      // The My Courses list: the year's courses minus those the student removed, plus those they
+      // added. list_my_exams goes by the same list.
       run: async (ctx) => {
-        const { departmentId, enrollmentYear } = ctx.user
-        if (!departmentId)
+        if (!ctx.user.departmentId)
           return { courses: [], note: 'The student has not chosen a department yet' }
-        const page = (await deps.courses.findAll(
-          { page: 1, limit: 100 },
-          ctx.scope,
-          departmentId,
-        )) as {
-          items: { code: string; name: string; yearLevel?: number | null }[]
-        }
-        const year = enrollmentYear
-          ? computeYearLevel(enrollmentYear, new Date(), deps.academicStartMonth ?? 8)
-          : null
-        const courses = page.items
-          .filter((c) => year == null || c.yearLevel == null || c.yearLevel === year)
-          .map((c) => ({ code: c.code, name: c.name }))
-        return { courses }
+        const { final } = await deps.myCourses.getForStudent(ctx.user.id)
+        return { courses: final.map((c) => ({ code: c.code, name: c.name })) }
       },
     },
     {
