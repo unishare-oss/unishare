@@ -60,6 +60,26 @@ describe('ActionCard', () => {
     expect(onCancel).toHaveBeenCalled()
   })
 
+  it('shows the reaction’s own icon on a reaction button, and the button keeps its words', () => {
+    setup({
+      id: 'a5',
+      summary: 'React Love to Week 1',
+      confirmLabel: 'React Love',
+      confirmIcon: 'reaction:LOVE',
+      editable: [],
+    })
+
+    const button = screen.getByRole('button', { name: 'React Love' })
+    expect(button.querySelector('svg')?.getAttribute('class')).toContain('lucide-heart')
+    // The icon is decoration: the accessible name is still just the words.
+    expect(button.textContent).toBe('React Love')
+  })
+
+  it('has no icon on a card that does not name one', () => {
+    setup(comment)
+    expect(screen.getByRole('button', { name: 'Post comment' }).querySelector('svg')).toBeNull()
+  })
+
   it('falls back to Do it for a card with no button words', () => {
     setup({ id: 'a0', summary: 'Save Week 1', confirmLabel: '', editable: [] })
     expect(screen.getByRole('button', { name: 'Do it' })).toBeTruthy()

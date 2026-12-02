@@ -130,6 +130,66 @@ describe('useAssistant', () => {
     expect(result.current.isPending).toBe(false)
   })
 
+  describe('the icon on a confirm button', () => {
+    it('comes through with a card Noto proposes', async () => {
+      mocks.events = [
+        {
+          type: 'action',
+          id: 'a1',
+          summary: 'React Love to Week 1',
+          confirmLabel: 'React Love',
+          confirmIcon: 'reaction:LOVE',
+          editable: [],
+        },
+        { type: 'done', messageId: 'm1' },
+      ]
+      const { result } = setup()
+
+      await act(() => result.current.send('React love', null))
+
+      expect(result.current.pendingActions[0]).toMatchObject({
+        confirmLabel: 'React Love',
+        confirmIcon: 'reaction:LOVE',
+      })
+    })
+
+    it('comes back with a waiting card when the chat is reopened', async () => {
+      mocks.getMessages.mockResolvedValue({ data: [] })
+      mocks.listActions.mockResolvedValue({
+        data: [
+          {
+            id: 'a1',
+            tool: 'react_to_post',
+            summary: 'React Love to Week 1',
+            confirmLabel: 'React Love',
+            confirmIcon: 'reaction:LOVE',
+            editable: [],
+            status: 'PENDING',
+            createdAt: '2026-11-30T10:00:03Z',
+          },
+          {
+            id: 'a2',
+            tool: 'save_post',
+            summary: 'Save Week 1',
+            confirmLabel: 'Save post',
+            confirmIcon: null,
+            editable: [],
+            status: 'PENDING',
+            createdAt: '2026-11-30T10:00:04Z',
+          },
+        ],
+      })
+      const { result } = setup()
+
+      await act(() => result.current.openConversation('c9'))
+
+      const [love, save] = result.current.pendingActions
+      expect(love).toMatchObject({ confirmIcon: 'reaction:LOVE' })
+      // No icon is no key at all, so a card without one is the same as before icons existed.
+      expect(save).not.toHaveProperty('confirmIcon')
+    })
+  })
+
   it('waits for the student before an action runs, then confirms it', async () => {
     mocks.events = [
       { type: 'action', id: 'a1', summary: 'Save Week 1 to your saved posts' },

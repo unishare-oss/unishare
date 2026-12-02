@@ -44,6 +44,8 @@ export interface PendingAction {
   summary: string
   /** What the confirm button says: "Post comment". */
   confirmLabel: string
+  /** An icon for the button by name ("reaction:LOVE"); the page picks the picture. */
+  confirmIcon?: string
   /** Words the student may change on the card before confirming. */
   editable: EditableField[]
   /** The reply that proposed it, so its card shows under that reply. */
@@ -222,6 +224,7 @@ export function useAssistant({ active }: { active: boolean }) {
               id: a.id,
               summary: a.summary,
               confirmLabel: a.confirmLabel || DEFAULT_CONFIRM_LABEL,
+              ...(a.confirmIcon && { confirmIcon: a.confirmIcon }),
               editable: a.editable ?? [],
               turnKey: a.turnKey,
             })),
@@ -366,6 +369,7 @@ export function useAssistant({ active }: { active: boolean }) {
                 id: event.id,
                 summary: event.summary,
                 confirmLabel: event.confirmLabel || DEFAULT_CONFIRM_LABEL,
+                ...(event.confirmIcon && { confirmIcon: event.confirmIcon }),
                 editable: event.editable ?? [],
                 turnKey: replyKey,
               },
@@ -461,6 +465,7 @@ export function useAssistant({ active }: { active: boolean }) {
                       id,
                       summary: lookup.saved.summary,
                       confirmLabel: lookup.saved.confirmLabel || DEFAULT_CONFIRM_LABEL,
+                      ...(lookup.saved.confirmIcon && { confirmIcon: lookup.saved.confirmIcon }),
                       editable: lookup.saved.editable ?? [],
                     }
                   : card
@@ -468,6 +473,7 @@ export function useAssistant({ active }: { active: boolean }) {
                         id,
                         summary: card.summary,
                         confirmLabel: card.confirmLabel,
+                        confirmIcon: card.confirmIcon,
                         editable: card.editable,
                       }
                     : null,
