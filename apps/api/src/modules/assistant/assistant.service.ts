@@ -29,6 +29,13 @@ const DEFAULT_TITLE = 'New chat'
 const TITLE_LENGTH = 60
 /** Tries at saving a done action's result before it is left RUNNING (unknown). */
 const RESULT_SAVE_TRIES = 3
+/**
+ * How long one function may take before Noto answers without it. The slow ones call the Gemini
+ * proxy, which stalls at random for a minute or more, and a reply should not hang on that.
+ */
+export const TOOL_TIMEOUT_MS = 45_000
+const TOOL_TIMED_OUT =
+  'That took too long and was stopped. Tell the student it timed out and to try again in a moment.'
 
 export interface AssistantUser {
   id: string
@@ -194,18 +201,52 @@ export class AssistantService {
     return {
       declarations: this.tools.geminiDeclarations(),
       run: (name, args) =>
-        this.tools.isWrite(name)
-          ? this.proposeAction(ctx, conversationId, user.id, name, args).catch(
-              (err: unknown): ToolOutcome => {
-                // Like a read that fails: Gemini hears it didn't work, and the reply goes on.
-                this.logger.warn(`Assistant proposal ${name} failed: ${String(err)}`)
-                return { result: { error: 'That did not work. Try again later.' }, sources: [] }
-              },
-            )
-          : this.tools
-              .runForAssistant(ctx, name, args)
-              .then((outcome) => this.saveSurface(conversationId, name, outcome)),
+        this.withDeadline(name, (isLate) =>
+          this.tools.isWrite(name)
+            ? this.proposeAction(ctx, conversationId, user.id, name, args).catch(
+                (err: unknown): ToolOutcome => {
+                  // Like a read that fails: Gemini hears it didn't work, and the reply goes on.
+                  this.logger.warn(`Assistant proposal ${name} failed: ${String(err)}`)
+                  return { result: { error: 'That did not work. Try again later.' }, sources: [] }
+                },
+              )
+            : this.tools
+                .runForAssistant(ctx, name, args)
+                // A surface that arrives after the deadline was never shown, so it is not kept.
+                .then((outcome) =>
+                  isLate() ? outcome : this.saveSurface(conversationId, name, outcome),
+                ),
+        ),
       label: (name, args) => this.tools.labelFor(name, args),
+    }
+  }
+
+  /**
+   * Runs a function with a time limit, and logs how long it took. Past the limit Gemini is told it
+   * timed out and the reply goes on; the work is not cancelled, but `isLate` tells it nobody is
+   * waiting any more.
+   */
+  private async withDeadline(
+    name: string,
+    work: (isLate: () => boolean) => Promise<ToolOutcome>,
+  ): Promise<ToolOutcome> {
+    const started = Date.now()
+    let late = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const deadline = new Promise<ToolOutcome>((resolve) => {
+      timer = setTimeout(() => {
+        late = true
+        resolve({ result: { error: TOOL_TIMED_OUT }, sources: [] })
+      }, TOOL_TIMEOUT_MS)
+    })
+    try {
+      const outcome = await Promise.race([work(() => late), deadline])
+      const took = Date.now() - started
+      if (late) this.logger.warn(`Assistant tool ${name} stopped waiting after ${took} ms`)
+      else this.logger.log(`Assistant tool ${name} took ${took} ms`)
+      return outcome
+    } finally {
+      clearTimeout(timer)
     }
   }
 

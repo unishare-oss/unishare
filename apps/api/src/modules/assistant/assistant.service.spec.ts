@@ -9,7 +9,12 @@ import {
   NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common'
-import { AssistantService, DAILY_MESSAGE_LIMIT, type AssistantUser } from './assistant.service'
+import {
+  AssistantService,
+  DAILY_MESSAGE_LIMIT,
+  TOOL_TIMEOUT_MS,
+  type AssistantUser,
+} from './assistant.service'
 import { AssistantRepository } from './assistant.repository'
 import { GeminiAgentService } from './gemini-agent.service'
 import { AgentToolsService } from '@/modules/agent-tools/agent-tools.service'
@@ -804,6 +809,74 @@ describe('AssistantService', () => {
       // The surface belongs to this question, so the question is not taken back.
       expect(repo.withdrawQuestion).not.toHaveBeenCalled()
       expect(repo.deleteMessage).not.toHaveBeenCalled()
+    })
+
+    describe('a function that takes too long', () => {
+      beforeEach(() => {
+        jest.useFakeTimers()
+        jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined)
+        jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined)
+      })
+      afterEach(() => {
+        jest.useRealTimers()
+        jest.restoreAllMocks()
+      })
+
+      const startMessage = async () => {
+        const stream = service.sendMessage('c1', STUDENT, 'quiz me')
+        // The first pull runs the checks and starts the reply; the toolset is then in hand.
+        await stream.next()
+        return agent.stream.mock.calls[0][3]
+      }
+
+      it('tells Gemini it timed out instead of waiting for it', async () => {
+        tools.runForAssistant.mockReturnValue(new Promise(() => undefined))
+        const toolset = await startMessage()
+
+        const pending = toolset.run('practice_quiz', { postId: 'p1' })
+        await jest.advanceTimersByTimeAsync(TOOL_TIMEOUT_MS)
+
+        await expect(pending).resolves.toEqual({
+          result: { error: expect.stringMatching(/took too long/) },
+          sources: [],
+        })
+      })
+
+      it('does not keep a surface that finishes after the deadline, since nobody saw it', async () => {
+        let finish: (outcome: unknown) => void = () => undefined
+        tools.runForAssistant.mockReturnValue(new Promise((resolve) => (finish = resolve)))
+        const toolset = await startMessage()
+
+        const pending = toolset.run('practice_quiz', { postId: 'p1' })
+        await jest.advanceTimersByTimeAsync(TOOL_TIMEOUT_MS)
+        await pending
+        finish({ result: { shown: 'practice quiz' }, sources: [], surface: SURFACE })
+        await jest.advanceTimersByTimeAsync(0)
+
+        expect(repo.createSurface).not.toHaveBeenCalled()
+      })
+
+      it('leaves a function that answers in time alone, and says how long it took', async () => {
+        const log = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined)
+        tools.runForAssistant.mockResolvedValue({
+          result: { shown: 'practice quiz' },
+          sources: [],
+          surface: SURFACE,
+        })
+        const toolset = await startMessage()
+
+        const outcome = await toolset.run('practice_quiz', { postId: 'p1' })
+
+        expect(outcome.surface).toEqual({ ...SURFACE, id: 's1' })
+        expect(log).toHaveBeenCalledWith(expect.stringMatching(/tool practice_quiz took \d+ ms/))
+      })
+
+      it('does not wait out the full deadline for one that fails', async () => {
+        tools.runForAssistant.mockRejectedValue(new Error('boom'))
+        const toolset = await startMessage()
+
+        await expect(toolset.run('practice_quiz', { postId: 'p1' })).rejects.toThrow('boom')
+      })
     })
 
     it('lists the chat surfaces of a chat the student owns', async () => {
