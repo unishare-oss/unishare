@@ -1,4 +1,8 @@
-import { BadRequestException, ServiceUnavailableException } from '@nestjs/common'
+import {
+  BadGatewayException,
+  BadRequestException,
+  ServiceUnavailableException,
+} from '@nestjs/common'
 import { z } from 'zod'
 import type { PostsService } from '@/modules/posts/posts.service'
 import type { PracticeQuiz } from '@/modules/ai-summary/practice-quiz-surface'
@@ -77,6 +81,9 @@ export function surfaceTools(deps: SurfaceToolDeps): AgentTool[] {
           }
           if (err instanceof ServiceUnavailableException) {
             return { error: 'Practice questions are unavailable right now' }
+          }
+          if (err instanceof BadGatewayException) {
+            return { error: 'Practice questions could not be written just now. Try again.' }
           }
           throw err
         }

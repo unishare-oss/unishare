@@ -1,4 +1,4 @@
-import { BadRequestException, NotFoundException } from '@nestjs/common'
+import { BadGatewayException, BadRequestException, NotFoundException } from '@nestjs/common'
 import { z } from 'zod'
 import { RequireScope } from '@/common/decorators/require-scope.decorator'
 import { AgentToolsService } from './agent-tools.service'
@@ -239,6 +239,15 @@ describe('AgentToolsService', () => {
 
         expect(outcome.surface).toBeUndefined()
         expect(outcome.result).toEqual({ error: expect.stringMatching(/no AI summary/) })
+      })
+
+      it('practice_quiz says so, and draws nothing, when the questions could not be written', async () => {
+        posts.practiceQuiz.mockRejectedValue(new BadGatewayException('Could not generate'))
+
+        const outcome = await service.runForAssistant(CTX, 'practice_quiz', { postId: 'p1' })
+
+        expect(outcome.surface).toBeUndefined()
+        expect(outcome.result).toEqual({ error: expect.stringMatching(/could not be written/) })
       })
 
       it('practice_quiz follows FEATURE_AI_CHAT', async () => {
