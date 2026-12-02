@@ -1065,6 +1065,25 @@ describe('AssistantService', () => {
           )
         })
 
+        it('refuses to run an edit that now resolves to a different target, and claims nothing', async () => {
+          // e.g. a course code that was reassigned while the card waited
+          tools.proposeWrite.mockResolvedValue({
+            ok: true,
+            tool: 'comment_on_post',
+            args: { ...EDITED_ARGS, postId: 'p-other' },
+            summary: 'Comment on another post',
+            confirmLabel: 'Post comment',
+            targetType: 'post',
+            targetId: 'p-other',
+          })
+
+          await expect(
+            service.confirmAction('a1', STUDENT, { body: 'Thanks a lot!' }),
+          ).rejects.toThrow(ConflictException)
+          expect(repo.claimAction).not.toHaveBeenCalled()
+          expect(tools.runConfirmed).not.toHaveBeenCalled()
+        })
+
         it('answers 400 and claims nothing when the edited words do not pass', async () => {
           tools.proposeWrite.mockResolvedValue({ ok: false, error: 'Invalid input: body' })
 

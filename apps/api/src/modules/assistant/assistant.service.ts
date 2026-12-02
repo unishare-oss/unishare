@@ -576,12 +576,18 @@ export class AssistantService {
   /** A waiting action with the student's edits, checked and described, or a 400 saying why not. */
   private async describeEdits(
     ctx: ToolContext,
-    action: { tool: string; args: unknown },
+    action: { tool: string; args: unknown; targetId: string },
     edits: Record<string, unknown>,
   ) {
     const args = this.tools.withEdits(action.tool, action.args, edits)
     const proposal = await this.tools.proposeWrite(ctx, action.tool, args)
     if (!proposal.ok) throw new BadRequestException(proposal.error)
+    // Describing again looks the target up afresh (a course by its code, say), and the action row
+    // and the audit entry name the one that was proposed. If it now resolves elsewhere, running it
+    // would post to a place the student never saw on the card.
+    if (proposal.targetId !== action.targetId) {
+      throw new ConflictException('This changed since Noto prepared it. Ask Noto again.')
+    }
     return { args: proposal.args, summary: proposal.summary }
   }
 
