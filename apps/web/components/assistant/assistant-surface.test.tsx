@@ -108,11 +108,27 @@ describe('AssistantSurface', () => {
     await waitFor(() => expect(onPick).toHaveBeenCalledWith('CSC209'))
   })
 
-  it('sends nothing for a choice that can no longer be answered', async () => {
+  it('turns the buttons off for a choice that can no longer be answered', async () => {
     render(<AssistantSurface surface={choice} />)
-    fireEvent.click(await screen.findByRole('button', { name: 'CSC102' }))
-    // No onPick: nothing to call, and no error either.
+
+    const buttons = await screen.findAllByRole('button')
+    expect(buttons).toHaveLength(2)
+    // Off, not buttons that look pressable and do nothing.
+    for (const button of buttons) expect(button.matches(':disabled')).toBe(true)
     expect(screen.getByText('Which course?')).toBeTruthy()
+  })
+
+  it('keeps the buttons on while a choice can be answered', async () => {
+    render(<AssistantSurface surface={choice} onPick={vi.fn()} />)
+    for (const button of await screen.findAllByRole('button')) {
+      expect(button.matches(':disabled')).toBe(false)
+    }
+  })
+
+  it('does not turn off a flashcard, which needs no one to pick', async () => {
+    render(<AssistantSurface surface={flashcards} />)
+    const reveal = await screen.findByRole('button', { name: 'Show answer' })
+    expect(reveal.matches(':disabled')).toBe(false)
   })
 
   it('opens the course page from its id, and lets the drawer step aside', async () => {

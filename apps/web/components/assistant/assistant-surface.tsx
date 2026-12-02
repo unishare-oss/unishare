@@ -56,9 +56,17 @@ export function AssistantSurface({
     }
   }
 
+  // A choice that can't be answered any more (an older reply, a reply on its way, no messages
+  // left today) stays on screen but its buttons are off, not buttons that do nothing. A disabled
+  // fieldset turns off every control inside it, and reads that way to a screen reader too.
+  const answerable = surface.kind !== 'choice' || Boolean(onPick)
   return (
-    <div data-surface={surface.kind}>
+    <fieldset
+      data-surface={surface.kind}
+      disabled={!answerable}
+      className="m-0 min-w-0 border-0 p-0 disabled:opacity-60"
+    >
       <A2uiSurfaces messages={messages} onAction={handleAction} />
-    </div>
+    </fieldset>
   )
 }
