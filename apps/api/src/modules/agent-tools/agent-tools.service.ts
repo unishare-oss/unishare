@@ -10,6 +10,7 @@ import { MyCoursesService } from '@/modules/my-courses/my-courses.service'
 import { CommentsService } from '@/modules/posts/comments/comments.service'
 import { PostRequestsService } from '@/modules/post-requests/post-requests.service'
 import type { AgentTool, SourcePost, ToolContext, WriteDescription } from './agent-tool.types'
+import type { Surface } from './surfaces/surface.types'
 import { mcpTools } from './mcp-tools'
 import { readTools } from './read-tools'
 import { writeTools } from './write-tools'
@@ -22,6 +23,8 @@ export interface ToolOutcome {
   action?: { id: string; summary: string }
   /** A guide target for the page to point at (US-44). */
   point?: string
+  /** Something to draw under the answer. `id` is set once the Assistant has saved it. */
+  surface?: Surface & { id?: string }
 }
 
 export type WriteProposal =
@@ -139,10 +142,14 @@ export class AgentToolsService {
 
     try {
       const result = await tool.run(ctx, input.data)
-      if (tool.kind === 'ui') {
-        return { result, sources: [], point: (input.data as { target: string }).target }
+      const surface = tool.surface?.(result, input.data)
+      const outcome: ToolOutcome = {
+        result: tool.forModel ? tool.forModel(result, input.data) : result,
+        sources: tool.sources?.(result) ?? [],
+        ...(surface && { surface }),
       }
-      return { result, sources: tool.sources?.(result) ?? [] }
+      if (tool.point) outcome.point = tool.point(input.data)
+      return outcome
     } catch (err) {
       if (isNotVisible(err)) return { result: { error: NOT_VISIBLE }, sources: [] }
       this.logger.warn(`Assistant tool ${name} failed: ${String(err)}`)

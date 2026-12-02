@@ -36,6 +36,7 @@ export function uiTools(): AgentTool[] {
       }),
       label: () => 'Finding it on this page…',
       run: async (_ctx, input: { target: GuideTarget }) => ({ pointed: input.target }),
+      point: (input: { target: GuideTarget }) => input.target,
     },
   ]
 }

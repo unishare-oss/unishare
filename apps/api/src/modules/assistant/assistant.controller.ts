@@ -34,6 +34,7 @@ import { SendAssistantMessageDto } from './dto/send-assistant-message.dto'
 import {
   AssistantActionDecisionEntity,
   AssistantActionEntity,
+  AssistantSurfaceEntity,
   AssistantConversationEntity,
   AssistantMessageEntity,
   AssistantStatusEntity,
@@ -99,6 +100,13 @@ export class AssistantController {
   @ResponseMessage('Messages fetched')
   async getMessages(@Param('id') id: string, @Session() session: UserSession) {
     return this.assistantService.getMessages(id, await this.user(session))
+  }
+
+  @Get('conversations/:id/surfaces')
+  @ApiOkResponse({ type: [AssistantSurfaceEntity] })
+  @ResponseMessage('Surfaces fetched')
+  async listSurfaces(@Param('id') id: string, @Session() session: UserSession) {
+    return this.assistantService.listSurfaces(id, await this.user(session))
   }
 
   @Get('conversations/:id/actions')

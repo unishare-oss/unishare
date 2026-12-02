@@ -246,6 +246,31 @@ export class AssistantRepository {
     })
   }
 
+  createSurface(data: {
+    conversationId: string
+    kind: string
+    messages: unknown[]
+    answers?: unknown
+  }) {
+    return this.prisma.assistantSurface.create({
+      data: {
+        conversationId: data.conversationId,
+        kind: data.kind,
+        messages: data.messages as Prisma.InputJsonValue,
+        ...(data.answers !== undefined && { answers: data.answers as Prisma.InputJsonValue }),
+      },
+      select: { id: true },
+    })
+  }
+
+  listSurfaces(conversationId: string) {
+    return this.prisma.assistantSurface.findMany({
+      where: { conversationId },
+      orderBy: { createdAt: 'asc' },
+      select: { id: true, kind: true, messages: true, answers: true, createdAt: true },
+    })
+  }
+
   listActions(conversationId: string) {
     return this.prisma.assistantAction.findMany({
       where: { conversationId },

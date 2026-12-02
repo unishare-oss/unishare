@@ -199,8 +199,34 @@ export class AssistantService {
                 return { result: { error: 'That did not work. Try again later.' }, sources: [] }
               },
             )
-          : this.tools.runForAssistant(ctx, name, args),
+          : this.tools
+              .runForAssistant(ctx, name, args)
+              .then((outcome) => this.saveSurface(conversationId, name, outcome)),
       label: (name, args) => this.tools.labelFor(name, args),
+    }
+  }
+
+  /**
+   * Saves a surface a tool drew, so it can be drawn again when the chat is reopened, and gives it
+   * its id. If it can't be saved, Gemini hears that nothing was shown rather than describing
+   * something the student can't see.
+   */
+  private async saveSurface(
+    conversationId: string,
+    name: string,
+    outcome: ToolOutcome,
+  ): Promise<ToolOutcome> {
+    if (!outcome.surface) return outcome
+    const { kind, messages, answers } = outcome.surface
+    try {
+      const saved = await this.repo.createSurface({ conversationId, kind, messages, answers })
+      return { ...outcome, surface: { kind, messages, answers, id: saved.id } }
+    } catch (err) {
+      this.logger.warn(`Assistant surface from ${name} not saved: ${String(err)}`)
+      return {
+        result: { error: 'That could not be shown. Answer in words instead.' },
+        sources: outcome.sources,
+      }
     }
   }
 
@@ -319,7 +345,7 @@ export class AssistantService {
     let streamed = false
     // The reply is saved and the send is over.
     let finished = false
-    // A card was shown, so the question stays: the card belongs to it.
+    // A card or a surface was shown, so the question stays: it belongs to that question.
     let proposed = false
     // A lookup ran: Gemini calls and reads were spent, so the day's message stays used.
     let lookedUp = false
@@ -381,7 +407,7 @@ export class AssistantService {
           continue
         }
         if (event.type === 'text') reply += event.delta
-        if (event.type === 'action') proposed = true
+        if (event.type === 'action' || event.type === 'surface') proposed = true
         if (event.type === 'tool_call') lookedUp = true
         yield event
       }
@@ -446,6 +472,12 @@ export class AssistantService {
     } catch (err) {
       this.logger.error(`Question ${questionId} not taken back: ${String(err)}`)
     }
+  }
+
+  async listSurfaces(conversationId: string, user: AssistantUser) {
+    this.assertStudent(user)
+    await this.ownConversation(conversationId, user)
+    return this.repo.listSurfaces(conversationId)
   }
 
   async listActions(conversationId: string, user: AssistantUser) {

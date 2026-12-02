@@ -68,6 +68,8 @@ describe('AssistantService', () => {
       finishAction: jest.fn(),
       decidedActionsSince: jest.fn().mockResolvedValue([]),
       listActions: jest.fn().mockResolvedValue([]),
+      createSurface: jest.fn().mockResolvedValue({ id: 's1' }),
+      listSurfaces: jest.fn().mockResolvedValue([]),
       addMessage: jest.fn().mockImplementation((_c, role) =>
         Promise.resolve({
           id: role === 'USER' ? 'm-user' : 'm-model',
@@ -108,6 +110,7 @@ describe('AssistantService', () => {
       ['getMessages', (s: AssistantService) => s.getMessages('c1', STUDENT)],
       ['rename', (s: AssistantService) => s.rename('c1', STUDENT, 'Exams')],
       ['remove', (s: AssistantService) => s.remove('c1', STUDENT)],
+      ['listSurfaces', (s: AssistantService) => s.listSurfaces('c1', STUDENT)],
     ])('%s answers 404 for a conversation the student does not own', async (_name, call) => {
       repo.findConversation.mockResolvedValue(null)
 
@@ -737,6 +740,75 @@ describe('AssistantService', () => {
       await iterator.return?.(undefined)
 
       expect(repo.addMessage).toHaveBeenLastCalledWith('c1', 'MODEL', 'one (interrupted)')
+    })
+  })
+
+  describe('surfaces', () => {
+    const SURFACE = {
+      kind: 'practice_quiz' as const,
+      messages: [{ version: '1.0', createSurface: { surfaceId: 'practice-quiz' } }],
+      answers: [{ correct: 1, correctLabel: 'B', explanation: 'Because' }],
+    }
+
+    beforeEach(() => repo.findConversation.mockResolvedValue(CONVERSATION))
+
+    async function toolset() {
+      await collect(service.sendMessage('c1', STUDENT, 'quiz me'))
+      return agent.stream.mock.calls[0][3]
+    }
+
+    it('saves a surface a tool drew and gives it its id, so it can be drawn again', async () => {
+      tools.runForAssistant.mockResolvedValue({
+        result: { shown: 'practice quiz' },
+        sources: [],
+        surface: SURFACE,
+      })
+
+      const outcome = await (await toolset()).run('practice_quiz', { postId: 'p1' })
+
+      expect(repo.createSurface).toHaveBeenCalledWith({ conversationId: 'c1', ...SURFACE })
+      expect(outcome.surface).toEqual({ ...SURFACE, id: 's1' })
+      expect(outcome.result).toEqual({ shown: 'practice quiz' })
+    })
+
+    it('tells Gemini nothing was shown when the surface cannot be saved', async () => {
+      tools.runForAssistant.mockResolvedValue({
+        result: { shown: 'practice quiz' },
+        sources: [],
+        surface: SURFACE,
+      })
+      repo.createSurface.mockRejectedValue(new Error('db down'))
+
+      const outcome = await (await toolset()).run('practice_quiz', { postId: 'p1' })
+
+      expect(outcome.surface).toBeUndefined()
+      expect(outcome.result).toEqual({ error: expect.stringMatching(/could not be shown/) })
+    })
+
+    it('saves nothing for a result with no surface', async () => {
+      await (await toolset()).run('search_posts', { query: 'stack' })
+      expect(repo.createSurface).not.toHaveBeenCalled()
+    })
+
+    it('keeps the question when a reply showed only a surface and then failed', async () => {
+      agent.stream.mockImplementation(async function* () {
+        yield { type: 'surface', id: 's1', ...SURFACE }
+        throw new Error('Gemini dropped')
+      })
+
+      await expect(collect(service.sendMessage('c1', STUDENT, 'quiz me'))).rejects.toThrow()
+
+      // The surface belongs to this question, so the question is not taken back.
+      expect(repo.withdrawQuestion).not.toHaveBeenCalled()
+      expect(repo.deleteMessage).not.toHaveBeenCalled()
+    })
+
+    it('lists the chat surfaces of a chat the student owns', async () => {
+      repo.listSurfaces.mockResolvedValue([{ id: 's1', ...SURFACE, createdAt: QUESTION_AT }])
+      await expect(service.listSurfaces('c1', STUDENT)).resolves.toEqual([
+        { id: 's1', ...SURFACE, createdAt: QUESTION_AT },
+      ])
+      expect(repo.listSurfaces).toHaveBeenCalledWith('c1')
     })
   })
 

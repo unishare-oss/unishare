@@ -1,5 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger'
 import { AssistantActionStatus, AssistantRole } from '@/generated/prisma/enums'
+import { SURFACE_KINDS, type SurfaceKind } from '@/modules/agent-tools/surfaces/surface.types'
 
 export class AssistantConversationEntity {
   @ApiProperty() id!: string
@@ -31,6 +32,25 @@ export class AssistantActionEntity {
   @ApiPropertyOptional({ nullable: true, type: Object }) result?: unknown
   @ApiProperty() createdAt!: Date
   @ApiPropertyOptional({ nullable: true, type: Date }) decidedAt?: Date | null
+}
+
+export class AssistantSurfaceEntity {
+  @ApiProperty() id!: string
+  @ApiProperty({ enum: SURFACE_KINDS, enumName: 'AssistantSurfaceKind' }) kind!: SurfaceKind
+  @ApiProperty({
+    type: 'array',
+    items: { type: 'object', additionalProperties: true },
+    description: 'A2UI v1.0 messages, basic catalog',
+  })
+  messages!: Record<string, unknown>[]
+  @ApiPropertyOptional({
+    nullable: true,
+    type: 'object',
+    additionalProperties: true,
+    description: 'What the student checks or reveals, kept outside the surface',
+  })
+  answers?: unknown
+  @ApiProperty() createdAt!: Date
 }
 
 export class AssistantActionDecisionEntity {
