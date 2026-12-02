@@ -15,7 +15,9 @@ describe('assistantSystemPrompt', () => {
   it('has Noto leave a waiting or answered card to the card, and not make a second one', () => {
     expect(prompt).toMatch(/don.t bring either up again/i)
     expect(prompt).toMatch(/already waiting, don.t try again/i)
-    expect(prompt).toMatch(/edit the words on that card/i)
+    // The way out depends on the card: only one with words can be edited.
+    expect(prompt).toMatch(/edit the words on that card if it has any/i)
+    expect(prompt).toMatch(/press Not now and ask again/i)
   })
 
   it('says to point at controls when asked where something is', () => {

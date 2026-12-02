@@ -282,6 +282,11 @@ export class AssistantRepository {
     })
   }
 
+  /** Removes a surface. A no-op when it is already gone. */
+  deleteSurface(id: string) {
+    return this.prisma.assistantSurface.deleteMany({ where: { id } })
+  }
+
   listSurfaces(conversationId: string) {
     return this.prisma.assistantSurface.findMany({
       where: { conversationId },

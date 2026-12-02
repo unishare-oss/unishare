@@ -29,6 +29,8 @@ const DEFAULT_TITLE = 'New chat'
 const TITLE_LENGTH = 60
 /** Tries at saving a done action's result before it is left RUNNING (unknown). */
 const RESULT_SAVE_TRIES = 3
+const timedOut = (): ToolOutcome => ({ result: { error: TOOL_TIMED_OUT }, sources: [] })
+
 /**
  * How long one function may take before Noto answers without it. The slow ones call the Gemini
  * proxy, which stalls at random for a minute or more, and a reply should not hang on that.
@@ -203,22 +205,44 @@ export class AssistantService {
       run: (name, args) =>
         this.withDeadline(name, (isLate) =>
           this.tools.isWrite(name)
-            ? this.proposeAction(ctx, conversationId, user.id, name, args).catch(
+            ? this.proposeAction(ctx, conversationId, user.id, name, args, isLate).catch(
                 (err: unknown): ToolOutcome => {
                   // Like a read that fails: Gemini hears it didn't work, and the reply goes on.
                   this.logger.warn(`Assistant proposal ${name} failed: ${String(err)}`)
                   return { result: { error: 'That did not work. Try again later.' }, sources: [] }
                 },
               )
-            : this.tools
-                .runForAssistant(ctx, name, args)
-                // A surface that arrives after the deadline was never shown, so it is not kept.
-                .then((outcome) =>
-                  isLate() ? outcome : this.saveSurface(conversationId, name, outcome),
-                ),
+            : this.runRead(ctx, conversationId, name, args, isLate),
         ),
       label: (name, args) => this.tools.labelFor(name, args),
     }
+  }
+
+  /**
+   * A read function, and the surface it drew. Past the deadline Gemini was told it timed out, so
+   * a surface that arrives or is saved after that was never shown and must not be kept: it would
+   * turn up under a later reply.
+   */
+  private async runRead(
+    ctx: ToolContext,
+    conversationId: string,
+    name: string,
+    args: unknown,
+    isLate: () => boolean,
+  ): Promise<ToolOutcome> {
+    const outcome = await this.tools.runForAssistant(ctx, name, args)
+    if (isLate()) return outcome
+    const saved = await this.saveSurface(conversationId, name, outcome)
+    // The save itself can run past the deadline, which a check before it does not cover.
+    const savedId = saved.surface?.id
+    if (savedId && isLate()) {
+      await this.repo
+        .deleteSurface(savedId)
+        .catch((err: unknown) =>
+          this.logger.warn(`Late surface ${savedId} from ${name} not removed: ${String(err)}`),
+        )
+    }
+    return saved
   }
 
   /**
@@ -236,7 +260,7 @@ export class AssistantService {
     const deadline = new Promise<ToolOutcome>((resolve) => {
       timer = setTimeout(() => {
         late = true
-        resolve({ result: { error: TOOL_TIMED_OUT }, sources: [] })
+        resolve(timedOut())
       }, TOOL_TIMEOUT_MS)
     })
     try {
@@ -280,9 +304,12 @@ export class AssistantService {
     ownerId: string,
     name: string,
     args: unknown,
+    isLate: () => boolean = () => false,
   ): Promise<ToolOutcome> {
     const proposal = await this.tools.proposeWrite(ctx, name, args)
     if (!proposal.ok) return { result: { error: proposal.error }, sources: [] }
+    // Gemini was already told this timed out, and the page was never sent the card.
+    if (isLate()) return timedOut()
 
     // One card at a time for the same thing. A student who changes their mind about a comment
     // would otherwise get a second card beside the first, and confirming both would post twice.
@@ -293,6 +320,8 @@ export class AssistantService {
       proposal.targetId,
     )
     if (waiting) {
+      // Only a card with words on it can be edited; a reaction or a save can only be answered.
+      const canEdit = this.tools.editableFor(proposal.tool, proposal.args).length > 0
       return {
         result: {
           status: 'already_waiting',
@@ -300,7 +329,9 @@ export class AssistantService {
           summary: waiting.summary,
           note:
             'The student already has a card waiting for this, so nothing new was made. ' +
-            'Tell them they can edit the words on that card, or press Not now on it and ask again.',
+            (canEdit
+              ? 'Tell them they can edit the words on that card, or press Not now on it and ask again.'
+              : 'Tell them to answer that card, or press Not now on it and ask again.'),
         },
         sources: [],
       }
@@ -316,6 +347,16 @@ export class AssistantService {
       targetType: proposal.targetType,
       targetId: proposal.targetId,
     })
+    // The deadline passed while the card was being saved: nobody saw it, and a waiting card nobody
+    // saw would block the next proposal. Cancel it so it never shows.
+    if (isLate()) {
+      await this.repo
+        .claimAction(action.id, 'CANCELLED')
+        .catch((err: unknown) =>
+          this.logger.warn(`Late card ${action.id} not cancelled: ${String(err)}`),
+        )
+      return timedOut()
+    }
     return {
       result: {
         status: 'pending_confirmation',

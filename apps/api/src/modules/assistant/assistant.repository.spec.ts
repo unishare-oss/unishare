@@ -58,6 +58,17 @@ describe('AssistantRepository.findPendingAction', () => {
   })
 })
 
+describe('AssistantRepository.deleteSurface', () => {
+  it('removes the surface, and is no error when it is already gone', async () => {
+    const deleteMany = jest.fn().mockResolvedValue({ count: 0 })
+    const repository = new AssistantRepository({ assistantSurface: { deleteMany } } as any)
+
+    await expect(repository.deleteSurface('s1')).resolves.toEqual({ count: 0 })
+
+    expect(deleteMany).toHaveBeenCalledWith({ where: { id: 's1' } })
+  })
+})
+
 describe('AssistantRepository.unfinishedActions', () => {
   // Gemini hears about these on every turn: a card still waiting, or one confirmed whose outcome
   // is unknown. Without them it guesses, and once said a waiting comment had been posted.

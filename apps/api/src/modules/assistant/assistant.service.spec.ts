@@ -76,6 +76,7 @@ describe('AssistantService', () => {
       decidedActionsSince: jest.fn().mockResolvedValue([]),
       listActions: jest.fn().mockResolvedValue([]),
       createSurface: jest.fn().mockResolvedValue({ id: 's1' }),
+      deleteSurface: jest.fn().mockResolvedValue({ count: 1 }),
       listSurfaces: jest.fn().mockResolvedValue([]),
       addMessage: jest.fn().mockImplementation((_c, role) =>
         Promise.resolve({
@@ -858,6 +859,99 @@ describe('AssistantService', () => {
         expect(repo.createSurface).not.toHaveBeenCalled()
       })
 
+      it('removes a surface that was still being saved when the deadline passed', async () => {
+        tools.runForAssistant.mockResolvedValue({
+          result: { shown: 'practice quiz' },
+          sources: [],
+          surface: SURFACE,
+        })
+        // The insert commits only after Gemini has been told it timed out.
+        repo.createSurface.mockImplementation(
+          () =>
+            new Promise((resolve) =>
+              setTimeout(() => resolve({ id: 's1' }), TOOL_TIMEOUT_MS + 500),
+            ),
+        )
+        const toolset = await startMessage()
+
+        const pending = toolset.run('practice_quiz', { postId: 'p1' })
+        await jest.advanceTimersByTimeAsync(TOOL_TIMEOUT_MS + 1000)
+        await pending
+
+        expect(repo.deleteSurface).toHaveBeenCalledWith('s1')
+      })
+
+      it('keeps a surface that was saved in time', async () => {
+        tools.runForAssistant.mockResolvedValue({
+          result: { shown: 'practice quiz' },
+          sources: [],
+          surface: SURFACE,
+        })
+        const toolset = await startMessage()
+
+        await toolset.run('practice_quiz', { postId: 'p1' })
+
+        expect(repo.deleteSurface).not.toHaveBeenCalled()
+      })
+
+      it('makes no card for a write that was checked after the deadline', async () => {
+        tools.isWrite.mockReturnValue(true)
+        tools.proposeWrite.mockImplementation(
+          () =>
+            new Promise((resolve) =>
+              setTimeout(
+                () =>
+                  resolve({
+                    ok: true,
+                    tool: 'comment_on_post',
+                    args: { postId: 'p1', body: 'x' },
+                    summary: 'Comment',
+                    confirmLabel: 'Post comment',
+                    targetType: 'post',
+                    targetId: 'p1',
+                  }),
+                TOOL_TIMEOUT_MS + 500,
+              ),
+            ),
+        )
+        const toolset = await startMessage()
+
+        const pending = toolset.run('comment_on_post', { postId: 'p1', body: 'x' })
+        await jest.advanceTimersByTimeAsync(TOOL_TIMEOUT_MS + 1000)
+        await pending
+
+        expect(repo.createAction).not.toHaveBeenCalled()
+      })
+
+      it('cancels a card that was being saved when the deadline passed, so it never shows', async () => {
+        tools.isWrite.mockReturnValue(true)
+        tools.proposeWrite.mockResolvedValue({
+          ok: true,
+          tool: 'comment_on_post',
+          args: { postId: 'p1', body: 'x' },
+          summary: 'Comment',
+          confirmLabel: 'Post comment',
+          targetType: 'post',
+          targetId: 'p1',
+        })
+        repo.createAction.mockImplementation(
+          () =>
+            new Promise((resolve) =>
+              setTimeout(() => resolve({ id: 'a9' }), TOOL_TIMEOUT_MS + 500),
+            ),
+        )
+        repo.claimAction.mockResolvedValue(true)
+        const toolset = await startMessage()
+
+        const pending = toolset.run('comment_on_post', { postId: 'p1', body: 'x' })
+        await jest.advanceTimersByTimeAsync(TOOL_TIMEOUT_MS + 1000)
+        const outcome = await pending
+
+        // Nobody was shown it, and left waiting it would block the next ask for the same thing.
+        expect(repo.claimAction).toHaveBeenCalledWith('a9', 'CANCELLED')
+        expect(outcome.result).toEqual({ error: expect.stringMatching(/took too long/) })
+      })
+
       it('leaves a function that answers in time alone, and says how long it took', async () => {
         const log = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined)
         tools.runForAssistant.mockResolvedValue({
@@ -1004,6 +1098,7 @@ describe('AssistantService', () => {
 
       it('is not made while one is waiting; Noto is told to point at that one', async () => {
         tools.proposeWrite.mockResolvedValue(proposal)
+        tools.editableFor.mockReturnValue([BODY_FIELD])
         repo.findPendingAction.mockResolvedValue({
           id: 'a1',
           summary: 'Comment “thanks” on Week 1',
@@ -1025,6 +1120,27 @@ describe('AssistantService', () => {
           summary: 'Comment “thanks” on Week 1',
           note: expect.stringMatching(/edit the words on that card/),
         })
+      })
+
+      it('does not offer to edit a waiting card that has no words to edit', async () => {
+        tools.proposeWrite.mockResolvedValue({
+          ...proposal,
+          tool: 'react_to_post',
+          summary: 'React Love to Week 1',
+          confirmLabel: 'React Love',
+        })
+        tools.editableFor.mockReturnValue([])
+        tools.isWrite.mockReturnValue(true)
+        repo.findPendingAction.mockResolvedValue({ id: 'a1', summary: 'React Fire to Week 1' })
+        const toolset = await toolsetFromAMessage()
+
+        const outcome = await toolset.run('react_to_post', { postId: 'p1', type: 'LOVE' })
+
+        const note = (outcome.result as { note: string }).note
+        expect(note).toMatch(/answer that card/)
+        expect(note).toMatch(/Not now/)
+        // A reaction has no words to change, so editing is not on offer.
+        expect(note).not.toMatch(/edit/)
       })
 
       it('is made when nothing is waiting, including after the first was answered', async () => {
