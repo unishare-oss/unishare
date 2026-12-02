@@ -15,6 +15,7 @@ import { mcpTools } from './mcp-tools'
 import { readTools } from './read-tools'
 import { writeTools } from './write-tools'
 import { uiTools } from './ui-tools'
+import { surfaceTools } from './surface-tools'
 
 export interface ToolOutcome {
   result: unknown
@@ -74,6 +75,10 @@ export class AgentToolsService {
       }),
       ...writeTools({ posts, comments, postRequests, courses }),
       ...uiTools(),
+      ...surfaceTools({
+        posts,
+        aiChatEnabled: () => features?.isEnabled('aiChat') ?? true,
+      }),
     ]
   }
 

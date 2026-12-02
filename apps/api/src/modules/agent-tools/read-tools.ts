@@ -5,6 +5,7 @@ import type { PostsRepository } from '@/modules/posts/posts.repository'
 import type { MyCoursesService } from '@/modules/my-courses/my-courses.service'
 import type { ExamsService } from '@/modules/exams/exams.service'
 import type { AgentTool, SourcePost, ToolContext } from './agent-tool.types'
+import { buildCourseList, buildExamList, type CourseRow, type ExamRow } from './surfaces/builders'
 
 const SEARCH_LIMIT = 8
 const SUMMARY_LENGTH = 500
@@ -153,7 +154,12 @@ export function readTools(deps: ReadToolDeps): AgentTool[] {
         if (!ctx.user.departmentId)
           return { courses: [], note: 'The student has not chosen a department yet' }
         const { final } = await deps.myCourses.getForStudent(ctx.user.id)
-        return { courses: final.map((c) => ({ code: c.code, name: c.name })) }
+        // The id is for the Open button on the drawn list; Gemini can ignore it.
+        return { courses: final.map((c) => ({ id: c.id, code: c.code, name: c.name })) }
+      },
+      surface: (result) => {
+        const courses = (result as { courses?: CourseRow[] }).courses ?? []
+        return courses.length > 0 ? buildCourseList(courses) : undefined
       },
     },
     {
@@ -192,6 +198,10 @@ export function readTools(deps: ReadToolDeps): AgentTool[] {
             room: e.examRoom ?? undefined,
           })),
         }
+      },
+      surface: (result) => {
+        const exams = (result as { exams?: ExamRow[] }).exams ?? []
+        return exams.length > 0 ? buildExamList(exams) : undefined
       },
     },
     {

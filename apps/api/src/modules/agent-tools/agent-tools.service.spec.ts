@@ -1,4 +1,4 @@
-import { NotFoundException } from '@nestjs/common'
+import { BadRequestException, NotFoundException } from '@nestjs/common'
 import { z } from 'zod'
 import { RequireScope } from '@/common/decorators/require-scope.decorator'
 import { AgentToolsService } from './agent-tools.service'
@@ -71,6 +71,8 @@ const WRITE_NAMES = [
   'create_request',
 ]
 
+const SURFACE_NAMES = ['practice_quiz', 'show_flashcards', 'ask_choice']
+
 const CTX: ToolContext = {
   user: { id: 'u1', role: 'STUDENT', departmentId: 'd1', enrollmentYear: 2026 },
   scope: { kind: 'university', universityId: 'k' },
@@ -86,6 +88,7 @@ describe('AgentToolsService', () => {
       searchPosts: jest.fn(),
       chatWithPost: jest.fn(),
       savePost: jest.fn(),
+      practiceQuiz: jest.fn(),
     }
     service = new AgentToolsService(
       new FakeMcpToolsService() as unknown as McpToolsService,
@@ -122,12 +125,14 @@ describe('AgentToolsService', () => {
   })
 
   describe('Assistant', () => {
-    it('offers the 6 read tools, the 5 write tools and point_at', () => {
+    it('offers the 6 read tools, the 5 write tools, point_at and the 3 surface tools', () => {
       expect(service.forAssistant().map((t) => t.name)).toEqual([
         ...READ_NAMES,
         ...WRITE_NAMES,
         'point_at',
+        ...SURFACE_NAMES,
       ])
+      expect(SURFACE_NAMES.some((name) => service.isWrite(name))).toBe(false)
       expect(service.isWrite('point_at')).toBe(false)
       expect(WRITE_NAMES.every((name) => service.isWrite(name))).toBe(true)
       expect(READ_NAMES.some((name) => service.isWrite(name))).toBe(false)
@@ -135,11 +140,117 @@ describe('AgentToolsService', () => {
 
     it('describes each tool to Gemini with a JSON schema of its input', () => {
       const declarations = service.geminiDeclarations()
-      expect(declarations.map((d) => d.name)).toEqual([...READ_NAMES, ...WRITE_NAMES, 'point_at'])
+      expect(declarations.map((d) => d.name)).toEqual([
+        ...READ_NAMES,
+        ...WRITE_NAMES,
+        'point_at',
+        ...SURFACE_NAMES,
+      ])
       for (const d of declarations) {
         expect(d.description).toBeTruthy()
         expect(d.parametersJsonSchema).toMatchObject({ type: 'object' })
       }
+    })
+
+    describe('surface tools', () => {
+      const QUIZ = {
+        messages: [
+          { version: '1.0', createSurface: { surfaceId: 'practice-quiz' } },
+          {
+            version: '1.0',
+            updateComponents: {
+              surfaceId: 'practice-quiz',
+              components: [{ id: 'question_0', component: 'Text', text: 'What is a stack?' }],
+            },
+          },
+        ],
+        answers: [{ correct: 1, correctLabel: 'LIFO', explanation: 'Last in, first out' }],
+      }
+
+      it('practice_quiz draws the post quiz and tells Gemini its questions, not its A2UI', async () => {
+        posts.practiceQuiz.mockResolvedValue(QUIZ)
+
+        const outcome = await service.runForAssistant(CTX, 'practice_quiz', {
+          postId: 'p1',
+          count: 2,
+        })
+
+        expect(posts.practiceQuiz).toHaveBeenCalledWith('p1', { count: 2 }, CTX.scope)
+        expect(outcome.surface).toEqual({ kind: 'practice_quiz', ...QUIZ })
+        expect(outcome.result).toEqual({
+          shown: 'practice quiz',
+          questions: [
+            { question: 'What is a stack?', answer: 'LIFO', explanation: 'Last in, first out' },
+          ],
+          note: expect.any(String),
+        })
+        expect(JSON.stringify(outcome.result)).not.toContain('updateComponents')
+      })
+
+      it('practice_quiz says why when the post has no summary, and draws nothing', async () => {
+        posts.practiceQuiz.mockRejectedValue(new BadRequestException('no summary'))
+
+        const outcome = await service.runForAssistant(CTX, 'practice_quiz', { postId: 'p1' })
+
+        expect(outcome.surface).toBeUndefined()
+        expect(outcome.result).toEqual({ error: expect.stringMatching(/no AI summary/) })
+      })
+
+      it('practice_quiz follows FEATURE_AI_CHAT', async () => {
+        const off = new AgentToolsService(
+          new FakeMcpToolsService() as unknown as McpToolsService,
+          posts as unknown as PostsService,
+          { findSaved: jest.fn() } as unknown as PostsRepository,
+          { findAll: jest.fn() } as unknown as CoursesService,
+          { findInRange: jest.fn() } as unknown as ExamsService,
+          { create: jest.fn() } as unknown as CommentsService,
+          { create: jest.fn() } as unknown as PostRequestsService,
+          { getForStudent: jest.fn() } as unknown as MyCoursesService,
+          { isEnabled: () => false } as never,
+        )
+
+        const outcome = await off.runForAssistant(CTX, 'practice_quiz', { postId: 'p1' })
+
+        expect(posts.practiceQuiz).not.toHaveBeenCalled()
+        expect(outcome.surface).toBeUndefined()
+      })
+
+      it('show_flashcards draws the cards Gemini wrote, with the backs kept aside', async () => {
+        const outcome = await service.runForAssistant(CTX, 'show_flashcards', {
+          title: 'Stacks',
+          cards: [{ front: 'What is a stack?', back: 'Last in, first out' }],
+        })
+
+        expect(outcome.surface?.kind).toBe('flashcards')
+        expect(outcome.surface?.answers).toEqual(['Last in, first out'])
+        expect(outcome.result).toEqual({ shown: 'flashcards', count: 1 })
+      })
+
+      it('ask_choice draws one button per option, and refuses repeated options', async () => {
+        const outcome = await service.runForAssistant(CTX, 'ask_choice', {
+          question: 'Which course?',
+          options: ['CSC102', 'CSC209'],
+        })
+        expect(outcome.surface?.kind).toBe('choice')
+        expect(outcome.surface?.answers).toEqual(['CSC102', 'CSC209'])
+
+        const repeated = await service.runForAssistant(CTX, 'ask_choice', {
+          question: 'Which course?',
+          options: ['CSC102', 'CSC102'],
+        })
+        expect(repeated.surface).toBeUndefined()
+        expect(repeated.result).toEqual({ error: expect.stringMatching(/different/) })
+      })
+
+      it('point_at still points, and the surface tools do not', async () => {
+        const pointed = await service.runForAssistant(CTX, 'point_at', { target: 'calendar' })
+        expect(pointed.point).toBe('calendar')
+        const choice = await service.runForAssistant(CTX, 'ask_choice', {
+          question: 'Which?',
+          options: ['A', 'B'],
+        })
+        expect(choice.point).toBeUndefined()
+      })
     })
 
     it('answers "unknown function" for a name it does not offer, MCP-only tools included', async () => {
