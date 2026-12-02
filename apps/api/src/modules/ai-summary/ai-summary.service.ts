@@ -20,6 +20,12 @@ import { groupIntoWindows, SUMMARY_WINDOW_CHARS } from '../ai/chunking/windows'
 import { chunkDocument } from '../ai/chunking/chunker'
 import { isOffTopicReply, SentinelGate } from './off-topic'
 import { buildSuggestionPrompt, parseSuggestedQuestions } from './suggested-questions'
+import {
+  buildFlashcardPrompt,
+  FLASHCARD_LIMITS,
+  parseFlashcards,
+  type Flashcard,
+} from './flashcards'
 
 type ChatMessage = { role: 'user' | 'assistant'; content: string }
 
@@ -1108,6 +1114,60 @@ export class AiSummaryService {
     }
 
     this.logger.error(`Question generation failed: ${lastError.message}`)
+    throw lastError
+  }
+
+  /**
+   * Flashcards about a document, written from its summary.
+   *
+   * The same shape as `generateQuizQuestions`: a prompt in the system turn, a JSON reply that is
+   * checked card by card, and a second try when the model slips (a stray quote breaks its JSON now
+   * and then). An unconfigured provider is a 503, not a failed generation.
+   */
+  async generateFlashcards(text: string, cardCount: number): Promise<Flashcard[]> {
+    if (!this.llm.enabled) {
+      throw new ServiceUnavailableException('AI service not configured')
+    }
+    if (
+      !Number.isInteger(cardCount) ||
+      cardCount < FLASHCARD_LIMITS.min ||
+      cardCount > FLASHCARD_LIMITS.max
+    ) {
+      throw new Error(
+        `Card count must be between ${FLASHCARD_LIMITS.min} and ${FLASHCARD_LIMITS.max}`,
+      )
+    }
+
+    const MAX_ATTEMPTS = 2
+    let lastError: Error = new Error('Failed to generate flashcards')
+    for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+      try {
+        const reply = await this.llm.chat(
+          [
+            {
+              role: 'system',
+              content: buildFlashcardPrompt(cardCount).replace('{TEXT}', text.slice(0, 4000)),
+            },
+            { role: 'user', content: GENERATE_NOW },
+          ],
+          {
+            maxTokens: cardCount * 200,
+            temperature: 0,
+            timeoutMs: INTERACTIVE_LLM_TIMEOUT_MS,
+          },
+        )
+        if (!reply) throw new Error('Failed to generate flashcards')
+        return parseFlashcards(reply, cardCount)
+      } catch (err) {
+        // The caller wants an unconfigured or busy provider as it is, not as a bad generation.
+        if (err instanceof ServiceUnavailableException) throw err
+        lastError = err as Error
+        this.logger.warn(
+          `Flashcard generation attempt ${attempt}/${MAX_ATTEMPTS} failed: ${lastError.message}`,
+        )
+      }
+    }
+    this.logger.error(`Flashcard generation failed: ${lastError.message}`)
     throw lastError
   }
 

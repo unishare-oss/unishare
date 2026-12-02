@@ -61,6 +61,7 @@ describe('PostsService', () => {
     chatWithPost: jest.Mock
     chatWithPostStream: jest.Mock
     generateQuizQuestions: jest.Mock
+    generateFlashcards: jest.Mock
     generateAndStoreSuggestions: jest.Mock
     summarizePost: jest.Mock
   }
@@ -78,6 +79,7 @@ describe('PostsService', () => {
       chatWithPost: jest.fn().mockResolvedValue({ reply: 'ok' }),
       chatWithPostStream: jest.fn().mockResolvedValue([]),
       generateQuizQuestions: jest.fn(),
+      generateFlashcards: jest.fn(),
       generateAndStoreSuggestions: jest.fn().mockResolvedValue([]),
       summarizePost: jest.fn(),
     }
@@ -929,6 +931,98 @@ describe('PostsService', () => {
       aiSummaryMock.generateQuizQuestions.mockRejectedValue(new Error('Invalid response format'))
 
       await expect(service.practiceQuiz('p2', {}, ALL)).rejects.toThrow(BadGatewayException)
+    })
+  })
+
+  describe('practiceFlashcards', () => {
+    const cards = [{ front: 'What is a stack?', back: 'Last in, first out' }]
+
+    function givenChatablePost(post: { title?: string | null; summary: string | null }) {
+      prismaMock.post.findFirst
+        .mockResolvedValueOnce({
+          id: 'p2',
+          publicationStatus: PostPublicationStatus.PUBLISHED,
+          status: PostStatus.APPROVED,
+        })
+        .mockResolvedValueOnce(post)
+    }
+
+    it('answers 404 for a post outside the university and generates nothing', async () => {
+      prismaMock.post.findFirst.mockResolvedValue(null)
+
+      await expect(service.practiceFlashcards('p2', {}, U1)).rejects.toThrow(NotFoundException)
+      expect(aiSummaryMock.generateFlashcards).not.toHaveBeenCalled()
+    })
+
+    it('refuses a post whose chat is not open to this student, as chat does', async () => {
+      prismaMock.post.findFirst.mockResolvedValueOnce({
+        id: 'p2',
+        publicationStatus: PostPublicationStatus.PUBLISHED,
+        status: PostStatus.PENDING,
+      })
+
+      await expect(service.practiceFlashcards('p2', {}, ALL)).rejects.toThrow(ForbiddenException)
+      expect(aiSummaryMock.generateFlashcards).not.toHaveBeenCalled()
+    })
+
+    it('asks for a 400 when the post has no AI summary yet', async () => {
+      givenChatablePost({ title: 'Week 1', summary: '   ' })
+
+      await expect(service.practiceFlashcards('p2', {}, ALL)).rejects.toThrow(BadRequestException)
+      expect(aiSummaryMock.generateFlashcards).not.toHaveBeenCalled()
+    })
+
+    it('writes the default number of cards from the summary and names the set after the post', async () => {
+      givenChatablePost({ title: 'Week 1: Stacks', summary: 'Stacks are LIFO.' })
+      aiSummaryMock.generateFlashcards.mockResolvedValue(cards)
+
+      const result = await service.practiceFlashcards('p2', {}, ALL)
+
+      expect(aiSummaryMock.generateFlashcards).toHaveBeenCalledWith('Stacks are LIFO.', 6)
+      expect(result).toEqual({ title: 'Week 1: Stacks', cards })
+    })
+
+    it('asks for the requested number of cards', async () => {
+      givenChatablePost({ title: 'Week 1', summary: 'A summary.' })
+      aiSummaryMock.generateFlashcards.mockResolvedValue(cards)
+
+      await service.practiceFlashcards('p2', { count: 10 }, ALL)
+
+      expect(aiSummaryMock.generateFlashcards).toHaveBeenCalledWith('A summary.', 10)
+    })
+
+    it('falls back to a plain title for a post with none', async () => {
+      givenChatablePost({ title: null, summary: 'A summary.' })
+      aiSummaryMock.generateFlashcards.mockResolvedValue(cards)
+
+      await expect(service.practiceFlashcards('p2', {}, ALL)).resolves.toMatchObject({
+        title: 'Flashcards',
+      })
+    })
+
+    it('keeps an unconfigured or busy AI a 503', async () => {
+      givenChatablePost({ title: 'Week 1', summary: 'A summary.' })
+      aiSummaryMock.generateFlashcards.mockRejectedValue(
+        new ServiceUnavailableException('AI service not configured'),
+      )
+
+      await expect(service.practiceFlashcards('p2', {}, ALL)).rejects.toThrow(
+        ServiceUnavailableException,
+      )
+    })
+
+    it('treats an empty set as a failed generation, not an empty deck', async () => {
+      givenChatablePost({ title: 'Week 1', summary: 'A summary.' })
+      aiSummaryMock.generateFlashcards.mockResolvedValue([])
+
+      await expect(service.practiceFlashcards('p2', {}, ALL)).rejects.toThrow(BadGatewayException)
+    })
+
+    it('reports any other generation failure as a bad gateway', async () => {
+      givenChatablePost({ title: 'Week 1', summary: 'A summary.' })
+      aiSummaryMock.generateFlashcards.mockRejectedValue(new Error('Invalid response format'))
+
+      await expect(service.practiceFlashcards('p2', {}, ALL)).rejects.toThrow(BadGatewayException)
     })
   })
 })

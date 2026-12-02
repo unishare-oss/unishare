@@ -21,6 +21,8 @@ describe('assistantSystemPrompt', () => {
       expect(prompt).toContain(name)
     }
     expect(prompt).toMatch(/don.t repeat it in words/i)
+    // A failed quiz is reported, not improvised: a quiz Noto invents has no marking and no source.
+    expect(prompt).toMatch(/never write the questions or cards out yourself/i)
     expect(prompt).toMatch(/after ask_choice, stop/i)
   })
 

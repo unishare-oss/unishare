@@ -7,6 +7,7 @@ import { z } from 'zod'
 import type { PostsService } from '@/modules/posts/posts.service'
 import type { PracticeQuiz } from '@/modules/ai-summary/practice-quiz-surface'
 import { PRACTICE_QUIZ_MAX_COUNT } from '@/modules/posts/dto/practice-quiz.dto'
+import { FLASHCARD_LIMITS, type Flashcard } from '@/modules/ai-summary/flashcards'
 import type { AgentTool, ToolContext } from './agent-tool.types'
 import { chars } from './fields'
 import {
@@ -16,19 +17,19 @@ import {
   CHOICE_OPTIONS_MAX,
   CHOICE_OPTIONS_MIN,
   CHOICE_QUESTION_MAX,
-  FLASHCARD_BACK_MAX,
-  FLASHCARD_FRONT_MAX,
-  FLASHCARDS_MAX,
-  type Flashcard,
 } from './surfaces/builders'
 
 export interface SurfaceToolDeps {
-  posts: Pick<PostsService, 'practiceQuiz'>
+  posts: Pick<PostsService, 'practiceQuiz' | 'practiceFlashcards'>
   /** FEATURE_AI_CHAT: the practice quiz is part of a post's AI chat, so it follows that switch. */
   aiChatEnabled?: () => boolean
 }
 
-const FLASHCARD_TITLE_MAX = 80
+/** A post's title as the caption of its flashcards, cut to fit. */
+function clampTitle(title: string | undefined): string {
+  const text = (title ?? '').trim() || 'Flashcards'
+  return Array.from(text).slice(0, FLASHCARD_LIMITS.titleMax).join('')
+}
 
 /** The questions of a built quiz, read back from its components, for Gemini to talk about. */
 function questionsOf(quiz: PracticeQuiz) {
@@ -106,31 +107,64 @@ export function surfaceTools(deps: SurfaceToolDeps): AgentTool[] {
     },
     {
       name: 'show_flashcards',
-      kind: 'ui',
+      kind: 'read',
       surfaces: ['assistant'],
       description:
-        'Show flashcards: a question or term on the front, its answer on the back, which the student reveals. ' +
-        'Write the cards only from what get_post or explain_post returned in this chat, never from general knowledge. ' +
-        'The cards appear under your reply; say in one sentence what they cover.',
+        "Draw flashcards about one post for the student to flip through in the chat, written from the post's AI summary. " +
+        'Use it when the student asks for flashcards, or cards to revise a note. The cards appear under your reply; ' +
+        "say in one sentence what they cover, and don't repeat them. You don't need to read the post first.",
       input: z.object({
-        title: chars(FLASHCARD_TITLE_MAX, { min: 1 }).describe('What the cards are about'),
-        cards: z
-          .array(
-            z.object({
-              front: chars(FLASHCARD_FRONT_MAX, { min: 1 }).describe('The question or term'),
-              back: chars(FLASHCARD_BACK_MAX, { min: 1 }).describe('The answer'),
-            }),
-          )
-          .min(1)
-          .max(FLASHCARDS_MAX),
+        postId: z.string().min(1).describe('The post id'),
+        count: z
+          .number()
+          .int()
+          .min(FLASHCARD_LIMITS.min)
+          .max(FLASHCARD_LIMITS.max)
+          .optional()
+          .describe(`How many cards, ${FLASHCARD_LIMITS.default} by default`),
       }),
       label: () => 'Making flashcards…',
-      run: async (_ctx, input: { title: string; cards: Flashcard[] }) => ({
-        shown: 'flashcards',
-        count: input.cards.length,
-      }),
-      surface: (_result, input: { title: string; cards: Flashcard[] }) =>
-        buildFlashcards(input.title, input.cards),
+      run: async (ctx: ToolContext, input: { postId: string; count?: number }) => {
+        if (deps.aiChatEnabled && !deps.aiChatEnabled()) {
+          return { error: 'Flashcards are unavailable right now' }
+        }
+        try {
+          return await deps.posts.practiceFlashcards(
+            input.postId,
+            { count: input.count },
+            ctx.scope,
+          )
+        } catch (err) {
+          if (err instanceof BadRequestException) {
+            return {
+              error: 'This post has no AI summary yet, so it cannot be turned into flashcards',
+            }
+          }
+          if (err instanceof ServiceUnavailableException) {
+            return { error: 'Flashcards are unavailable right now' }
+          }
+          if (err instanceof BadGatewayException) {
+            return { error: 'Flashcards could not be written just now. Try again.' }
+          }
+          throw err
+        }
+      },
+      surface: (result) => {
+        const set = result as Partial<{ title: string; cards: Flashcard[] }>
+        return set.cards?.length ? buildFlashcards(clampTitle(set.title), set.cards) : undefined
+      },
+      forModel: (result) => {
+        const set = result as Partial<{ title: string; cards: Flashcard[] }> & { error?: string }
+        if (!set.cards?.length) return result
+        // The fronts say what the cards cover; the backs stay out so Noto doesn't recite them.
+        return {
+          shown: 'flashcards',
+          title: set.title,
+          count: set.cards.length,
+          fronts: set.cards.map((card) => card.front),
+          note: 'The student flips through these in the chat.',
+        }
+      },
     },
     {
       name: 'ask_choice',

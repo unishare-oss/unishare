@@ -11,7 +11,8 @@ Noto can answer with something the student uses, not only text:
    ("Post comment", "Save post", "Change to Love") instead of Do it.
 3. **Choices**: when Noto needs the student to pick (which course, which post), it shows buttons.
    A tap sends that option as the student's next message.
-4. **Flashcards**: Noto turns what it read into cards with a Show answer button.
+4. **Flashcards**: cards about a post, written on the server from its AI summary, with a Show
+   answer button.
 5. **Exam and course lists**: list_my_exams and list_my_courses also draw a card per exam (date
    and room formatted) or course (with Open).
 
@@ -28,11 +29,11 @@ goes into `Text` components, which render as plain text. No surface uses Image, 
 
 New functions (`agent-tools/surface-tools.ts`, assistant surface only):
 
-| Function          | Kind | Input                                                | Draws                           |
-| ----------------- | ---- | ---------------------------------------------------- | ------------------------------- |
-| `practice_quiz`   | read | `postId`, `count` (1-5)                              | the post quiz (shared builder)  |
-| `show_flashcards` | ui   | `title`, `cards` (1-12 of `front` ≤200, `back` ≤500) | flashcards                      |
-| `ask_choice`      | ui   | `question` ≤200, `options` (2-6, each ≤80)           | a question with one button each |
+| Function          | Kind | Input                                      | Draws                           |
+| ----------------- | ---- | ------------------------------------------ | ------------------------------- |
+| `practice_quiz`   | read | `postId`, `count` (1-5)                    | the post quiz (shared builder)  |
+| `show_flashcards` | read | `postId`, `count` (1-12)                   | flashcards (shared builder)     |
+| `ask_choice`      | ui   | `question` ≤200, `options` (2-6, each ≤80) | a question with one button each |
 
 `list_my_exams` and `list_my_courses` gain a `surface()` hook, like `sources()`, that draws their
 result. `list_my_courses` adds each course's id so Open can link to `/courses/:id`.
@@ -104,9 +105,12 @@ apps/web/
 - **Editable cards in React, not A2UI, drawn from the tool's schema.** The card's layout is ours,
   but which fields it shows, their labels and limits come from the write tool, so there is no
   per-tool card code. A2UI would add a second way to draw the same card without adding anything.
-- **Gemini writes the flashcards from what it read**, rather than a new generation pipeline. The
-  prompt asks it to use only what get_post or explain_post returned. The quiz keeps the post
-  pipeline because it already exists and is checked.
+- **The server writes the flashcards, as it writes the quiz.** The first version had Gemini write
+  them as function arguments after reading the post. That meant a slow read step (the post's AI
+  chat, through the proxy) and a long reply of arguments, and on dev it ran for minutes. Now
+  `show_flashcards` takes a post id, and one validated call writes the cards from the post's
+  summary (`AiSummaryService.generateFlashcards`, with a retry). The cost is that the cards only
+  cover what the summary covers, as the quiz does.
 - **A tap on a choice is a message.** It counts toward the 50 a day like a typed one; what it
   saves is typing and a misread question, not a message.
 - **Answers reach the browser**, as for the post quiz. Fine for self-study: nothing is graded or
