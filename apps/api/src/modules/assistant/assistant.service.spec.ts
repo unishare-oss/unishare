@@ -1,5 +1,6 @@
 import { Test } from '@nestjs/testing'
 import {
+  BadRequestException,
   ConflictException,
   Logger,
   ForbiddenException,
@@ -68,6 +69,8 @@ describe('AssistantService', () => {
       finishAction: jest.fn(),
       decidedActionsSince: jest.fn().mockResolvedValue([]),
       listActions: jest.fn().mockResolvedValue([]),
+      createSurface: jest.fn().mockResolvedValue({ id: 's1' }),
+      listSurfaces: jest.fn().mockResolvedValue([]),
       addMessage: jest.fn().mockImplementation((_c, role) =>
         Promise.resolve({
           id: role === 'USER' ? 'm-user' : 'm-model',
@@ -83,6 +86,8 @@ describe('AssistantService', () => {
       isWrite: jest.fn((name: string) => name === 'comment_on_post'),
       proposeWrite: jest.fn(),
       runConfirmed: jest.fn(),
+      editableFor: jest.fn().mockReturnValue([]),
+      withEdits: jest.fn(),
     }
     audit = { record: jest.fn() }
 
@@ -108,6 +113,7 @@ describe('AssistantService', () => {
       ['getMessages', (s: AssistantService) => s.getMessages('c1', STUDENT)],
       ['rename', (s: AssistantService) => s.rename('c1', STUDENT, 'Exams')],
       ['remove', (s: AssistantService) => s.remove('c1', STUDENT)],
+      ['listSurfaces', (s: AssistantService) => s.listSurfaces('c1', STUDENT)],
     ])('%s answers 404 for a conversation the student does not own', async (_name, call) => {
       repo.findConversation.mockResolvedValue(null)
 
@@ -740,6 +746,75 @@ describe('AssistantService', () => {
     })
   })
 
+  describe('surfaces', () => {
+    const SURFACE = {
+      kind: 'practice_quiz' as const,
+      messages: [{ version: '1.0', createSurface: { surfaceId: 'practice-quiz' } }],
+      answers: [{ correct: 1, correctLabel: 'B', explanation: 'Because' }],
+    }
+
+    beforeEach(() => repo.findConversation.mockResolvedValue(CONVERSATION))
+
+    async function toolset() {
+      await collect(service.sendMessage('c1', STUDENT, 'quiz me'))
+      return agent.stream.mock.calls[0][3]
+    }
+
+    it('saves a surface a tool drew and gives it its id, so it can be drawn again', async () => {
+      tools.runForAssistant.mockResolvedValue({
+        result: { shown: 'practice quiz' },
+        sources: [],
+        surface: SURFACE,
+      })
+
+      const outcome = await (await toolset()).run('practice_quiz', { postId: 'p1' })
+
+      expect(repo.createSurface).toHaveBeenCalledWith({ conversationId: 'c1', ...SURFACE })
+      expect(outcome.surface).toEqual({ ...SURFACE, id: 's1' })
+      expect(outcome.result).toEqual({ shown: 'practice quiz' })
+    })
+
+    it('tells Gemini nothing was shown when the surface cannot be saved', async () => {
+      tools.runForAssistant.mockResolvedValue({
+        result: { shown: 'practice quiz' },
+        sources: [],
+        surface: SURFACE,
+      })
+      repo.createSurface.mockRejectedValue(new Error('db down'))
+
+      const outcome = await (await toolset()).run('practice_quiz', { postId: 'p1' })
+
+      expect(outcome.surface).toBeUndefined()
+      expect(outcome.result).toEqual({ error: expect.stringMatching(/could not be shown/) })
+    })
+
+    it('saves nothing for a result with no surface', async () => {
+      await (await toolset()).run('search_posts', { query: 'stack' })
+      expect(repo.createSurface).not.toHaveBeenCalled()
+    })
+
+    it('keeps the question when a reply showed only a surface and then failed', async () => {
+      agent.stream.mockImplementation(async function* () {
+        yield { type: 'surface', id: 's1', ...SURFACE }
+        throw new Error('Gemini dropped')
+      })
+
+      await expect(collect(service.sendMessage('c1', STUDENT, 'quiz me'))).rejects.toThrow()
+
+      // The surface belongs to this question, so the question is not taken back.
+      expect(repo.withdrawQuestion).not.toHaveBeenCalled()
+      expect(repo.deleteMessage).not.toHaveBeenCalled()
+    })
+
+    it('lists the chat surfaces of a chat the student owns', async () => {
+      repo.listSurfaces.mockResolvedValue([{ id: 's1', ...SURFACE, createdAt: QUESTION_AT }])
+      await expect(service.listSurfaces('c1', STUDENT)).resolves.toEqual([
+        { id: 's1', ...SURFACE, createdAt: QUESTION_AT },
+      ])
+      expect(repo.listSurfaces).toHaveBeenCalledWith('c1')
+    })
+  })
+
   describe('actions (US-43)', () => {
     const CTX = {
       user: { id: 'u1', role: 'STUDENT', departmentId: 'd1', enrollmentYear: 2026 },
@@ -763,15 +838,26 @@ describe('AssistantService', () => {
       return agent.stream.mock.calls[0][3]
     }
 
+    const BODY_FIELD = {
+      key: 'body',
+      label: 'Comment',
+      maxLength: 2000,
+      required: true,
+      multiline: true,
+      value: 'Thanks!',
+    }
+
     it('saves a write Gemini asks for as a pending action, without running it', async () => {
       tools.proposeWrite.mockResolvedValue({
         ok: true,
         tool: 'comment_on_post',
         args: { postId: 'p1', body: 'Thanks!' },
         summary: 'Comment "Thanks!" on Week 1',
+        confirmLabel: 'Post comment',
         targetType: 'post',
         targetId: 'p1',
       })
+      tools.editableFor.mockReturnValue([BODY_FIELD])
       repo.createAction.mockResolvedValue({ id: 'a1' })
       const toolset = await toolsetFromAMessage()
 
@@ -787,12 +873,23 @@ describe('AssistantService', () => {
         tool: 'comment_on_post',
         args: { postId: 'p1', body: 'Thanks!' },
         summary: 'Comment "Thanks!" on Week 1',
+        confirmLabel: 'Post comment',
         targetType: 'post',
         targetId: 'p1',
       })
       expect(tools.runConfirmed).not.toHaveBeenCalled()
       expect(tools.runForAssistant).not.toHaveBeenCalled()
-      expect(outcome.action).toEqual({ id: 'a1', summary: 'Comment "Thanks!" on Week 1' })
+      // The card says what its button does, and offers the comment's words to change.
+      expect(outcome.action).toEqual({
+        id: 'a1',
+        summary: 'Comment "Thanks!" on Week 1',
+        confirmLabel: 'Post comment',
+        editable: [BODY_FIELD],
+      })
+      expect(tools.editableFor).toHaveBeenCalledWith('comment_on_post', {
+        postId: 'p1',
+        body: 'Thanks!',
+      })
       expect(outcome.result).toMatchObject({ status: 'pending_confirmation', actionId: 'a1' })
     })
 
@@ -843,6 +940,42 @@ describe('AssistantService', () => {
       expect(prompt).toMatch(/never say .*done/i)
     })
 
+    it('lists actions with their button and, while waiting, the fields the card may change', async () => {
+      repo.listActions.mockResolvedValue([
+        {
+          id: 'a1',
+          tool: 'comment_on_post',
+          args: { postId: 'p1', body: 'Thanks!' },
+          summary: 'Comment',
+          confirmLabel: 'Post comment',
+          status: 'PENDING',
+          result: null,
+          createdAt: QUESTION_AT,
+          decidedAt: null,
+        },
+        {
+          id: 'a0',
+          tool: 'save_post',
+          args: { postId: 'p1' },
+          summary: 'Save',
+          confirmLabel: null,
+          status: 'CONFIRMED',
+          result: {},
+          createdAt: QUESTION_AT,
+          decidedAt: QUESTION_AT,
+        },
+      ])
+      tools.editableFor.mockReturnValue([BODY_FIELD])
+
+      const actions = await service.listActions('c1', STUDENT)
+
+      expect(actions[0]).toMatchObject({ confirmLabel: 'Post comment', editable: [BODY_FIELD] })
+      // Saved before buttons had their own words; decided, so nothing to edit.
+      expect(actions[1]).toMatchObject({ confirmLabel: 'Do it', editable: [] })
+      // The saved arguments stay on the server.
+      expect(actions[0]).not.toHaveProperty('args')
+    })
+
     describe('confirmAction', () => {
       it('answers 404 for an action the student does not own', async () => {
         repo.findAction.mockResolvedValue(null)
@@ -870,7 +1003,7 @@ describe('AssistantService', () => {
         })
 
         // Marked as running, not done, until the write has finished.
-        expect(repo.claimAction).toHaveBeenCalledWith('a1', 'RUNNING')
+        expect(repo.claimAction).toHaveBeenCalledWith('a1', 'RUNNING', undefined)
         expect(tools.runConfirmed).toHaveBeenCalledTimes(1)
         expect(tools.runConfirmed).toHaveBeenCalledWith(CTX, 'comment_on_post', {
           postId: 'p1',
@@ -883,6 +1016,99 @@ describe('AssistantService', () => {
           targetType: 'post',
           targetId: 'p1',
           metadata: { via: 'assistant', actionId: 'a1', args: { postId: 'p1', body: 'Thanks!' } },
+        })
+      })
+
+      describe('with edits from the card', () => {
+        const EDITED_ARGS = { postId: 'p1', body: 'Thanks a lot!' }
+
+        beforeEach(() => {
+          repo.findAction.mockResolvedValue(ACTION)
+          repo.claimAction.mockResolvedValue(true)
+          tools.withEdits.mockReturnValue(EDITED_ARGS)
+          tools.proposeWrite.mockResolvedValue({
+            ok: true,
+            tool: 'comment_on_post',
+            args: EDITED_ARGS,
+            summary: 'Comment “Thanks a lot!” on Week 1',
+            confirmLabel: 'Post comment',
+            targetType: 'post',
+            targetId: 'p1',
+          })
+          tools.runConfirmed.mockResolvedValue({ id: 'comment1' })
+        })
+
+        it('checks the edited words like a new proposal, saves them with the claim and runs them', async () => {
+          await expect(
+            service.confirmAction('a1', STUDENT, { body: 'Thanks a lot!' }),
+          ).resolves.toMatchObject({ status: 'CONFIRMED' })
+
+          expect(tools.withEdits).toHaveBeenCalledWith('comment_on_post', ACTION.args, {
+            body: 'Thanks a lot!',
+          })
+          expect(tools.proposeWrite).toHaveBeenCalledWith(CTX, 'comment_on_post', EDITED_ARGS)
+          // One statement claims it and stores what will run, so the card and the run agree.
+          expect(repo.claimAction).toHaveBeenCalledWith('a1', 'RUNNING', {
+            args: EDITED_ARGS,
+            summary: 'Comment “Thanks a lot!” on Week 1',
+          })
+          expect(tools.runConfirmed).toHaveBeenCalledWith(CTX, 'comment_on_post', EDITED_ARGS)
+          expect(audit.record).toHaveBeenCalledWith(
+            expect.objectContaining({
+              metadata: {
+                via: 'assistant',
+                actionId: 'a1',
+                args: EDITED_ARGS,
+                editedOnCard: true,
+              },
+            }),
+          )
+        })
+
+        it('refuses to run an edit that now resolves to a different target, and claims nothing', async () => {
+          // e.g. a course code that was reassigned while the card waited
+          tools.proposeWrite.mockResolvedValue({
+            ok: true,
+            tool: 'comment_on_post',
+            args: { ...EDITED_ARGS, postId: 'p-other' },
+            summary: 'Comment on another post',
+            confirmLabel: 'Post comment',
+            targetType: 'post',
+            targetId: 'p-other',
+          })
+
+          await expect(
+            service.confirmAction('a1', STUDENT, { body: 'Thanks a lot!' }),
+          ).rejects.toThrow(ConflictException)
+          expect(repo.claimAction).not.toHaveBeenCalled()
+          expect(tools.runConfirmed).not.toHaveBeenCalled()
+        })
+
+        it('answers 400 and claims nothing when the edited words do not pass', async () => {
+          tools.proposeWrite.mockResolvedValue({ ok: false, error: 'Invalid input: body' })
+
+          await expect(service.confirmAction('a1', STUDENT, { body: '' })).rejects.toThrow(
+            BadRequestException,
+          )
+          expect(repo.claimAction).not.toHaveBeenCalled()
+          expect(tools.runConfirmed).not.toHaveBeenCalled()
+        })
+
+        it('passes on a refused field, such as the post an action targets, before claiming', async () => {
+          tools.withEdits.mockImplementation(() => {
+            throw new BadRequestException("postId can't be changed on this card")
+          })
+
+          await expect(service.confirmAction('a1', STUDENT, { postId: 'p9' })).rejects.toThrow(
+            BadRequestException,
+          )
+          expect(repo.claimAction).not.toHaveBeenCalled()
+        })
+
+        it('treats an empty edits object as no edits', async () => {
+          await service.confirmAction('a1', STUDENT, {})
+          expect(tools.withEdits).not.toHaveBeenCalled()
+          expect(repo.claimAction).toHaveBeenCalledWith('a1', 'RUNNING', undefined)
         })
       })
 

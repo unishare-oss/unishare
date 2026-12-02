@@ -711,6 +711,8 @@ export class PostsService {
         post.summary,
         dto.count ?? PRACTICE_QUIZ_DEFAULT_COUNT,
       )
+      // generateQuizQuestions only checks the questions it gets, so "[]" comes back as success.
+      if (questions.length === 0) throw new Error('The model returned no questions')
       return buildPracticeQuiz(questions)
     } catch (err) {
       // An unconfigured provider is a deployment state and must stay a 503, as it is for chat.

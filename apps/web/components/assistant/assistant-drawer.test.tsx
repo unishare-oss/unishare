@@ -8,7 +8,10 @@ const mocks = vi.hoisted(() => ({
   active: false,
 }))
 
-vi.mock('next/navigation', () => ({ usePathname: () => mocks.pathname }))
+vi.mock('next/navigation', () => ({
+  usePathname: () => mocks.pathname,
+  useRouter: () => ({ push: vi.fn() }),
+}))
 vi.mock('@/components/noto/noto', () => ({ Noto: () => <span data-testid="noto" /> }))
 vi.mock('@/hooks/use-assistant', () => ({
   useAssistant: (options: { active: boolean }) => {
@@ -25,6 +28,7 @@ function assistant(overrides: Record<string, unknown> = {}) {
     conversationId: null,
     messages: [],
     pendingActions: [],
+    surfaces: [],
     pointTarget: null,
     clearPoint: vi.fn(),
     pointAt: vi.fn(),
@@ -382,11 +386,125 @@ describe('AssistantDrawer', () => {
     open()
 
     expect(screen.getByText('Save Week 1 to your saved posts')).toBeTruthy()
+    // A card saved before buttons had their own words still says Do it.
     fireEvent.click(screen.getByRole('button', { name: 'Do it' }))
-    expect(mocks.assistant.confirm).toHaveBeenCalledWith('a1')
+    expect(mocks.assistant.confirm).toHaveBeenCalledWith('a1', undefined)
 
     fireEvent.click(screen.getByRole('button', { name: 'Not now' }))
     expect(mocks.assistant.cancel).toHaveBeenCalledWith('a1')
+  })
+
+  it('names the confirm button after what it does', () => {
+    mocks.assistant = assistant({
+      pendingActions: [
+        { id: 'a1', summary: 'Save Week 1', confirmLabel: 'Save post', editable: [] },
+      ],
+    })
+    render(<AssistantDrawer />)
+    open()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save post' }))
+    expect(mocks.assistant.confirm).toHaveBeenCalledWith('a1', undefined)
+    expect(screen.queryByRole('button', { name: 'Do it' })).toBeNull()
+  })
+
+  it('draws what Noto drew under the reply it belongs to', async () => {
+    mocks.assistant = assistant({
+      messages: [
+        { key: 'a1', role: 'assistant', content: 'Which one?', steps: [], sources: [], points: [] },
+      ],
+      surfaces: [
+        {
+          id: 's1',
+          kind: 'choice',
+          turnKey: 'a1',
+          answers: ['CSC102', 'CSC209'],
+          messages: [
+            {
+              version: '1.0',
+              createSurface: {
+                surfaceId: 'choice',
+                catalogId: 'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json',
+              },
+            },
+            {
+              version: '1.0',
+              updateComponents: {
+                surfaceId: 'choice',
+                components: [
+                  { id: 'root', component: 'Column', children: ['question', 'option_0'] },
+                  { id: 'question', component: 'Text', text: 'Which course?' },
+                  {
+                    id: 'option_0',
+                    component: 'Button',
+                    child: 'option_0_label',
+                    action: { event: { name: 'pick', context: { index: 1 } } },
+                  },
+                  { id: 'option_0_label', component: 'Text', text: 'CSC209' },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+    })
+    render(<AssistantDrawer />)
+    open()
+
+    expect(await screen.findByText('Which course?')).toBeTruthy()
+    // A pick is the student's next message, sent like a typed one.
+    fireEvent.click(screen.getByRole('button', { name: 'CSC209' }))
+    await waitFor(() =>
+      expect(mocks.assistant.send).toHaveBeenCalledWith('CSC209', { route: '/feed' }),
+    )
+  })
+
+  it('does not take a pick while a reply is on its way', async () => {
+    mocks.assistant = assistant({
+      isPending: true,
+      messages: [
+        { key: 'a1', role: 'assistant', content: 'Which one?', steps: [], sources: [], points: [] },
+      ],
+      surfaces: [
+        {
+          id: 's1',
+          kind: 'choice',
+          turnKey: 'a1',
+          answers: ['CSC209'],
+          messages: [
+            {
+              version: '1.0',
+              createSurface: {
+                surfaceId: 'choice',
+                catalogId: 'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json',
+              },
+            },
+            {
+              version: '1.0',
+              updateComponents: {
+                surfaceId: 'choice',
+                components: [
+                  { id: 'root', component: 'Column', children: ['option_0'] },
+                  {
+                    id: 'option_0',
+                    component: 'Button',
+                    child: 'option_0_label',
+                    action: { event: { name: 'pick', context: { index: 0 } } },
+                  },
+                  { id: 'option_0_label', component: 'Text', text: 'CSC209' },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+    })
+    render(<AssistantDrawer />)
+    open()
+
+    fireEvent.click(await screen.findByRole('button', { name: 'CSC209' }))
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(mocks.assistant.send).not.toHaveBeenCalled()
   })
 
   it('shows a card and an answered action under the reply that proposed them', () => {

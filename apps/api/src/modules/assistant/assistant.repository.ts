@@ -185,6 +185,7 @@ export class AssistantRepository {
     tool: string
     args: Record<string, unknown>
     summary: string
+    confirmLabel: string
     targetType: string
     targetId: string
   }) {
@@ -201,12 +202,21 @@ export class AssistantRepository {
 
   /**
    * Moves a PENDING action to its decision in one statement, so two clicks can't both get
-   * through. False when it was no longer pending.
+   * through. False when it was no longer pending. `edited` saves the student's changes from the
+   * card in the same statement, so what runs is exactly what was claimed.
    */
-  async claimAction(id: string, status: 'RUNNING' | 'CANCELLED') {
+  async claimAction(
+    id: string,
+    status: 'RUNNING' | 'CANCELLED',
+    edited?: { args: Record<string, unknown>; summary: string },
+  ) {
     const { count } = await this.prisma.assistantAction.updateMany({
       where: { id, status: 'PENDING' },
-      data: { status, decidedAt: new Date() },
+      data: {
+        status,
+        decidedAt: new Date(),
+        ...(edited && { args: edited.args as Prisma.InputJsonValue, summary: edited.summary }),
+      },
     })
     return count === 1
   }
@@ -246,6 +256,31 @@ export class AssistantRepository {
     })
   }
 
+  createSurface(data: {
+    conversationId: string
+    kind: string
+    messages: unknown[]
+    answers?: unknown
+  }) {
+    return this.prisma.assistantSurface.create({
+      data: {
+        conversationId: data.conversationId,
+        kind: data.kind,
+        messages: data.messages as Prisma.InputJsonValue,
+        ...(data.answers !== undefined && { answers: data.answers as Prisma.InputJsonValue }),
+      },
+      select: { id: true },
+    })
+  }
+
+  listSurfaces(conversationId: string) {
+    return this.prisma.assistantSurface.findMany({
+      where: { conversationId },
+      orderBy: { createdAt: 'asc' },
+      select: { id: true, kind: true, messages: true, answers: true, createdAt: true },
+    })
+  }
+
   listActions(conversationId: string) {
     return this.prisma.assistantAction.findMany({
       where: { conversationId },
@@ -253,7 +288,9 @@ export class AssistantRepository {
       select: {
         id: true,
         tool: true,
+        args: true,
         summary: true,
+        confirmLabel: true,
         status: true,
         result: true,
         createdAt: true,

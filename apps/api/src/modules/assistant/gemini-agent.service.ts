@@ -1,8 +1,13 @@
 import { Injectable, Logger, ServiceUnavailableException } from '@nestjs/common'
 import { ConfigService } from '@nestjs/config'
 import { ApiError, GoogleGenAI, type Content, type Part } from '@google/genai'
-import type { GeminiDeclaration, ToolOutcome } from '@/modules/agent-tools/agent-tools.service'
+import type {
+  EditableValue,
+  GeminiDeclaration,
+  ToolOutcome,
+} from '@/modules/agent-tools/agent-tools.service'
 import type { SourcePost } from '@/modules/agent-tools/agent-tool.types'
+import type { A2uiMessage, SurfaceKind } from '@/modules/agent-tools/surfaces/surface.types'
 
 export const DEFAULT_ASSISTANT_MODEL = 'gemini-3.8-flash'
 /** Function runs per message before Gemini has to answer with what it has. */
@@ -16,8 +21,15 @@ export type AgentEvent =
   | { type: 'text'; delta: string }
   | { type: 'tool_call'; name: string; label: string }
   | { type: 'sources'; posts: SourcePost[] }
-  | { type: 'action'; id: string; summary: string }
+  | {
+      type: 'action'
+      id: string
+      summary: string
+      confirmLabel: string
+      editable: EditableValue[]
+    }
   | { type: 'point'; target: string }
+  | { type: 'surface'; id: string; kind: SurfaceKind; messages: A2uiMessage[]; answers?: unknown }
   | { type: 'turns'; contents: Content[] }
 
 /** The functions Gemini may call during one reply, already bound to the student. */
@@ -89,7 +101,7 @@ export class GeminiAgentService {
     const produced: Content[] = []
     let runs = 0
     let sentText = false
-    // A card or a ring on the page is an answer too, even without words.
+    // A card, a drawn surface or a ring on the page is an answer too, even without words.
     let showedSomething = false
     let blocked = false
     const seenSources = new Set<string>()
@@ -169,7 +181,10 @@ export class GeminiAgentService {
         const outcome = await toolset.run(name, args ?? {})
         if (outcome.action) yield { type: 'action', ...outcome.action }
         if (outcome.point) yield { type: 'point', target: outcome.point }
-        if (outcome.action || outcome.point) showedSomething = true
+        // Only a saved surface is shown: one without an id would be gone when the chat reopens.
+        const surface = outcome.surface?.id ? { ...outcome.surface, id: outcome.surface.id } : null
+        if (surface) yield { type: 'surface', ...surface }
+        if (outcome.action || outcome.point || surface) showedSomething = true
         for (const post of outcome.sources) {
           if (seenSources.has(post.id)) continue
           seenSources.add(post.id)

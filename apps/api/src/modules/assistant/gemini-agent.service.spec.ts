@@ -450,6 +450,56 @@ describe('GeminiAgentService', () => {
       expect(events).toContainEqual({ type: 'point', target: 'share_note' })
     })
 
+    const QUIZ_SURFACE = {
+      kind: 'practice_quiz' as const,
+      messages: [{ version: '1.0', createSurface: { surfaceId: 's' } }],
+      answers: [{ correct: 0 }],
+    }
+
+    it('streams a saved surface, and counts it as an answer without words', async () => {
+      generateContentStream
+        .mockResolvedValueOnce(chunks(callChunk(callPart('practice_quiz', { postId: 'p1' }))))
+        .mockResolvedValueOnce(chunks())
+      const run = jest.fn().mockResolvedValue({
+        result: { shown: 'practice quiz' },
+        sources: [],
+        surface: { ...QUIZ_SURFACE, id: 's1' },
+      })
+
+      const events = await collect(
+        service().stream([{ role: 'user', parts: [{ text: 'q' }] }], 'p', undefined, {
+          declarations: DECLARATIONS,
+          run,
+          label: () => 'Writing questions…',
+        }),
+      )
+
+      expect(events).toContainEqual({ type: 'surface', id: 's1', ...QUIZ_SURFACE })
+      // The quiz is the answer: no "couldn't find an answer" under it.
+      expect(events.some((e) => e.type === 'text')).toBe(false)
+    })
+
+    it('does not stream a surface that was not saved', async () => {
+      generateContentStream
+        .mockResolvedValueOnce(chunks(callChunk(callPart('practice_quiz', { postId: 'p1' }))))
+        .mockResolvedValueOnce(chunks(textChunk('Here is a quiz.')))
+      const run = jest.fn().mockResolvedValue({
+        result: { shown: 'practice quiz' },
+        sources: [],
+        surface: QUIZ_SURFACE,
+      })
+
+      const events = await collect(
+        service().stream([{ role: 'user', parts: [{ text: 'q' }] }], 'p', undefined, {
+          declarations: DECLARATIONS,
+          run,
+          label: () => 'Writing questions…',
+        }),
+      )
+
+      expect(events.some((e) => e.type === 'surface')).toBe(false)
+    })
+
     it('lists each source post once per reply, even when two steps used it', async () => {
       generateContentStream
         .mockResolvedValueOnce(chunks(callChunk(callPart('search_posts', {}))))

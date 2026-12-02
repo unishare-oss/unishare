@@ -917,6 +917,13 @@ describe('PostsService', () => {
       await expect(service.practiceQuiz('p2', {}, ALL)).rejects.toThrow(ServiceUnavailableException)
     })
 
+    it('treats a model that returns no questions as a failed generation, not an empty quiz', async () => {
+      givenChatablePostWithSummary()
+      aiSummaryMock.generateQuizQuestions.mockResolvedValue([])
+
+      await expect(service.practiceQuiz('p2', {}, ALL)).rejects.toThrow(BadGatewayException)
+    })
+
     it('reports any other generation failure as a bad gateway', async () => {
       givenChatablePostWithSummary()
       aiSummaryMock.generateQuizQuestions.mockRejectedValue(new Error('Invalid response format'))

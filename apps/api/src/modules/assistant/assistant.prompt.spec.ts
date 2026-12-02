@@ -16,6 +16,14 @@ describe('assistantSystemPrompt', () => {
     expect(prompt).toContain('point_at')
   })
 
+  it('names the functions that draw something, and has Noto wait after asking to pick', () => {
+    for (const name of ['practice_quiz', 'show_flashcards', 'ask_choice']) {
+      expect(prompt).toContain(name)
+    }
+    expect(prompt).toMatch(/don.t repeat it in words/i)
+    expect(prompt).toMatch(/after ask_choice, stop/i)
+  })
+
   it('has Noto name the control but not where it sits, which differs between phone and computer', () => {
     expect(prompt).toMatch(/never write .click here./i)
     expect(prompt).toMatch(/name the control/i)

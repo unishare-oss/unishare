@@ -4,13 +4,18 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import type { PageContext } from '@/lib/assistant/page-context'
 import { ApiError } from '@/src/lib/api/fetcher'
-import { streamAssistantMessage } from '@/src/lib/api/assistant-stream'
+import {
+  streamAssistantMessage,
+  type EditableField,
+  type SurfaceKind,
+} from '@/src/lib/api/assistant-stream'
 import {
   assistantControllerCancelAction,
   assistantControllerConfirmAction,
   assistantControllerCreateConversation,
   assistantControllerGetMessages,
   assistantControllerListActions,
+  assistantControllerListSurfaces,
   assistantControllerRemove,
   assistantControllerRename,
   getAssistantControllerListConversationsQueryKey,
@@ -37,9 +42,27 @@ export interface AssistantTurn {
 export interface PendingAction {
   id: string
   summary: string
+  /** What the confirm button says: "Post comment". */
+  confirmLabel: string
+  /** Words the student may change on the card before confirming. */
+  editable: EditableField[]
   /** The reply that proposed it, so its card shows under that reply. */
   turnKey?: string
 }
+
+/** Something Noto drew under a reply: a quiz, flashcards, choices, a list. */
+export interface AssistantSurfaceView {
+  id: string
+  kind: SurfaceKind
+  messages: Record<string, unknown>[]
+  /** What the student checks or reveals, kept outside the surface. */
+  answers?: unknown
+  /** The reply it belongs to. */
+  turnKey?: string
+}
+
+/** The button of a card saved before each card said what its button does. */
+const DEFAULT_CONFIRM_LABEL = 'Do it'
 
 /** What happened to an action after the student answered it, under the reply that proposed it. */
 export interface ActionNote {
@@ -107,6 +130,7 @@ export function useAssistant({ active }: { active: boolean }) {
   const [conversationId, setConversationId] = useState<string | null>(readStored)
   const [messages, setMessages] = useState<AssistantTurn[]>([])
   const [pendingActions, setPendingActions] = useState<PendingAction[]>([])
+  const [surfaces, setSurfaces] = useState<AssistantSurfaceView[]>([])
   const [actionNotes, setActionNotes] = useState<ActionNote[]>([])
   const [isPending, setIsPending] = useState(false)
   const [unavailable, setUnavailable] = useState(false)
@@ -141,6 +165,7 @@ export function useAssistant({ active }: { active: boolean }) {
     remember(id)
     setMessages([])
     setPendingActions([])
+    setSurfaces([])
     setActionNotes([])
     setError(null)
     setFailedLoad(null)
@@ -164,9 +189,10 @@ export function useAssistant({ active }: { active: boolean }) {
     async (id: string, token: number) => {
       setIsLoading(true)
       try {
-        const [history, actions] = await Promise.all([
+        const [history, actions, drawn] = await Promise.all([
           assistantControllerGetMessages(id),
           assistantControllerListActions(id),
+          assistantControllerListSurfaces(id),
         ])
         if (selection.current !== token) return
         const replies = history.data
@@ -192,7 +218,22 @@ export function useAssistant({ active }: { active: boolean }) {
         setPendingActions(
           saved
             .filter((a) => a.status === 'PENDING' && !answering.current.has(a.id))
-            .map((a) => ({ id: a.id, summary: a.summary, turnKey: a.turnKey })),
+            .map((a) => ({
+              id: a.id,
+              summary: a.summary,
+              confirmLabel: a.confirmLabel || DEFAULT_CONFIRM_LABEL,
+              editable: a.editable ?? [],
+              turnKey: a.turnKey,
+            })),
+        )
+        setSurfaces(
+          drawn.data.map((s) => ({
+            id: s.id,
+            kind: s.kind,
+            messages: s.messages,
+            answers: s.answers ?? undefined,
+            turnKey: replyFor(String(s.createdAt), replies),
+          })),
         )
         setActionNotes(
           saved
@@ -321,8 +362,29 @@ export function useAssistant({ active }: { active: boolean }) {
           } else if (event.type === 'action') {
             setPendingActions((prev) => [
               ...prev,
-              { id: event.id, summary: event.summary, turnKey: replyKey },
+              {
+                id: event.id,
+                summary: event.summary,
+                confirmLabel: event.confirmLabel || DEFAULT_CONFIRM_LABEL,
+                editable: event.editable ?? [],
+                turnKey: replyKey,
+              },
             ])
+          } else if (event.type === 'surface') {
+            setSurfaces((prev) =>
+              prev.some((s) => s.id === event.id)
+                ? prev
+                : [
+                    ...prev,
+                    {
+                      id: event.id,
+                      kind: event.kind,
+                      messages: event.messages,
+                      answers: event.answers,
+                      turnKey: replyKey,
+                    },
+                  ],
+            )
           }
         }
       } catch (err) {
@@ -338,7 +400,7 @@ export function useAssistant({ active }: { active: boolean }) {
   )
 
   const decide = useCallback(
-    async (id: string, choice: 'confirm' | 'cancel') => {
+    async (id: string, choice: 'confirm' | 'cancel', edits?: Record<string, string>) => {
       const owner = conversationId
       const card = pendingActions.find((a) => a.id === id)
       answering.current.set(id, card?.turnKey)
@@ -347,7 +409,13 @@ export function useAssistant({ active }: { active: boolean }) {
       // Shown only in the card's own chat, if that chat is open when the answer comes back (also
       // after leaving and reopening it). One line per card: a second answer replaces the first.
       // `cardBack` puts the card back when the answer never reached the server.
-      const show = (text: string, { unknown = false, cardBack = '' } = {}) => {
+      const show = (
+        text: string,
+        {
+          unknown = false,
+          cardBack = null,
+        }: { unknown?: boolean; cardBack?: Omit<PendingAction, 'turnKey'> | null } = {},
+      ) => {
         const turnKey = answering.current.get(id)
         answering.current.delete(id)
         if (openId.current !== owner) return
@@ -357,14 +425,14 @@ export function useAssistant({ active }: { active: boolean }) {
         ])
         setPendingActions((prev) => {
           const rest = prev.filter((a) => a.id !== id)
-          return cardBack ? [...rest, { id, summary: cardBack, turnKey }] : rest
+          return cardBack ? [...rest, { ...cardBack, turnKey }] : rest
         })
       }
 
       try {
         const res =
           choice === 'confirm'
-            ? await assistantControllerConfirmAction(id)
+            ? await assistantControllerConfirmAction(id, edits ? { edits } : {})
             : await assistantControllerCancelAction(id)
         const outcome = res.data as { status: string; error?: string }
         show(outcomeText(outcome.status, outcome.error), { unknown: outcome.status === 'RUNNING' })
@@ -386,7 +454,24 @@ export function useAssistant({ active }: { active: boolean }) {
             lookup.ok
               ? fallback
               : 'Couldn’t reach Unishare, so this may not have gone through. Try again.',
-            { cardBack: (lookup.ok && lookup.saved?.summary) || card?.summary || '' },
+            {
+              cardBack:
+                lookup.ok && lookup.saved
+                  ? {
+                      id,
+                      summary: lookup.saved.summary,
+                      confirmLabel: lookup.saved.confirmLabel || DEFAULT_CONFIRM_LABEL,
+                      editable: lookup.saved.editable ?? [],
+                    }
+                  : card
+                    ? {
+                        id,
+                        summary: card.summary,
+                        confirmLabel: card.confirmLabel,
+                        editable: card.editable,
+                      }
+                    : null,
+            },
           )
           return
         }
@@ -472,6 +557,7 @@ export function useAssistant({ active }: { active: boolean }) {
     conversationId,
     messages,
     pendingActions,
+    surfaces,
     actionNotes,
     isPending,
     isLoading,
@@ -484,7 +570,7 @@ export function useAssistant({ active }: { active: boolean }) {
     send,
     openConversation,
     newChat,
-    confirm: (id: string) => decide(id, 'confirm'),
+    confirm: (id: string, edits?: Record<string, string>) => decide(id, 'confirm', edits),
     cancel: (id: string) => decide(id, 'cancel'),
     recheck,
     removeConversation,

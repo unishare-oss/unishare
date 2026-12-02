@@ -7,13 +7,39 @@ import { ApiError } from './fetcher'
  * this is written by hand next to the generated client.
  */
 
+/** A field the confirm card lets the student change. Mirrors `EditableValue` in agent-tools. */
+export interface EditableField {
+  key: string
+  label: string
+  value: string
+  maxLength: number
+  required: boolean
+  multiline: boolean
+}
+
+/** What a surface draws. Mirrors `SurfaceKind` in agent-tools/surfaces/surface.types.ts. */
+export type SurfaceKind = 'practice_quiz' | 'flashcards' | 'choice' | 'exams' | 'courses'
+
 /** Mirrors `AssistantStreamEvent` in apps/api/src/modules/assistant/assistant.service.ts. */
 export type AssistantStreamEvent =
   | { type: 'text'; delta: string }
   | { type: 'tool_call'; name: string; label: string }
   | { type: 'sources'; posts: { id: string; title: string }[] }
-  | { type: 'action'; id: string; summary: string }
+  | {
+      type: 'action'
+      id: string
+      summary: string
+      confirmLabel: string
+      editable: EditableField[]
+    }
   | { type: 'point'; target: string }
+  | {
+      type: 'surface'
+      id: string
+      kind: SurfaceKind
+      messages: Record<string, unknown>[]
+      answers?: unknown
+    }
   | { type: 'done'; messageId: string }
 
 type WireEvent = AssistantStreamEvent | { type: 'error'; status: number; message: string }

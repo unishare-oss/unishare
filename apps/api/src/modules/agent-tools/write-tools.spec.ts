@@ -1,5 +1,7 @@
 import { NotFoundException } from '@nestjs/common'
+import { COMMENT_LIMITS, REQUEST_LIMITS } from '@unishare/config'
 import { writeTools } from './write-tools'
+import { editableFields } from './fields'
 import type { AgentTool, ToolContext } from './agent-tool.types'
 
 const SCOPE = { kind: 'university' as const, universityId: 'k' }
@@ -58,13 +60,20 @@ describe('write tools', () => {
         'comment_on_post',
         { postId: 'p1', body: 'Thanks!' },
         'Comment “Thanks!” on Week 1: Variables',
+        'Post comment',
       ],
-      ['react_to_post', { postId: 'p1', type: 'HELPFUL' }, 'React HELPFUL to Week 1: Variables'],
-      ['save_post', { postId: 'p1' }, 'Save Week 1: Variables'],
-      ['unsave_post', { postId: 'p1' }, 'Remove Week 1: Variables from saved'],
-    ])('%s', async (name, input, summary) => {
+      [
+        'react_to_post',
+        { postId: 'p1', type: 'HELPFUL' },
+        'React Helpful to Week 1: Variables',
+        'React Helpful',
+      ],
+      ['save_post', { postId: 'p1' }, 'Save Week 1: Variables', 'Save post'],
+      ['unsave_post', { postId: 'p1' }, 'Remove Week 1: Variables from saved', 'Remove from saved'],
+    ])('%s', async (name, input, summary, confirmLabel) => {
       await expect(tools[name].describe!(CTX, input)).resolves.toEqual({
         summary,
+        confirmLabel,
         targetType: 'post',
         targetId: 'p1',
       })
@@ -76,18 +85,20 @@ describe('write tools', () => {
       )
     })
 
-    // Reacting toggles: the same reaction again removes it, so the card says what Do it will do.
+    // Reacting toggles: the same reaction again removes it, so the card and its button say what
+    // confirming will do.
     it.each([
-      ['HELPFUL', 'Remove your HELPFUL from Week 1: Variables'],
-      ['LIKE', 'Change your reaction on Week 1: Variables from HELPFUL to LIKE'],
+      ['HELPFUL', 'Remove your Helpful from Week 1: Variables', 'Remove reaction'],
+      ['LOVE', 'Change your reaction on Week 1: Variables from Helpful to Love', 'Change to Love'],
     ])(
       'react_to_post says what %s does when the student already reacted',
-      async (type, summary) => {
+      async (type, summary, confirmLabel) => {
         deps.posts.findOne.mockResolvedValue({ ...POST, userReaction: 'HELPFUL' })
 
         const described = await tools.react_to_post.describe!(CTX, { postId: 'p1', type })
 
         expect(described.summary).toBe(summary)
+        expect(described.confirmLabel).toBe(confirmLabel)
       },
     )
 
@@ -98,6 +109,7 @@ describe('write tools', () => {
       })
       expect(described).toEqual({
         summary: 'Ask for “Hash table notes” in CSC209',
+        confirmLabel: 'Send request',
         targetType: 'course',
         targetId: 'c209',
         args: { courseCode: 'csc209', title: 'Hash table notes', courseId: 'c209' },
@@ -169,10 +181,55 @@ describe('write tools', () => {
     })
   })
 
+  it('marks what the student may change on the card: the words, never the target', () => {
+    const keys = (name: string) => editableFields(tools[name].input).map((f) => f.key)
+    expect(editableFields(tools.comment_on_post.input)).toEqual([
+      {
+        key: 'body',
+        label: 'Comment',
+        maxLength: COMMENT_LIMITS.contentMax,
+        required: true,
+        multiline: true,
+      },
+    ])
+    expect(editableFields(tools.create_request.input)).toEqual([
+      {
+        key: 'title',
+        label: 'What you need',
+        maxLength: REQUEST_LIMITS.titleMax,
+        required: true,
+        multiline: false,
+      },
+      {
+        key: 'description',
+        label: 'Details',
+        maxLength: REQUEST_LIMITS.descriptionMax,
+        required: false,
+        multiline: true,
+      },
+    ])
+    for (const name of ['react_to_post', 'save_post', 'unsave_post']) expect(keys(name)).toEqual([])
+  })
+
   it('limits comments to 2000 characters and only known reactions', () => {
     expect(
       tools.comment_on_post.input.safeParse({ postId: 'p', body: 'a'.repeat(2001) }).success,
     ).toBe(false)
     expect(tools.react_to_post.input.safeParse({ postId: 'p', type: 'ANGRY' }).success).toBe(false)
+  })
+
+  it('takes its limits from @unishare/config, counted in characters like the web', () => {
+    const body = (text: string) =>
+      tools.comment_on_post.input.safeParse({ postId: 'p', body: text }).success
+    // 2000 emoji are 4000 UTF-16 units but 2000 characters, which the comment form allows.
+    expect(body('😀'.repeat(COMMENT_LIMITS.contentMax))).toBe(true)
+    expect(body('😀'.repeat(COMMENT_LIMITS.contentMax + 1))).toBe(false)
+    expect(body('   ')).toBe(false)
+
+    const request = (title: string, description?: string) =>
+      tools.create_request.input.safeParse({ courseCode: 'CSC209', title, description }).success
+    expect(request('a'.repeat(REQUEST_LIMITS.titleMax))).toBe(true)
+    expect(request('a'.repeat(REQUEST_LIMITS.titleMax + 1))).toBe(false)
+    expect(request('Notes', 'a'.repeat(REQUEST_LIMITS.descriptionMax + 1))).toBe(false)
   })
 })

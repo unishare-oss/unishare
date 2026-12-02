@@ -1,6 +1,7 @@
 import type { z } from 'zod'
 import type { UniversityScope } from '@/common/university-scope'
 import type { McpAuthSession } from '@/modules/mcp/dto/mcp-auth-session.dto'
+import type { Surface } from './surfaces/surface.types'
 
 /** Who a tool runs as. Built from the Better Auth session (Assistant) or the MCP token. */
 export interface ToolContext {
@@ -23,6 +24,8 @@ export interface SourcePost {
 /** What a write tool would do, in plain words, before the student confirms it (US-43). */
 export interface WriteDescription {
   summary: string
+  /** The card's confirm button, saying what it does: "Post comment", "Save post". */
+  confirmLabel: string
   targetType: 'post' | 'course'
   targetId: string
   /** The arguments to save, when describing found more (a course id from a course code). */
@@ -59,4 +62,13 @@ export interface AgentTool<I = any> {
   describe?(ctx: ToolContext, input: I): Promise<WriteDescription>
   /** The posts a result used, for the links under the Assistant's answer. */
   sources?(result: unknown): SourcePost[]
+  /** A control for the page to point at (US-44). */
+  point?(input: I): string
+  /** Something to draw under the Assistant's answer from a result, such as a quiz or a list. */
+  surface?(result: unknown, input: I): Surface | undefined
+  /**
+   * What Gemini reads of a result, when that differs from the result: a drawn quiz is "shown, 3
+   * questions" to Gemini, not its A2UI messages.
+   */
+  forModel?(result: unknown, input: I): unknown
 }

@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   create: vi.fn(),
   getMessages: vi.fn(),
   listActions: vi.fn(),
+  listSurfaces: vi.fn(),
   confirm: vi.fn(),
   cancel: vi.fn(),
   remove: vi.fn(),
@@ -51,6 +52,7 @@ vi.mock('@/src/lib/api/generated/assistant/assistant', () => ({
   assistantControllerCreateConversation: mocks.create,
   assistantControllerGetMessages: mocks.getMessages,
   assistantControllerListActions: mocks.listActions,
+  assistantControllerListSurfaces: mocks.listSurfaces,
   assistantControllerConfirmAction: mocks.confirm,
   assistantControllerCancelAction: mocks.cancel,
   assistantControllerRemove: mocks.remove,
@@ -85,6 +87,7 @@ describe('useAssistant', () => {
     mocks.streamError = null
     mocks.create.mockResolvedValue({ data: { id: 'c1', title: 'New chat' } })
     mocks.listActions.mockResolvedValue({ data: [] })
+    mocks.listSurfaces.mockResolvedValue({ data: [] })
   })
 
   it('starts a conversation on the first message and sends the page with it', async () => {
@@ -143,7 +146,7 @@ describe('useAssistant', () => {
 
     await act(() => result.current.confirm('a1'))
 
-    expect(mocks.confirm).toHaveBeenCalledWith('a1')
+    expect(mocks.confirm).toHaveBeenCalledWith('a1', {})
     expect(result.current.pendingActions).toEqual([])
     expect(result.current.actionNotes).toEqual([
       expect.objectContaining({ id: 'a1', text: 'Done.' }),
@@ -162,7 +165,7 @@ describe('useAssistant', () => {
     await act(() => result.current.send('Save it', null))
     const reply = result.current.messages[1]
     expect(result.current.pendingActions).toEqual([
-      { id: 'a1', summary: 'Save Week 1', turnKey: reply.key },
+      { id: 'a1', summary: 'Save Week 1', confirmLabel: 'Do it', editable: [], turnKey: reply.key },
     ])
 
     await act(() => result.current.cancel('a1'))
@@ -221,7 +224,7 @@ describe('useAssistant', () => {
 
     expect(result.current.actionNotes).toEqual([{ id: 'a1', text: 'Cancelled.', turnKey: 'm2' }])
     expect(result.current.pendingActions).toEqual([
-      { id: 'a2', summary: 'Save Week 2', turnKey: 'm4' },
+      { id: 'a2', summary: 'Save Week 2', confirmLabel: 'Do it', editable: [], turnKey: 'm4' },
     ])
   })
 

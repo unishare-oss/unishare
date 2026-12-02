@@ -30,7 +30,9 @@ import { ASSISTANT_LIMITS } from '@unishare/config'
 import { AiComposer } from '@/components/ai/ai-composer'
 import { AiMessage, AiThinking } from '@/components/ai/ai-message'
 import { Notice } from '@/components/shared/notice'
-import { useAssistant, type AssistantTurn, type PendingAction } from '@/hooks/use-assistant'
+import { ActionCard } from '@/components/assistant/assistant-action-card'
+import { AssistantSurface } from '@/components/assistant/assistant-surface'
+import { useAssistant, type AssistantTurn } from '@/hooks/use-assistant'
 import { useMediaQuery } from '@/hooks/use-media-query'
 import { inertOutside } from '@/lib/dom/inert-outside'
 import { pageContextFor } from '@/lib/assistant/page-context'
@@ -171,32 +173,6 @@ function SourcesConsulted({ sources }: { sources: { id: string; title: string }[
   )
 }
 
-function ActionCard({
-  action,
-  onConfirm,
-  onCancel,
-}: {
-  action: PendingAction
-  onConfirm: () => void
-  onCancel: () => void
-}) {
-  return (
-    <div className="grid gap-3 rounded-xl bg-brand-soft/60 p-4">
-      <p className="text-[15px] leading-snug wrap-break-word whitespace-pre-line text-ink">
-        {action.summary}
-      </p>
-      <div className="flex items-center gap-2">
-        <Button size="sm" className="max-md:h-11" variant="brand" onClick={onConfirm}>
-          Do it
-        </Button>
-        <Button size="sm" variant="neutral" className="max-md:h-11" onClick={onCancel}>
-          Not now
-        </Button>
-      </div>
-    </div>
-  )
-}
-
 function PastChats({ assistant, onPicked }: { assistant: Assistant; onPicked: () => void }) {
   const [editing, setEditing] = useState<string | null>(null)
   const [deleting, setDeleting] = useState<string | null>(null)
@@ -322,26 +298,50 @@ function Conversation({
   onAsk,
   onPost,
   onOpenControl,
+  onLeave,
 }: {
   assistant: Assistant
   onAsk: (text: string) => void
   onPost: boolean
   onOpenControl: (target: string) => void
+  /** The student opened a page from a surface: on a phone the drawer gets out of the way. */
+  onLeave: () => void
 }) {
   const bottomRef = useRef<HTMLDivElement>(null)
   const { messages, isPending } = assistant
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ block: 'nearest' })
-  }, [messages, assistant.pendingActions, assistant.actionNotes])
+  }, [messages, assistant.pendingActions, assistant.actionNotes, assistant.surfaces])
 
   // Each card and each answered action stays under the reply that proposed it. One whose reply
   // isn't on screen yet (it arrived before any text) goes at the end until the reply shows.
   const shownKeys = new Set(messages.map((m) => m.key))
   const belongsTo = (turnKey: string | undefined, key: string | null) =>
     key === null ? !turnKey || !shownKeys.has(turnKey) : turnKey === key
+  // Only the newest reply's choices can still be answered, and not while a reply is on its way
+  // or with no messages left today: a pick is the student's next message.
+  const lastReply = [...messages].reverse().find((m) => m.role === 'assistant')?.key
+  const canPick = !isPending && assistant.remainingToday !== 0
+  const surfacesFor = (key: string | null) =>
+    assistant.surfaces
+      .filter((surface) => belongsTo(surface.turnKey, key))
+      .map((surface) => (
+        <div key={surface.id} className="mt-1 min-w-0">
+          <AssistantSurface
+            surface={surface}
+            onPick={
+              canPick && (key === null || key === lastReply) && messages.at(-1)?.key === lastReply
+                ? onAsk
+                : undefined
+            }
+            onNavigate={onLeave}
+          />
+        </div>
+      ))
   const actionsFor = (key: string | null) => (
     <>
+      {surfacesFor(key)}
       {assistant.actionNotes
         .filter((note) => belongsTo(note.turnKey, key))
         .map((note) =>
@@ -370,7 +370,7 @@ function Conversation({
           <div key={action.id} className="mt-1">
             <ActionCard
               action={action}
-              onConfirm={() => void assistant.confirm(action.id)}
+              onConfirm={(edits) => void assistant.confirm(action.id, edits)}
               onCancel={() => void assistant.cancel(action.id)}
             />
           </div>
@@ -649,6 +649,9 @@ export function AssistantDrawer() {
   // Uses the control Noto pointed at. On a phone the drawer covers the page, so it closes.
   // A link opens its page by itself. The search box is used where it is, so it gets focus. On a
   // phone the drawer covers the page, so it closes either way.
+  const closeOnPhone = () => {
+    if (window.matchMedia?.('(max-width: 767px)').matches) setOpen(false)
+  }
   const openControl = (target: string) => {
     assistant.clearPoint()
     if (!guideControl(target)?.href) {
@@ -657,7 +660,7 @@ export function AssistantDrawer() {
       // Closing gives focus back to where it was; here that is the field just focused.
       if (field) focusBefore.current = field
     }
-    if (window.matchMedia?.('(max-width: 767px)').matches) setOpen(false)
+    closeOnPhone()
   }
   const turnedOff = assistant.enabled === false
   // Every message would be refused until midnight UTC, so the box makes way for when it's back.
@@ -760,6 +763,7 @@ export function AssistantDrawer() {
                 onAsk={ask}
                 onPost={Boolean(context?.postId)}
                 onOpenControl={openControl}
+                onLeave={closeOnPhone}
               />
             )}
           </div>

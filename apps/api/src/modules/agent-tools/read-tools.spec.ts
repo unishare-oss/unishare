@@ -156,10 +156,28 @@ describe('read tools', () => {
     expect(deps.myCourses.getForStudent).toHaveBeenCalledWith(CTX.user.id)
     expect(result).toEqual({
       courses: [
-        { code: 'CSC102', name: 'Intro' },
-        { code: 'CSC261', name: 'Statistics' },
+        { id: 'c1', code: 'CSC102', name: 'Intro' },
+        { id: 'c9', code: 'CSC261', name: 'Statistics' },
       ],
     })
+    // The same courses are drawn as a list with Open buttons.
+    const surface = tools.list_my_courses.surface!(result, {})
+    expect(surface?.kind).toBe('courses')
+    expect(JSON.stringify(surface?.messages)).toContain('"courseId":"c9"')
+  })
+
+  it('draws no list for an empty result', () => {
+    expect(tools.list_my_courses.surface!({ courses: [] }, {})).toBeUndefined()
+    expect(tools.list_my_exams.surface!({ exams: [] }, {})).toBeUndefined()
+  })
+
+  it('list_my_exams draws the exams it found', () => {
+    const surface = tools.list_my_exams.surface!(
+      { exams: [{ course: 'CSC102 Intro', title: 'Final', startsAt: '2026-12-10T02:00:00.000Z' }] },
+      {},
+    )
+    expect(surface?.kind).toBe('exams')
+    expect(JSON.stringify(surface?.messages)).toContain('2026-12-10T02:00:00.000Z')
   })
 
   it('list_my_courses explains when the student has no department', async () => {
