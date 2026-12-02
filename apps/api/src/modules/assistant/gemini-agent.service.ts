@@ -1,7 +1,11 @@
 import { Injectable, Logger, ServiceUnavailableException } from '@nestjs/common'
 import { ConfigService } from '@nestjs/config'
 import { ApiError, GoogleGenAI, type Content, type Part } from '@google/genai'
-import type { GeminiDeclaration, ToolOutcome } from '@/modules/agent-tools/agent-tools.service'
+import type {
+  EditableValue,
+  GeminiDeclaration,
+  ToolOutcome,
+} from '@/modules/agent-tools/agent-tools.service'
 import type { SourcePost } from '@/modules/agent-tools/agent-tool.types'
 import type { A2uiMessage, SurfaceKind } from '@/modules/agent-tools/surfaces/surface.types'
 
@@ -17,7 +21,13 @@ export type AgentEvent =
   | { type: 'text'; delta: string }
   | { type: 'tool_call'; name: string; label: string }
   | { type: 'sources'; posts: SourcePost[] }
-  | { type: 'action'; id: string; summary: string }
+  | {
+      type: 'action'
+      id: string
+      summary: string
+      confirmLabel: string
+      editable: EditableValue[]
+    }
   | { type: 'point'; target: string }
   | { type: 'surface'; id: string; kind: SurfaceKind; messages: A2uiMessage[]; answers?: unknown }
   | { type: 'turns'; contents: Content[] }

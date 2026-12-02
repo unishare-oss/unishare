@@ -24,6 +24,8 @@ export interface SourcePost {
 /** What a write tool would do, in plain words, before the student confirms it (US-43). */
 export interface WriteDescription {
   summary: string
+  /** The card's confirm button, saying what it does: "Post comment", "Save post". */
+  confirmLabel: string
   targetType: 'post' | 'course'
   targetId: string
   /** The arguments to save, when describing found more (a course id from a course code). */

@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ConflictException,
   ForbiddenException,
   HttpException,
@@ -20,6 +21,8 @@ import { GeminiAgentService, type AgentEvent, type AgentToolset } from './gemini
 import { assistantSystemPrompt, type PageContext } from './assistant.prompt'
 
 export const DAILY_MESSAGE_LIMIT = 50
+/** The confirm button of an action saved before each card said what its button does. */
+const DEFAULT_CONFIRM_LABEL = 'Do it'
 /** How many messages of a conversation Gemini sees. Older ones stay on the page. */
 const HISTORY_SIZE = 30
 const DEFAULT_TITLE = 'New chat'
@@ -245,6 +248,7 @@ export class AssistantService {
       tool: proposal.tool,
       args: proposal.args,
       summary: proposal.summary,
+      confirmLabel: proposal.confirmLabel,
       targetType: proposal.targetType,
       targetId: proposal.targetId,
     })
@@ -256,7 +260,12 @@ export class AssistantService {
         note: 'Nothing has changed yet. The student sees a card to confirm or cancel this.',
       },
       sources: [],
-      action: { id: action.id, summary: proposal.summary },
+      action: {
+        id: action.id,
+        summary: proposal.summary,
+        confirmLabel: proposal.confirmLabel,
+        editable: this.tools.editableFor(proposal.tool, proposal.args),
+      },
     }
   }
 
@@ -483,7 +492,13 @@ export class AssistantService {
   async listActions(conversationId: string, user: AssistantUser) {
     this.assertStudent(user)
     await this.ownConversation(conversationId, user)
-    return this.repo.listActions(conversationId)
+    const actions = await this.repo.listActions(conversationId)
+    // The arguments stay on the server; a waiting card gets the fields it may change.
+    return actions.map(({ args, confirmLabel, ...action }) => ({
+      ...action,
+      confirmLabel: confirmLabel ?? DEFAULT_CONFIRM_LABEL,
+      editable: action.status === 'PENDING' ? this.tools.editableFor(action.tool, args) : [],
+    }))
   }
 
   private async ownAction(id: string, user: AssistantUser) {
@@ -493,21 +508,30 @@ export class AssistantService {
   }
 
   /**
-   * The student's Confirm click: runs exactly the saved arguments, once, through the normal
-   * services with a fresh scope, and records it in the audit log. The action is RUNNING while the
-   * write runs and CONFIRMED only once it has finished. One left RUNNING (the server stopped
-   * midway, or its result could not be saved) is never run again: its write may have happened.
+   * The student's Confirm click: runs the saved arguments, with any changes they made on the
+   * card, once, through the normal services with a fresh scope, and records it in the audit log.
+   * The action is RUNNING while the write runs and CONFIRMED only once it has finished. One left
+   * RUNNING (the server stopped midway, or its result could not be saved) is never run again:
+   * its write may have happened.
    */
-  async confirmAction(id: string, user: AssistantUser) {
+  async confirmAction(id: string, user: AssistantUser, edits?: Record<string, unknown>) {
     this.assertStudent(user)
-    const action = await this.ownAction(id, user)
-    if (!(await this.repo.claimAction(id, 'RUNNING'))) {
+    const saved = await this.ownAction(id, user)
+    const ctx = this.contextFor(user)
+    // The student changed the card: the new words are checked and described again like a fresh
+    // proposal (which re-checks the target is visible), and saved with the claim.
+    const edited =
+      edits && Object.keys(edits).length > 0
+        ? await this.describeEdits(ctx, saved, edits)
+        : undefined
+    if (!(await this.repo.claimAction(id, 'RUNNING', edited))) {
       throw new ConflictException('This action was already decided')
     }
+    const action = edited ? { ...saved, ...edited } : saved
 
     let result: unknown
     try {
-      result = await this.tools.runConfirmed(this.contextFor(user), action.tool, action.args)
+      result = await this.tools.runConfirmed(ctx, action.tool, action.args)
     } catch (err) {
       // A refusal from the service says why (not found, forbidden), and nothing was saved. Anything
       // else may have come after a save (a comment, then its mention lookup failing), so the
@@ -536,12 +560,29 @@ export class AssistantService {
         actorId: user.id,
         targetType: action.targetType,
         targetId: action.targetId,
-        metadata: { via: 'assistant', actionId: id, args: action.args as Prisma.InputJsonValue },
+        metadata: {
+          via: 'assistant',
+          actionId: id,
+          args: action.args as Prisma.InputJsonValue,
+          ...(edited && { editedOnCard: true }),
+        },
       })
     } catch (err) {
       this.logger.error(`Assistant action ${id} ran but was not audited: ${String(err)}`)
     }
     return { id, status: 'CONFIRMED' as const, result: result ?? null }
+  }
+
+  /** A waiting action with the student's edits, checked and described, or a 400 saying why not. */
+  private async describeEdits(
+    ctx: ToolContext,
+    action: { tool: string; args: unknown },
+    edits: Record<string, unknown>,
+  ) {
+    const args = this.tools.withEdits(action.tool, action.args, edits)
+    const proposal = await this.tools.proposeWrite(ctx, action.tool, args)
+    if (!proposal.ok) throw new BadRequestException(proposal.error)
+    return { args: proposal.args, summary: proposal.summary }
   }
 
   /**

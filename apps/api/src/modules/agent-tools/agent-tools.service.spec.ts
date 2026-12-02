@@ -152,6 +152,51 @@ describe('AgentToolsService', () => {
       }
     })
 
+    describe('editable cards', () => {
+      it('fills in the editable fields from the saved arguments', () => {
+        expect(service.editableFor('comment_on_post', { postId: 'p1', body: 'Thanks!' })).toEqual([
+          expect.objectContaining({ key: 'body', label: 'Comment', value: 'Thanks!' }),
+        ])
+        expect(service.editableFor('save_post', { postId: 'p1' })).toEqual([])
+        expect(service.editableFor('search_posts', {})).toEqual([])
+      })
+
+      it('merges the student’s edits, and refuses any field the tool does not mark editable', () => {
+        expect(
+          service.withEdits(
+            'comment_on_post',
+            { postId: 'p1', body: 'Thanks!' },
+            { body: 'Thanks a lot!' },
+          ),
+        ).toEqual({ postId: 'p1', body: 'Thanks a lot!' })
+        // The target of a write can't be changed from the card.
+        expect(() =>
+          service.withEdits('comment_on_post', { postId: 'p1', body: 'x' }, { postId: 'p9' }),
+        ).toThrow(BadRequestException)
+        expect(() =>
+          service.withEdits('comment_on_post', { postId: 'p1', body: 'x' }, { body: 5 }),
+        ).toThrow(BadRequestException)
+      })
+
+      it('drops a blanked optional field instead of sending it empty', () => {
+        expect(
+          service.withEdits(
+            'create_request',
+            { courseCode: 'CSC209', title: 'Notes', description: 'Week 5', courseId: 'c209' },
+            { description: '   ' },
+          ),
+        ).toEqual({ courseCode: 'CSC209', title: 'Notes', courseId: 'c209' })
+      })
+
+      it('keeps the editable marks out of what Gemini is told', () => {
+        const comment = service.geminiDeclarations().find((d) => d.name === 'comment_on_post')
+        const text = JSON.stringify(comment?.parametersJsonSchema)
+        expect(text).toContain('"maxLength":2000')
+        expect(text).not.toContain('editable')
+        expect(text).not.toContain('multiline')
+      })
+    })
+
     describe('surface tools', () => {
       const QUIZ = {
         messages: [
@@ -323,6 +368,7 @@ describe('AgentToolsService', () => {
         tool: 'save_post',
         args: { postId: 'p1' },
         summary: 'Save Week 1',
+        confirmLabel: 'Save post',
         targetType: 'post',
         targetId: 'p1',
       })

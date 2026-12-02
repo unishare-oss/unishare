@@ -29,6 +29,7 @@ import { ThrottleBucket } from '@/common/decorators/throttle-bucket.decorator'
 import { UserThrottlerGuard } from '@/common/guards/user-throttler.guard'
 import { formatSseEvent, SSE_HEADERS } from '@/common/utils/sse'
 import { AssistantService, type AssistantStreamEvent } from './assistant.service'
+import { ConfirmActionDto } from './dto/confirm-action.dto'
 import { RenameConversationDto } from './dto/rename-conversation.dto'
 import { SendAssistantMessageDto } from './dto/send-assistant-message.dto'
 import {
@@ -116,13 +117,20 @@ export class AssistantController {
     return this.assistantService.listActions(id, await this.user(session))
   }
 
-  /** The student's Confirm click on an action card: runs it once, with the saved arguments. */
+  /**
+   * The student's Confirm click on an action card: runs it once, with the saved arguments and any
+   * changes made on the card.
+   */
   @Post('actions/:id/confirm')
   @HttpCode(200)
   @ApiOkResponse({ type: AssistantActionDecisionEntity })
   @ResponseMessage('Action decided')
-  async confirmAction(@Param('id') id: string, @Session() session: UserSession) {
-    return this.assistantService.confirmAction(id, await this.user(session))
+  async confirmAction(
+    @Param('id') id: string,
+    @Body() dto: ConfirmActionDto,
+    @Session() session: UserSession,
+  ) {
+    return this.assistantService.confirmAction(id, await this.user(session), dto.edits)
   }
 
   @Post('actions/:id/cancel')

@@ -7,7 +7,8 @@ Noto can answer with something the student uses, not only text:
 1. **Practice quiz**: "quiz me on this note" draws the same quiz as a post's AI chat, inside the
    drawer.
 2. **Editable action cards**: the comment and note-request cards show their text in a field, so
-   the student can fix the wording before pressing Do it.
+   the student can fix the wording before confirming. Each card's button says what it does
+   ("Post comment", "Save post", "Change to Love") instead of Do it.
 3. **Choices**: when Noto needs the student to pick (which course, which post), it shows buttons.
    A tap sends that option as the student's next message.
 4. **Flashcards**: Noto turns what it read into cards with a Show answer button.
@@ -15,7 +16,8 @@ Noto can answer with something the student uses, not only text:
    and room formatted) or course (with Open).
 
 Surfaces use A2UI (`@a2ui/react`, basic catalog v1.0) and the existing `A2uiSurfaces` component.
-The editable cards do not: their layout is fixed by us, so they are plain React in `ActionCard`.
+The editable cards do not: they are a React form drawn from what each write tool declares (see
+below), so a new write tool gets an editable card without new UI code.
 
 ## API design
 
@@ -53,10 +55,15 @@ quiz does.
 | `POST /actions/:id/confirm`       | Optional body `{ edits: { body } }` or `{ edits: { title, description } }` |
 | `GET /conversations/:id/actions`  | Each action also returns `editable`: the fields the card may change        |
 
-**Confirming with edits**: only the fields the tool lists as editable are taken; the merged
+**Editable fields are declared on the tool**: a write tool marks a field in its zod schema with
+`editable(schema, 'Comment', { multiline })` (`agent-tools/fields.ts`); its length comes from the
+same schema. The marks are stripped from what Gemini is told. `describe()` also returns the
+button's words (`confirmLabel`), saved on the action.
+
+**Confirming with edits**: only the fields the tool marks editable are taken; the merged
 arguments are parsed with the tool's own schema and described again (which re-checks the target
 is visible), and the new arguments and summary are saved in the same update that claims the action.
-The audit entry records the arguments that ran.
+The audit entry records the arguments that ran, with `editedOnCard`.
 
 ## Data model
 
@@ -73,7 +80,9 @@ model AssistantSurface {
 }
 ```
 
-One additive migration. A surface shows under the reply saved after it, as actions do. What the
+Plus `AssistantAction.confirmLabel String?` (null on older actions, shown as Do it).
+
+Two additive migrations. A surface shows under the reply saved after it, as actions do. What the
 student picked inside a surface is not saved: a reload starts the quiz again.
 
 ## Folder structure
@@ -92,8 +101,9 @@ apps/web/
 
 ## Trade-offs
 
-- **Editable cards in React, not A2UI.** The fields are known per tool; A2UI would add a second way
-  to draw the same card without adding anything.
+- **Editable cards in React, not A2UI, drawn from the tool's schema.** The card's layout is ours,
+  but which fields it shows, their labels and limits come from the write tool, so there is no
+  per-tool card code. A2UI would add a second way to draw the same card without adding anything.
 - **Gemini writes the flashcards from what it read**, rather than a new generation pipeline. The
   prompt asks it to use only what get_post or explain_post returned. The quiz keeps the post
   pipeline because it already exists and is checked.

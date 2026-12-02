@@ -1,4 +1,11 @@
-import { ForbiddenException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common'
+import {
+  BadRequestException,
+  ForbiddenException,
+  Injectable,
+  Logger,
+  NotFoundException,
+  Optional,
+} from '@nestjs/common'
 import { FeaturesService } from '@/config/features.service'
 import { z } from 'zod'
 import { McpToolsService } from '@/modules/mcp/mcp-tools.service'
@@ -11,6 +18,7 @@ import { CommentsService } from '@/modules/posts/comments/comments.service'
 import { PostRequestsService } from '@/modules/post-requests/post-requests.service'
 import type { AgentTool, SourcePost, ToolContext, WriteDescription } from './agent-tool.types'
 import type { Surface } from './surfaces/surface.types'
+import { editableFields, withoutUnishareMarks, type EditableField } from './fields'
 import { mcpTools } from './mcp-tools'
 import { readTools } from './read-tools'
 import { writeTools } from './write-tools'
@@ -21,11 +29,16 @@ export interface ToolOutcome {
   result: unknown
   sources: SourcePost[]
   /** A write proposed for the student to confirm (US-43). */
-  action?: { id: string; summary: string }
+  action?: { id: string; summary: string; confirmLabel: string; editable: EditableValue[] }
   /** A guide target for the page to point at (US-44). */
   point?: string
   /** Something to draw under the answer. `id` is set once the Assistant has saved it. */
   surface?: Surface & { id?: string }
+}
+
+/** A field the confirm card lets the student change, with what it says now. */
+export interface EditableValue extends EditableField {
+  value: string
 }
 
 export type WriteProposal =
@@ -119,7 +132,7 @@ export class AgentToolsService {
     return this.forAssistant().map((tool) => ({
       name: tool.name,
       description: tool.description,
-      parametersJsonSchema: z.toJSONSchema(tool.input, { io: 'input' }),
+      parametersJsonSchema: withoutUnishareMarks(z.toJSONSchema(tool.input, { io: 'input' })),
     }))
   }
 
@@ -180,6 +193,7 @@ export class AgentToolsService {
         tool: name,
         args: (described.args ?? input.data) as Record<string, unknown>,
         summary: described.summary,
+        confirmLabel: described.confirmLabel,
         targetType: described.targetType,
         targetId: described.targetId,
       }
@@ -187,6 +201,37 @@ export class AgentToolsService {
       if (isNotVisible(err)) return { ok: false, error: NOT_VISIBLE }
       throw err
     }
+  }
+
+  /** The fields a write's confirm card may change, filled in from its saved arguments. */
+  editableFor(name: string, args: unknown): EditableValue[] {
+    const tool = this.assistantTool(name, 'write')
+    if (!tool) return []
+    const saved = (args ?? {}) as Record<string, unknown>
+    return editableFields(tool.input).map((field) => ({
+      ...field,
+      value: typeof saved[field.key] === 'string' ? (saved[field.key] as string) : '',
+    }))
+  }
+
+  /**
+   * A write's saved arguments with the student's edits from its card. Only fields the tool marks
+   * editable are taken; anything else is refused, so a card can't change what a write targets.
+   * Blank optional fields are dropped. The result still has to pass `proposeWrite`.
+   */
+  withEdits(name: string, args: unknown, edits: Record<string, unknown>): Record<string, unknown> {
+    const tool = this.assistantTool(name, 'write')
+    if (!tool) throw new NotFoundException(`Unknown action: ${name}`)
+    const fields = new Map(editableFields(tool.input).map((field) => [field.key, field]))
+    const merged = { ...((args ?? {}) as Record<string, unknown>) }
+    for (const [key, value] of Object.entries(edits)) {
+      const field = fields.get(key)
+      if (!field) throw new BadRequestException(`${key} can't be changed on this card`)
+      if (typeof value !== 'string') throw new BadRequestException(`${field.label} must be text`)
+      if (!field.required && !value.trim()) delete merged[key]
+      else merged[key] = value
+    }
+    return merged
   }
 
   /** Runs a write the student confirmed, with its saved arguments. Errors are thrown. */

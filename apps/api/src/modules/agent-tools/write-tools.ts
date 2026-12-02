@@ -7,7 +7,7 @@ import type { CommentsService } from '@/modules/posts/comments/comments.service'
 import type { PostRequestsService } from '@/modules/post-requests/post-requests.service'
 import type { CoursesService } from '@/modules/courses/courses.service'
 import type { AgentTool, ToolContext, WriteDescription } from './agent-tool.types'
-import { chars } from './fields'
+import { chars, editable } from './fields'
 
 export interface WriteToolDeps {
   posts: Pick<PostsService, 'findOne' | 'toggleReaction' | 'savePost' | 'unsavePost'>
@@ -17,6 +17,16 @@ export interface WriteToolDeps {
 }
 
 const viewer = (ctx: ToolContext) => ({ id: ctx.user.id, role: ctx.user.role as never })
+
+/** The names the post page shows for each reaction. */
+const REACTION_LABELS: Record<ReactionType, string> = {
+  HELPFUL: 'Helpful',
+  LOVE: 'Love',
+  FIRE: 'Fire',
+  WOW: 'Wow',
+  SALUTE: 'Salute',
+  FUNNY: 'Funny',
+}
 
 /**
  * The functions that change data (US-43). Gemini can only propose them: the student's Confirm
@@ -40,8 +50,10 @@ export function writeTools(deps: WriteToolDeps): AgentTool[] {
     ctx: ToolContext,
     postId: string,
     words: (title: string) => string,
+    confirmLabel: string,
   ): Promise<WriteDescription> => ({
     summary: words(await postTitle(ctx, postId)),
+    confirmLabel,
     targetType: 'post',
     targetId: postId,
   })
@@ -53,11 +65,20 @@ export function writeTools(deps: WriteToolDeps): AgentTool[] {
       description: 'Comment on a post as the student. The student must confirm it first.',
       input: z.object({
         postId: z.string().min(1),
-        body: chars(COMMENT_LIMITS.contentMax, { min: 1 }).describe('The comment text'),
+        body: editable(
+          chars(COMMENT_LIMITS.contentMax, { min: 1 }).describe('The comment text'),
+          'Comment',
+          { multiline: true },
+        ),
       }),
       label: () => 'Preparing a comment…',
       describe: (ctx, input: { postId: string; body: string }) =>
-        aboutPost(ctx, input.postId, (title) => `Comment “${input.body}” on ${title}`),
+        aboutPost(
+          ctx,
+          input.postId,
+          (title) => `Comment “${input.body}” on ${title}`,
+          'Post comment',
+        ),
       run: (ctx, input: { postId: string; body: string }) =>
         deps.comments.create(input.postId, { content: input.body }, ctx.user.id, ctx.scope),
     },
@@ -78,14 +99,18 @@ export function writeTools(deps: WriteToolDeps): AgentTool[] {
           userReaction?: string | null
         }
         const title = post.title || 'this post'
-        const current = post.userReaction
-        const summary =
+        const current = post.userReaction as ReactionType | null | undefined
+        const label = REACTION_LABELS[input.type] ?? input.type
+        const [summary, confirmLabel] =
           current === input.type
-            ? `Remove your ${input.type} from ${title}`
+            ? [`Remove your ${label} from ${title}`, 'Remove reaction']
             : current
-              ? `Change your reaction on ${title} from ${current} to ${input.type}`
-              : `React ${input.type} to ${title}`
-        return { summary, targetType: 'post', targetId: input.postId }
+              ? [
+                  `Change your reaction on ${title} from ${REACTION_LABELS[current] ?? current} to ${label}`,
+                  `Change to ${label}`,
+                ]
+              : [`React ${label} to ${title}`, `React ${label}`]
+        return { summary, confirmLabel, targetType: 'post', targetId: input.postId }
       },
       run: (ctx, input: { postId: string; type: ReactionType }) =>
         deps.posts.toggleReaction(
@@ -103,7 +128,7 @@ export function writeTools(deps: WriteToolDeps): AgentTool[] {
       input: z.object({ postId: z.string().min(1) }),
       label: () => 'Preparing to save…',
       describe: (ctx, input: { postId: string }) =>
-        aboutPost(ctx, input.postId, (title) => `Save ${title}`),
+        aboutPost(ctx, input.postId, (title) => `Save ${title}`, 'Save post'),
       run: (ctx, input: { postId: string }) =>
         deps.posts.savePost(input.postId, ctx.user.id, ctx.scope),
     },
@@ -115,7 +140,7 @@ export function writeTools(deps: WriteToolDeps): AgentTool[] {
       input: z.object({ postId: z.string().min(1) }),
       label: () => 'Preparing to unsave…',
       describe: (ctx, input: { postId: string }) =>
-        aboutPost(ctx, input.postId, (title) => `Remove ${title} from saved`),
+        aboutPost(ctx, input.postId, (title) => `Remove ${title} from saved`, 'Remove from saved'),
       run: (ctx, input: { postId: string }) => deps.posts.unsavePost(input.postId, ctx.user.id),
     },
     {
@@ -129,8 +154,10 @@ export function writeTools(deps: WriteToolDeps): AgentTool[] {
           .min(1)
           .max(COURSE_LIMITS.codeMax)
           .describe('A course code such as CSC209'),
-        title: chars(REQUEST_LIMITS.titleMax, { min: 1 }),
-        description: chars(REQUEST_LIMITS.descriptionMax).optional(),
+        title: editable(chars(REQUEST_LIMITS.titleMax, { min: 1 }), 'What you need'),
+        description: editable(chars(REQUEST_LIMITS.descriptionMax), 'Details', {
+          multiline: true,
+        }).optional(),
         // Filled in when the request is described; never taken from Gemini.
         courseId: z.string().optional(),
       }),
@@ -151,6 +178,7 @@ export function writeTools(deps: WriteToolDeps): AgentTool[] {
         if (!course) throw new NotFoundException('Course not found')
         return {
           summary: `Ask for “${input.title}” in ${course.code}${input.description ? `, saying “${input.description}”` : ''}`,
+          confirmLabel: 'Send request',
           targetType: 'course',
           targetId: course.id,
           args: { ...input, courseId: course.id },

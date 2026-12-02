@@ -38,6 +38,7 @@ describe('AssistantController', () => {
       confirmAction: jest.fn().mockResolvedValue({ id: 'a1', status: 'CONFIRMED' }),
       cancelAction: jest.fn().mockResolvedValue({ id: 'a1', status: 'CANCELLED' }),
       listActions: jest.fn().mockResolvedValue([]),
+      listSurfaces: jest.fn().mockResolvedValue([]),
     }
     controller = new AssistantController(service as unknown as AssistantService)
   })
@@ -270,7 +271,7 @@ describe('AssistantController', () => {
 
   describe('actions', () => {
     it('confirms and cancels as the signed-in student', async () => {
-      await expect(controller.confirmAction('a1', SESSION)).resolves.toEqual({
+      await expect(controller.confirmAction('a1', {}, SESSION)).resolves.toEqual({
         id: 'a1',
         status: 'CONFIRMED',
       })
@@ -278,8 +279,18 @@ describe('AssistantController', () => {
         id: 'a1',
         status: 'CANCELLED',
       })
-      expect(service.confirmAction).toHaveBeenCalledWith('a1', USER)
+      expect(service.confirmAction).toHaveBeenCalledWith('a1', USER, undefined)
       expect(service.cancelAction).toHaveBeenCalledWith('a1', USER)
+    })
+
+    it('passes the student’s card edits on with the confirm', async () => {
+      await controller.confirmAction('a1', { edits: { body: 'Thanks a lot!' } }, SESSION)
+      expect(service.confirmAction).toHaveBeenCalledWith('a1', USER, { body: 'Thanks a lot!' })
+    })
+
+    it('lists a conversation’s surfaces', async () => {
+      await controller.listSurfaces('c1', SESSION)
+      expect(service.listSurfaces).toHaveBeenCalledWith('c1', USER)
     })
 
     it('lists a conversation’s actions', async () => {

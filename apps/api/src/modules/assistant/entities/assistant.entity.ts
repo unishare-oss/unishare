@@ -23,10 +23,27 @@ export class AssistantStatusEntity {
   @ApiProperty() remainingToday!: number
 }
 
+/** A field the confirm card lets the student change before it runs. */
+export class AssistantEditableFieldEntity {
+  @ApiProperty({ example: 'body' }) key!: string
+  @ApiProperty({ example: 'Comment' }) label!: string
+  @ApiProperty({ example: 'Thanks, this helped!' }) value!: string
+  @ApiProperty({ description: 'In characters (code points)' }) maxLength!: number
+  @ApiProperty() required!: boolean
+  @ApiProperty() multiline!: boolean
+}
+
 export class AssistantActionEntity {
   @ApiProperty() id!: string
   @ApiProperty({ example: 'comment_on_post' }) tool!: string
   @ApiProperty({ example: 'Comment "Thanks!" on Week 1' }) summary!: string
+  @ApiProperty({ example: 'Post comment', description: 'What the confirm button says' })
+  confirmLabel!: string
+  @ApiProperty({
+    type: [AssistantEditableFieldEntity],
+    description: 'Fields the card may change; empty once the action is decided',
+  })
+  editable!: AssistantEditableFieldEntity[]
   @ApiProperty({ enum: AssistantActionStatus, enumName: 'AssistantActionStatus' })
   status!: AssistantActionStatus
   @ApiPropertyOptional({ nullable: true, type: Object }) result?: unknown

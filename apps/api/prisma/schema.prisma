@@ -1147,6 +1147,8 @@ model AssistantAction {
   args           Json
   /// Plain words for the card: Comment "Thanks!" on Week 1
   summary        String
+  /// The card's confirm button: "Post comment". Null on actions saved before it existed
+  confirmLabel   String?
   /// What it changes, for the audit log: post or course, and its id
   targetType     String
   targetId       String
