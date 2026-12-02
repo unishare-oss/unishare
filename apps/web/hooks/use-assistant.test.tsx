@@ -232,6 +232,51 @@ describe('useAssistant', () => {
       expect(result.current.isPending).toBe(false)
     })
 
+    it('is not cleared by an older reply ending while a newer one is still writing', async () => {
+      const gate = () => {
+        let open: () => void = () => undefined
+        const promise = new Promise<void>((resolve) => (open = resolve))
+        return { promise, open }
+      }
+      const older = gate()
+      const newer = gate()
+      mocks.events = [
+        { type: 'tool_call', name: 'practice_quiz', label: 'Writing…' },
+        { __pause: older.promise },
+      ]
+      const { result } = setup()
+      let first: Promise<void> = Promise.resolve()
+      act(() => {
+        first = result.current.send('Quiz me', null)
+      })
+      await waitFor(() => expect(result.current.building).toBe('practice_quiz'))
+
+      mocks.events = [
+        { type: 'tool_call', name: 'show_flashcards', label: 'Making flashcards…' },
+        { __pause: newer.promise },
+      ]
+      let second: Promise<void> = Promise.resolve()
+      act(() => {
+        second = result.current.send('And flashcards', null)
+      })
+      await waitFor(() => expect(result.current.building).toBe('flashcards'))
+
+      // The older reply ends. The newer one is still being written, so its placeholder stays.
+      await act(async () => {
+        older.open()
+        await first
+      })
+      expect(result.current.building).toBe('flashcards')
+      expect(result.current.isPending).toBe(true)
+
+      await act(async () => {
+        newer.open()
+        await second
+      })
+      expect(result.current.building).toBeNull()
+      expect(result.current.isPending).toBe(false)
+    })
+
     it('forgets it when another chat is opened', async () => {
       const held = sendHeldAt([
         { type: 'tool_call', name: 'practice_quiz', label: 'Writing…' },

@@ -411,8 +411,12 @@ export function useAssistant({ active }: { active: boolean }) {
         if (err instanceof ApiError && err.status === 503) setUnavailable(true)
         else setError(err instanceof Error ? err.message : 'Something went wrong')
       } finally {
-        if (abortRef.current === controller) setIsPending(false)
-        setBuilding(null)
+        // Only the stream that still owns the hook may clear it: an older one ending must not
+        // wipe the placeholder of a newer reply that has started since.
+        if (abortRef.current === controller) {
+          setIsPending(false)
+          setBuilding(null)
+        }
         refresh()
       }
     },
