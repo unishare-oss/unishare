@@ -35,6 +35,8 @@ Deployment lives in **infra** (`unishare-oss/infra`, Helm chart `unishare-chart/
 
 - Read `.planning/codebase/` and, for a feature, its `docs/{feature}/planning.md`. The
   `.planning/phases/` files are history; read the one for the area you touch, not all of them.
+- Use the product's names for pages and concepts from `docs/glossary.md` in code, UI text and
+  messages.
 - For a new feature or a change spanning several files: write or update
   `docs/{feature}/planning.md` (overview, API design, data model, folders, trade-offs, steps),
   show the plan, and wait for approval before writing code.
