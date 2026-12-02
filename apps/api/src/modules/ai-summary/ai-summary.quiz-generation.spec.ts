@@ -1,7 +1,7 @@
 import { ServiceUnavailableException } from '@nestjs/common'
 import { Test, TestingModule } from '@nestjs/testing'
 import { PrismaService } from '@/prisma/prisma.service'
-import { AiSummaryService } from './ai-summary.service'
+import { AiSummaryService, INTERACTIVE_LLM_TIMEOUT_MS } from './ai-summary.service'
 import { TagsService } from '../tags/tags.service'
 import { LlmService } from '../ai/llm/llm.service'
 import { EmbeddingService } from '../ai/embedding/embedding.service'
@@ -57,6 +57,15 @@ describe('AiSummaryService.generateQuizQuestions', () => {
     const user = messages.filter((m) => m.role === 'user')
     expect(user).toHaveLength(1)
     expect(user[0].content.trim()).not.toBe('')
+  })
+
+  it('gives the model call a time limit, so a stalled proxy is cut off and retried', async () => {
+    llmMock.chat.mockResolvedValue(JSON.stringify([VALID_QUESTION]))
+
+    await service.generateQuizQuestions('material', 1)
+
+    const options = llmMock.chat.mock.calls[0][1] as { timeoutMs?: number }
+    expect(options.timeoutMs).toBe(INTERACTIVE_LLM_TIMEOUT_MS)
   })
 
   it('parses a well-formed JSON array response', async () => {

@@ -162,6 +162,69 @@ describe('LlmService', () => {
       (mockGetGenerativeModel.mock.calls[0] as unknown as [{ generationConfig: object }])[0]
         .generationConfig
 
+    describe('a stalled request', () => {
+      const requestOptions = () => (mockGetGenerativeModel.mock.calls[0] as unknown[])[1]
+      const abort = (message: string) => {
+        const err = new Error(message)
+        err.name = 'AbortError'
+        return err
+      }
+
+      it('is cut off after the caller’s timeout, which the SDK is told about', async () => {
+        service = await build()
+        await service.chat([{ role: 'user', content: 'hi' }], { timeoutMs: 40_000 })
+        expect(requestOptions()).toEqual({ timeout: 40_000 })
+      })
+
+      it('keeps the base URL beside the timeout', async () => {
+        configValues.AI_SUMMARY_BASE_URL = 'https://gemini-proxy.example'
+        service = await build()
+        await service.chat([{ role: 'user', content: 'hi' }], { timeoutMs: 40_000 })
+        expect(requestOptions()).toEqual({
+          baseUrl: 'https://gemini-proxy.example',
+          timeout: 40_000,
+        })
+      })
+
+      it('sends no timeout unless the caller asks for one', async () => {
+        service = await build()
+        await service.chat([{ role: 'user', content: 'hi' }])
+        expect(requestOptions()).toBeUndefined()
+      })
+
+      it('is tried again, and the second try can answer', async () => {
+        jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined)
+        mockSendMessage
+          .mockRejectedValueOnce(abort('Request aborted when fetching https://proxy'))
+          .mockResolvedValueOnce({ response: { text: () => 'quiz json' } })
+        service = await build()
+
+        await expect(
+          service.chat([{ role: 'user', content: 'hi' }], { timeoutMs: 100 }),
+        ).resolves.toBe('quiz json')
+        expect(mockSendMessage).toHaveBeenCalledTimes(2)
+      })
+
+      it('ends as "busy" rather than a 500 when every try stalls', async () => {
+        jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined)
+        mockSendMessage.mockRejectedValue(abort('Request aborted when fetching https://proxy'))
+        service = await build()
+
+        await expect(
+          service.chat([{ role: 'user', content: 'hi' }], { timeoutMs: 100 }),
+        ).rejects.toBeInstanceOf(ServiceUnavailableException)
+        expect(mockSendMessage).toHaveBeenCalledTimes(3)
+      })
+
+      it('is not mistaken for a timeout when no timeout was set', async () => {
+        mockSendMessage.mockRejectedValue(abort('The user aborted a request'))
+        service = await build()
+        // Someone else's abort is not retried: it is not a stall.
+        await expect(service.chat([{ role: 'user', content: 'hi' }])).rejects.toThrow('aborted')
+        expect(mockSendMessage).toHaveBeenCalledTimes(1)
+      })
+    })
+
     it('caps the output at the caller’s budget plus room for thinking', async () => {
       service = await build()
       await service.chat([{ role: 'user', content: 'hi' }], { maxTokens: 300, temperature: 0.2 })

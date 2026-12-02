@@ -337,6 +337,13 @@ export const SNIPPET_CHARS = 160
  */
 const CHAT_MAX_TOKENS = 600
 const CHAT_TEMPERATURE = 0.3
+/**
+ * How long one model call may take while a student waits for it. The Gemini proxy stalls at random
+ * for a minute or more on calls that take a couple of seconds, so a stalled one is cut off here
+ * and `LlmService` tries again, instead of the student watching a spinner until the proxy gives
+ * up. Generous enough for a slow answer: ordinary calls finish in well under ten seconds.
+ */
+export const INTERACTIVE_LLM_TIMEOUT_MS = 40_000
 
 /**
  * The sentinel, its predicate and the streaming gate now live in `off-topic.ts`, so the gate can
@@ -410,7 +417,11 @@ export class AiSummaryService {
 
     const reply = await this.llm.chat(
       [{ role: 'system', content: plan.systemPrompt }, ...messages],
-      { maxTokens: CHAT_MAX_TOKENS, temperature: CHAT_TEMPERATURE },
+      {
+        maxTokens: CHAT_MAX_TOKENS,
+        temperature: CHAT_TEMPERATURE,
+        timeoutMs: INTERACTIVE_LLM_TIMEOUT_MS,
+      },
     )
     if (!reply) throw new ServiceUnavailableException('No response from AI')
 
@@ -592,7 +603,7 @@ export class AiSummaryService {
           { role: 'system', content: CONDENSE_PROMPT },
           { role: 'user', content: history },
         ],
-        { maxTokens: 80, temperature: 0 },
+        { maxTokens: 80, temperature: 0, timeoutMs: INTERACTIVE_LLM_TIMEOUT_MS },
       )
       // The raw final message still retrieves something useful most of the time, so a failed
       // condensation degrades the query rather than the request.
@@ -1058,7 +1069,11 @@ export class AiSummaryService {
             },
             { role: 'user', content: GENERATE_NOW },
           ],
-          { maxTokens: questionCount * 300, temperature: 0 },
+          {
+            maxTokens: questionCount * 300,
+            temperature: 0,
+            timeoutMs: INTERACTIVE_LLM_TIMEOUT_MS,
+          },
         )
 
         if (!response) {
