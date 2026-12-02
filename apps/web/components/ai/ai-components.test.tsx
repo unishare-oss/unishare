@@ -1,7 +1,12 @@
 import { describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { AiMessage, AiThinking, STILL_THINKING_AFTER_MS } from '@/components/ai/ai-message'
+import {
+  AiMessage,
+  AiThinking,
+  STILL_THINKING_AFTER_MS,
+  TAKING_LONGER_AFTER_MS,
+} from '@/components/ai/ai-message'
 import { AiSuggestedPrompts } from '@/components/ai/ai-suggested-prompts'
 import { AiComposer } from '@/components/ai/ai-composer'
 
@@ -165,6 +170,25 @@ describe('AiThinking', () => {
       })
 
       expect(screen.getByRole('status')).toHaveTextContent('Still thinking…')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('says it is taking longer than usual once the wait is well past that', () => {
+    vi.useFakeTimers()
+    try {
+      render(<AiThinking />)
+      act(() => {
+        vi.advanceTimersByTime(TAKING_LONGER_AFTER_MS - 1)
+      })
+      expect(screen.getByRole('status')).toHaveTextContent('Still thinking…')
+
+      act(() => {
+        vi.advanceTimersByTime(1)
+      })
+
+      expect(screen.getByRole('status')).toHaveTextContent('Taking longer than usual')
     } finally {
       vi.useRealTimers()
     }

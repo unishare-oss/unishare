@@ -63,6 +63,12 @@ export interface AssistantSurfaceView {
   turnKey?: string
 }
 
+/** The functions that write something slow to draw, and what they draw. */
+const SURFACE_BY_TOOL: Record<string, SurfaceKind> = {
+  practice_quiz: 'practice_quiz',
+  show_flashcards: 'flashcards',
+}
+
 /** The button of a card saved before each card said what its button does. */
 const DEFAULT_CONFIRM_LABEL = 'Do it'
 
@@ -133,6 +139,11 @@ export function useAssistant({ active }: { active: boolean }) {
   const [messages, setMessages] = useState<AssistantTurn[]>([])
   const [pendingActions, setPendingActions] = useState<PendingAction[]>([])
   const [surfaces, setSurfaces] = useState<AssistantSurfaceView[]>([])
+  /**
+   * The surface Noto is writing right now, from the moment its function starts until it is drawn,
+   * so the drawer can show a place for it instead of nothing. Null otherwise.
+   */
+  const [building, setBuilding] = useState<SurfaceKind | null>(null)
   const [actionNotes, setActionNotes] = useState<ActionNote[]>([])
   const [isPending, setIsPending] = useState(false)
   const [unavailable, setUnavailable] = useState(false)
@@ -168,6 +179,7 @@ export function useAssistant({ active }: { active: boolean }) {
     setMessages([])
     setPendingActions([])
     setSurfaces([])
+    setBuilding(null)
     setActionNotes([])
     setError(null)
     setFailedLoad(null)
@@ -343,9 +355,12 @@ export function useAssistant({ active }: { active: boolean }) {
         }
 
         for await (const event of streamAssistantMessage(id, text, context, controller.signal)) {
+          // Whatever comes next ends the wait for the surface: it drew, it failed, or Noto went on.
+          if (event.type !== 'tool_call') setBuilding(null)
           if (event.type === 'text') {
             updateReply((turn) => ({ ...turn, content: turn.content + event.delta }))
           } else if (event.type === 'tool_call') {
+            setBuilding(SURFACE_BY_TOOL[event.name] ?? null)
             updateReply((turn) => ({ ...turn, steps: [...turn.steps, event.label] }))
           } else if (event.type === 'sources') {
             updateReply((turn) => ({
@@ -397,6 +412,7 @@ export function useAssistant({ active }: { active: boolean }) {
         else setError(err instanceof Error ? err.message : 'Something went wrong')
       } finally {
         if (abortRef.current === controller) setIsPending(false)
+        setBuilding(null)
         refresh()
       }
     },
@@ -564,6 +580,7 @@ export function useAssistant({ active }: { active: boolean }) {
     messages,
     pendingActions,
     surfaces,
+    building,
     actionNotes,
     isPending,
     isLoading,
