@@ -1,8 +1,14 @@
 import { ConfigService } from '@nestjs/config'
-import { ServiceUnavailableException } from '@nestjs/common'
+import { Logger, ServiceUnavailableException } from '@nestjs/common'
 import { GoogleGenAI } from '@google/genai'
 import type { Content } from '@google/genai'
-import { GeminiAgentService } from './gemini-agent.service'
+import {
+  CHUNK_IDLE_TIMEOUT_MS,
+  FIRST_CHUNK_TIMEOUT_MS,
+  GeminiAgentService,
+  MAX_CALL_ATTEMPTS,
+  RETRY_DELAY_MS,
+} from './gemini-agent.service'
 
 jest.mock('@google/genai', () => {
   class ApiError extends Error {
@@ -104,13 +110,19 @@ describe('GeminiAgentService', () => {
   })
 
   it('answers 503 "busy" when Gemini rate-limits the first call', async () => {
+    jest.useFakeTimers()
+    jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined)
     generateContentStream.mockRejectedValue(new ApiError(429))
     const service = new GeminiAgentService(config({ ASSISTANT_GEMINI_API_KEY: 'k' }))
 
     const promise = collect(service.stream([{ role: 'user', parts: [{ text: 'Hi' }] }], 'p'))
+    const rejected = expect(promise).rejects.toThrow('The Assistant is busy, try again in a minute')
+    await jest.advanceTimersByTimeAsync(RETRY_DELAY_MS)
 
+    await rejected
     await expect(promise).rejects.toThrow(ServiceUnavailableException)
-    await expect(promise).rejects.toThrow('The Assistant is busy, try again in a minute')
+    jest.useRealTimers()
+    jest.restoreAllMocks()
   })
 
   // Gemini can fail after it has started answering, not only when the call opens.
@@ -545,19 +557,179 @@ describe('GeminiAgentService', () => {
     })
   })
 
-  it('passes the abort signal to Gemini so Stop ends the generation', async () => {
-    generateContentStream.mockResolvedValue(chunks({ text: 'a' }))
-    const service = new GeminiAgentService(config({ ASSISTANT_GEMINI_API_KEY: 'k' }))
-    const controller = new AbortController()
+  describe('a call that stalls or is refused', () => {
+    const ask = (service: GeminiAgentService, signal?: AbortSignal) =>
+      service.stream([{ role: 'user', parts: [{ text: 'Hi' }] }], 'p', signal)
+    const service = () => new GeminiAgentService(config({ ASSISTANT_GEMINI_API_KEY: 'k' }))
+    const abortError = () =>
+      Object.assign(new Error('The operation was aborted'), { name: 'AbortError' })
+    /** A call that never answers until it is aborted, as the proxy does when it stalls. */
+    const stalls = (request: { config: { abortSignal: AbortSignal } }) =>
+      new Promise((_resolve, reject) => {
+        request.config.abortSignal.addEventListener('abort', () => reject(abortError()))
+      })
 
-    await collect(
-      service.stream([{ role: 'user', parts: [{ text: 'Hi' }] }], 'p', controller.signal),
+    beforeEach(() => {
+      jest.useFakeTimers()
+      jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined)
+    })
+    afterEach(() => {
+      jest.useRealTimers()
+      jest.restoreAllMocks()
+    })
+
+    it('tries again when nothing arrives, and the second try can answer', async () => {
+      generateContentStream
+        .mockImplementationOnce(stalls)
+        .mockResolvedValueOnce(chunks({ text: 'Hi' }))
+
+      const promise = collect(ask(service()))
+      await jest.advanceTimersByTimeAsync(FIRST_CHUNK_TIMEOUT_MS)
+
+      await expect(promise).resolves.toContainEqual({ type: 'text', delta: 'Hi' })
+      expect(generateContentStream).toHaveBeenCalledTimes(2)
+    })
+
+    it('abandons the stalled call, so it is not left running', async () => {
+      const signals: AbortSignal[] = []
+      generateContentStream
+        .mockImplementationOnce((request) => {
+          signals.push(request.config.abortSignal)
+          return stalls(request)
+        })
+        .mockResolvedValueOnce(chunks({ text: 'Hi' }))
+
+      const promise = collect(ask(service()))
+      await jest.advanceTimersByTimeAsync(FIRST_CHUNK_TIMEOUT_MS)
+      await promise
+
+      expect(signals[0].aborted).toBe(true)
+    })
+
+    it(
+      'answers "busy" when every try stalls, after only ' + MAX_CALL_ATTEMPTS + ' tries',
+      async () => {
+        generateContentStream.mockImplementation(stalls)
+
+        const promise = collect(ask(service()))
+        const rejected = expect(promise).rejects.toThrow(
+          'The Assistant is busy, try again in a minute',
+        )
+        await jest.advanceTimersByTimeAsync(FIRST_CHUNK_TIMEOUT_MS * MAX_CALL_ATTEMPTS)
+
+        await rejected
+        await expect(promise).rejects.toBeInstanceOf(ServiceUnavailableException)
+        expect(generateContentStream).toHaveBeenCalledTimes(MAX_CALL_ATTEMPTS)
+      },
     )
 
-    expect(generateContentStream).toHaveBeenCalledWith(
-      expect.objectContaining({
-        config: expect.objectContaining({ abortSignal: controller.signal }),
-      }),
-    )
+    it.each([
+      ['too many requests at once (429)', 429],
+      ['the proxy timing out (524)', 524],
+      ['a gateway error (502)', 502],
+    ])('waits a moment and tries again after %s', async (_name, status) => {
+      generateContentStream
+        .mockRejectedValueOnce(new ApiError(status))
+        .mockResolvedValueOnce(chunks({ text: 'Hi' }))
+
+      const promise = collect(ask(service()))
+      await jest.advanceTimersByTimeAsync(RETRY_DELAY_MS - 1)
+      expect(generateContentStream).toHaveBeenCalledTimes(1)
+      await jest.advanceTimersByTimeAsync(1)
+
+      await expect(promise).resolves.toContainEqual({ type: 'text', delta: 'Hi' })
+      expect(generateContentStream).toHaveBeenCalledTimes(2)
+    })
+
+    it('answers "busy" when it is still rate limited on the second try', async () => {
+      generateContentStream.mockRejectedValue(new ApiError(429))
+
+      const promise = collect(ask(service()))
+      const rejected = expect(promise).rejects.toThrow(
+        'The Assistant is busy, try again in a minute',
+      )
+      await jest.advanceTimersByTimeAsync(RETRY_DELAY_MS)
+
+      await rejected
+      expect(generateContentStream).toHaveBeenCalledTimes(MAX_CALL_ATTEMPTS)
+    })
+
+    it.each([
+      ['a bad request (400)', 400],
+      ['a spending limit used up (402)', 402],
+      ['a paused key (403)', 403],
+    ])('does not try again after %s, which a retry cannot fix', async (_name, status) => {
+      generateContentStream.mockRejectedValue(new ApiError(status))
+
+      await expect(collect(ask(service()))).rejects.toThrow(ServiceUnavailableException)
+      expect(generateContentStream).toHaveBeenCalledTimes(1)
+    })
+
+    it('never tries again once part of the reply has been sent, so nothing is said twice', async () => {
+      generateContentStream.mockResolvedValue(
+        (async function* () {
+          yield { text: 'Half' }
+          throw new ApiError(524)
+        })(),
+      )
+      const seen: unknown[] = []
+      const run = (async () => {
+        for await (const event of ask(service())) seen.push(event)
+      })()
+      const rejected = expect(run).rejects.toThrow(ServiceUnavailableException)
+      await jest.advanceTimersByTimeAsync(RETRY_DELAY_MS * 2)
+
+      await rejected
+      expect(seen).toContainEqual({ type: 'text', delta: 'Half' })
+      expect(generateContentStream).toHaveBeenCalledTimes(1)
+    })
+
+    it('gives up on a reply that starts and then goes quiet, keeping what it said', async () => {
+      generateContentStream.mockImplementation((request) =>
+        Promise.resolve(
+          (async function* () {
+            yield { text: 'Half' }
+            await stalls(request)
+          })(),
+        ),
+      )
+      const seen: unknown[] = []
+      const run = (async () => {
+        for await (const event of ask(service())) seen.push(event)
+      })()
+      const rejected = expect(run).rejects.toThrow('The Assistant is busy, try again in a minute')
+      await jest.advanceTimersByTimeAsync(CHUNK_IDLE_TIMEOUT_MS)
+
+      await rejected
+      expect(seen).toContainEqual({ type: 'text', delta: 'Half' })
+      expect(generateContentStream).toHaveBeenCalledTimes(1)
+    })
+
+    it('passes the student’s Stop on to Gemini, and does not try again', async () => {
+      let given: AbortSignal | undefined
+      generateContentStream.mockImplementation((request) => {
+        given = request.config.abortSignal
+        return stalls(request)
+      })
+      const controller = new AbortController()
+
+      const promise = collect(ask(service(), controller.signal))
+      const rejected = expect(promise).rejects.toThrow()
+      await jest.advanceTimersByTimeAsync(10)
+      controller.abort()
+
+      await rejected
+      expect(given?.aborted).toBe(true)
+      expect(generateContentStream).toHaveBeenCalledTimes(1)
+    })
+
+    it('does not start at all for a student who has already left', async () => {
+      generateContentStream.mockImplementation(stalls)
+      const controller = new AbortController()
+      controller.abort()
+
+      await expect(collect(ask(service(), controller.signal))).rejects.toThrow()
+      expect(generateContentStream).not.toHaveBeenCalled()
+    })
   })
 })

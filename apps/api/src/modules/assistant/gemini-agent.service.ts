@@ -14,6 +14,19 @@ export const DEFAULT_ASSISTANT_MODEL = 'gemini-3.8-flash'
 export const MAX_TOOL_RUNS = 5
 
 /**
+ * How long a Gemini call may go quiet. The proxy answers most calls in two or three seconds, then
+ * now and then stalls for a minute or two and ends in a 524, so a call with no first chunk after
+ * this long is dropped and tried again, rather than the student waiting out the stall.
+ */
+export const FIRST_CHUNK_TIMEOUT_MS = 25_000
+/** Once a reply has started, how long it may go quiet between chunks before it is given up on. */
+export const CHUNK_IDLE_TIMEOUT_MS = 30_000
+/** Tries at one Gemini call (the first, and one more). Only before any of its reply was sent. */
+export const MAX_CALL_ATTEMPTS = 2
+/** Wait before trying again after "too many requests at once" or a server error. */
+export const RETRY_DELAY_MS = 2_000
+
+/**
  * What a reply streams. `tool_call` and `sources` go to the page; `turns` (every function call,
  * result and answer Gemini produced) is for saving the reply, and is only sent when tools are on.
  */
@@ -45,6 +58,17 @@ interface StreamChunk {
   /** Set when Gemini refuses the question itself; then there are no candidates. */
   promptFeedback?: { blockReason?: string }
 }
+
+/** A Gemini call that went quiet and was abandoned. */
+class StalledError extends Error {
+  constructor(readonly afterMs: number) {
+    super(`Gemini was silent for ${afterMs} ms`)
+  }
+}
+
+type StreamRequest = Parameters<GoogleGenAI['models']['generateContentStream']>[0]
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 const SAFETY_REFUSAL = "I can't help with that."
 const OUT_OF_STEPS =
@@ -108,29 +132,23 @@ export class GeminiAgentService {
 
     for (;;) {
       const useTools = !!toolset && runs < MAX_TOOL_RUNS
-      let chunks: AsyncIterable<StreamChunk>
-      try {
-        chunks = await this.getClient().models.generateContentStream({
-          model: this.model,
-          contents,
-          config: {
-            // Without tools Gemini must answer, and it can return nothing after a function result
-            // unless told to. The instruction goes here: a text part beside function results in
-            // the same turn is refused ("Requests ending with a model turn are not supported").
-            systemInstruction:
-              useTools || runs === 0 ? systemPrompt : `${systemPrompt}\n${OUT_OF_STEPS}`,
-            abortSignal: signal,
-            ...(useTools && { tools: [{ functionDeclarations: toolset.declarations }] }),
-          },
-        })
-      } catch (err) {
-        throw this.toHttpError(err)
+      const request: StreamRequest = {
+        model: this.model,
+        contents,
+        config: {
+          // Without tools Gemini must answer, and it can return nothing after a function result
+          // unless told to. The instruction goes here: a text part beside function results in
+          // the same turn is refused ("Requests ending with a model turn are not supported").
+          systemInstruction:
+            useTools || runs === 0 ? systemPrompt : `${systemPrompt}\n${OUT_OF_STEPS}`,
+          ...(useTools && { tools: [{ functionDeclarations: toolset.declarations }] }),
+        },
       }
 
       // Gemini's own parts are kept as they are: function calls carry a thought signature that
       // has to go back unchanged on the next call.
       const parts: Part[] = []
-      for await (const chunk of this.mapErrors(chunks)) {
+      for await (const chunk of this.mapErrors(this.guardedStream(request, signal))) {
         const chunkParts = chunk.candidates?.[0]?.content?.parts
         if (chunkParts?.length) parts.push(...chunkParts)
         else if (chunk.text) parts.push({ text: chunk.text })
@@ -211,6 +229,65 @@ export class GeminiAgentService {
     if (toolset) yield { type: 'turns', contents: produced }
   }
 
+  /**
+   * One Gemini call, kept from hanging. It is dropped and tried again when it sends nothing for
+   * `FIRST_CHUNK_TIMEOUT_MS`, or is refused as busy (429) or broken (5xx, a 524 included) before
+   * any of its reply was sent. Once a chunk has gone out there is nothing safe to replay, so a call
+   * that then goes quiet for `CHUNK_IDLE_TIMEOUT_MS` is given up on instead. A student who leaves
+   * (`signal`) is never retried.
+   */
+  private async *guardedStream(
+    request: StreamRequest,
+    signal?: AbortSignal,
+  ): AsyncGenerator<StreamChunk> {
+    for (let attempt = 1; ; attempt++) {
+      // A student who has already left gets no call at all.
+      signal?.throwIfAborted()
+      const controller = new AbortController()
+      const leave = () => controller.abort()
+      signal?.addEventListener('abort', leave, { once: true })
+
+      let timer: ReturnType<typeof setTimeout> | undefined
+      let stalledAfter: number | null = null
+      const started = Date.now()
+      const watch = (ms: number) => {
+        clearTimeout(timer)
+        timer = setTimeout(() => {
+          stalledAfter = Date.now() - started
+          controller.abort()
+        }, ms)
+      }
+      let sentAny = false
+      try {
+        watch(FIRST_CHUNK_TIMEOUT_MS)
+        const chunks = await this.getClient().models.generateContentStream({
+          ...request,
+          config: { ...request.config, abortSignal: controller.signal },
+        })
+        for await (const chunk of chunks) {
+          sentAny = true
+          watch(CHUNK_IDLE_TIMEOUT_MS)
+          yield chunk
+        }
+        return
+      } catch (err) {
+        if (signal?.aborted) throw err
+        const stalled = stalledAfter !== null
+        const status = err instanceof ApiError ? err.status : undefined
+        const busyOrBroken = status === 429 || (status !== undefined && status >= 500)
+        const canRetry = !sentAny && (stalled || busyOrBroken) && attempt < MAX_CALL_ATTEMPTS
+        if (!canRetry) throw stalled ? new StalledError(stalledAfter ?? 0) : err
+        this.logger.warn(
+          `Gemini call ${attempt}/${MAX_CALL_ATTEMPTS} ${stalled ? `sent nothing for ${stalledAfter} ms` : `failed with ${status}`}, trying again`,
+        )
+        if (!stalled) await sleep(RETRY_DELAY_MS)
+      } finally {
+        clearTimeout(timer)
+        signal?.removeEventListener('abort', leave)
+      }
+    }
+  }
+
   /** The stream's chunks, with a failure partway through mapped like one when the call opens. */
   private async *mapErrors(chunks: AsyncIterable<StreamChunk>) {
     try {
@@ -221,6 +298,10 @@ export class GeminiAgentService {
   }
 
   private toHttpError(err: unknown) {
+    if (err instanceof StalledError) {
+      this.logger.warn(`Gemini call given up on: ${err.message}`)
+      return new ServiceUnavailableException('The Assistant is busy, try again in a minute')
+    }
     if (err instanceof ApiError && err.status === 429) {
       return new ServiceUnavailableException('The Assistant is busy, try again in a minute')
     }
