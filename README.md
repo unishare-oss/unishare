@@ -1,122 +1,102 @@
 # Unishare
 
-An open-source academic content sharing platform for university students — share notes, past papers, and resources with your department.
+A study-sharing platform where university students share notes, prepare for exams and help
+classmates inside their own university. Open source, and built so any university can run it.
 
-Designed to be self-hosted and configurable for any university.
-
----
+Live at [share.psstee.me](https://share.psstee.me).
 
 ## Features
 
-- **Post & share** — upload PDFs and academic files linked to a course and department
-- **Feed** — browse posts filtered by department, course, and file type, with persistent filter state
-- **Reactions & comments** — react to posts and leave threaded comments
-- **Notifications** — real-time in-app notifications with unread badge
-- **Saved posts** — bookmark posts to revisit later
-- **View counter** — track how many times a post has been viewed
-- **User profiles** — academic profile with department and year, profile image via OAuth avatar
-- **Auth** — email/password sign-up (with confirm password) + OAuth (Google, Microsoft Entra ID)
-- **Admin moderation** — approve or reject submitted posts
-- **Admin analytics** — overview stats, top posts by views and reactions, most active users
-- **Department & course management** — admin-managed departments and courses
+- **Posts**: notes, old exams and other files (PDF, Office and OpenDocument files, images,
+  archives), links and text posts, each filed under a course and module. Files linked from other
+  sites are copied into Unishare, so a post keeps working when the link dies. PDF and Word files
+  open in a Reading view.
+- **Feed and Today**: the student's university feed, filtered by department, course and type,
+  with trending, tags and search. Today shows upcoming exams above the feed.
+- **Courses and exams**: departments, courses and modules; exam timetables imported by
+  moderators; a calendar, and reminders two weeks and two days before each exam.
+- **AI study help**: chat with a post, suggested questions and practice quizzes, grounded in the
+  post's files. Slide decks generated from a prompt.
+- **Noto, the assistant**: answers questions about the student's courses and posts, and can
+  carry out actions in the app after the student confirms.
+- **Together**: comments with mentions, reactions, saved posts and reading lists, follows,
+  live notifications, direct and group chat, and collaborative canvas boards.
+- **Moderation and admin**: reports, site notices, an audit log, analytics, and faculty,
+  department and course management. Universities come from uniauth.
+- **MCP**: an MCP endpoint with OAuth sign-in, so AI assistants can read and post on a student's
+  behalf within the scopes they grant.
 
-## Tech Stack
+## Stack
 
-| Layer        | Technology                                        |
-| ------------ | ------------------------------------------------- |
-| Frontend     | Next.js 16 (App Router), React 19, Tailwind CSS 4 |
-| Backend      | NestJS 11, Prisma, PostgreSQL                     |
-| Auth         | Better Auth (email + OAuth)                       |
-| State        | TanStack Query 5, Zustand                         |
-| API contract | Orval (OpenAPI codegen)                           |
-| Monorepo     | Turborepo, pnpm workspaces                        |
+| Layer    | Technology                                                                                  |
+| -------- | ------------------------------------------------------------------------------------------- |
+| Web      | Next.js 16 (App Router), React 19, Tailwind CSS 4, shadcn/ui                                |
+| Data     | TanStack Query 5 through an [Orval](https://orval.dev) client, Zustand                      |
+| API      | NestJS 11, Prisma 7, PostgreSQL with pgvector, Redis                                        |
+| Realtime | Socket.IO, Yjs (canvas boards)                                                              |
+| Auth     | Better Auth, with sign-in through [uniauth](https://github.com/unishare-oss/uniAuth) (OIDC) |
+| Storage  | Any S3-compatible store (Garage, R2, MinIO, S3)                                             |
+| AI       | Gemini, Groq or Ollama for chat; Ollama for embeddings; Presenton for decks                 |
+| Monorepo | pnpm workspaces, Turborepo                                                                  |
 
-## Getting Started
+## Getting started
 
-### Prerequisites
-
-- Node.js 20+
-- pnpm
-- PostgreSQL database with the [pgvector](https://github.com/pgvector/pgvector) extension (or [Neon](https://neon.tech) for serverless, which supports it)
-
-### 1. Install dependencies
+You need Node.js 24, pnpm 10, Docker, an S3-compatible bucket, and a local
+[uniauth](https://github.com/unishare-oss/uniAuth) for sign-in (it runs on `:3002`).
 
 ```bash
+# 1. Postgres (with pgvector) and Redis
+docker compose up -d
+
+# 2. Dependencies. .npmrc reads one package from GitHub Packages.
+export NODE_AUTH_TOKEN=$(gh auth token)
 pnpm install
-```
 
-### 2. Configure environment
-
-Copy and fill in env files:
-
-```bash
+# 3. Environment. Fill in the uniauth client and the S3 bucket; each key is explained inline.
 cp apps/api/.env.example apps/api/.env
 cp apps/web/.env.example apps/web/.env
-```
 
-Key variables:
-
-```env
-# apps/api/.env
-DATABASE_URL=postgresql://...
-BETTER_AUTH_SECRET=your-secret
-
-# apps/web/.env
-NEXT_PUBLIC_API_URL=http://localhost:3001
-BETTER_AUTH_SECRET=your-secret
-```
-
-### 3. Generate clients
-
-The Prisma client and the frontend API client are gitignored, so generate them after cloning:
-
-```bash
+# 4. Generated clients (both are gitignored)
 pnpm --filter api db:generate
 pnpm --filter web api:generate
-```
 
-### 4. Run database migrations & seed
+# 5. Database
+cd apps/api && pnpm prisma migrate dev && pnpm prisma db seed && cd ../..
 
-```bash
-cd apps/api
-pnpm prisma migrate dev
-pnpm prisma db seed
-```
-
-### 5. Start development servers
-
-```bash
+# 6. Run
 pnpm dev
 ```
 
-- Frontend: `http://localhost:3000`
-- Backend: `http://localhost:3001`
-- API docs (Swagger): `http://localhost:3001/docs`
+The web runs at `http://localhost:3000`, the API at `http://localhost:3001`, and its Swagger
+docs at `http://localhost:3001/docs`. The API checks its environment at startup and lists any
+key that is missing or malformed.
 
-## Roadmap
+## Repository
 
-See [`platform-phases.md`](./platform-phases.md) for the full build plan.
+```
+apps/api           NestJS API (modules in src/modules/, Prisma schema in prisma/)
+apps/web           Next.js web app
+packages/config    @unishare/config: input limits shared by the web and the API
+packages/types     shared TypeScript types
+docs/              guides, per-feature plans, roadmap and glossary
+```
 
-| Phase   | Description                                                            | Status  |
-| ------- | ---------------------------------------------------------------------- | ------- |
-| Phase 1 | Core loop — upload, browse, download                                   | ✅ Done |
-| Phase 2 | Discovery & engagement — reactions, comments, notifications, bookmarks | ✅ Done |
-| Phase 3 | Search, tagging, trending feed, content reporting                      | Planned |
+How the code is organised, the conventions, and the configuration (environment, feature flags,
+shared limits) are described in [`AGENTS.md`](./AGENTS.md) and the `AGENTS.md` in each app.
+They are written for coding agents and read just as well for people.
 
-## Self-Hosting
+## Deployment
 
-Unishare is built to be deployed by any university. Configure your identity provider and allowed email domain via environment variables — no code changes needed.
-
-Supported auth providers:
-
-- **Email/password** — restrict sign-up to a configured university email domain
-- **Google** — Google Workspace OAuth
-- **Microsoft** — Microsoft Entra ID (recommended for Microsoft 365 universities)
+Unishare runs on Kubernetes, deployed by Argo CD from
+[unishare-oss/infra](https://github.com/unishare-oss/infra). A push to `dev` deploys the dev
+environment; a release PR from `dev` to `main` deploys production and publishes a versioned
+release. Images are built by `.github/workflows/docker.yml`.
 
 ## Contributing
 
-Contributions are welcome. Please read [`CONTRIBUTING.md`](./CONTRIBUTING.md) and open an issue before submitting a pull request.
+Read [`CONTRIBUTING.md`](./CONTRIBUTING.md). Ideas and plans live in
+[`docs/ideas.md`](./docs/ideas.md) and [`docs/roadmap.md`](./docs/roadmap.md).
 
 ## License
 
-MIT
+[MIT](./LICENSE)

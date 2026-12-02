@@ -48,8 +48,9 @@ Deployment lives in **infra** (`unishare-oss/infra`, Helm chart `unishare-chart/
   `NODE_AUTH_TOKEN` first (e.g. `export NODE_AUTH_TOKEN=$(gh auth token)`).
 - `pnpm install`, then generate the gitignored clients: `pnpm --filter api db:generate` and
   `pnpm --filter web api:generate`.
-- Env files: copy `apps/api/.env.example` and `apps/web/.env.example`. `docker-compose.yml` runs
-  Postgres locally.
+- Env files: copy `apps/api/.env.example` and `apps/web/.env.example`. `docker compose up -d`
+  starts Postgres (pgvector) and Redis with the credentials the examples expect. Sign-in needs a
+  local uniauth on `:3002`.
 - `pnpm dev` runs both apps: web on `:3000`, API on `:3001`, Swagger at `:3001/docs`.
 
 | Task                   | Command                                                                                    |
