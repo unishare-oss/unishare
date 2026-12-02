@@ -69,6 +69,7 @@ describe('AssistantService', () => {
       unfinishedActions: jest.fn().mockResolvedValue([]),
       profile: jest.fn(),
       createAction: jest.fn(),
+      findPendingAction: jest.fn().mockResolvedValue(null),
       findAction: jest.fn(),
       claimAction: jest.fn(),
       finishAction: jest.fn(),
@@ -988,6 +989,75 @@ describe('AssistantService', () => {
 
       expect(tools.iconFor).toHaveBeenCalledWith('react_to_post', { postId: 'p1', type: 'LOVE' })
       expect(outcome.action).toMatchObject({ confirmIcon: 'reaction:LOVE' })
+    })
+
+    describe('a second card for the same thing', () => {
+      const proposal = {
+        ok: true,
+        tool: 'comment_on_post',
+        args: { postId: 'p1', body: 'thank you so much' },
+        summary: 'Comment “thank you so much” on Week 1',
+        confirmLabel: 'Post comment',
+        targetType: 'post',
+        targetId: 'p1',
+      }
+
+      it('is not made while one is waiting; Noto is told to point at that one', async () => {
+        tools.proposeWrite.mockResolvedValue(proposal)
+        repo.findPendingAction.mockResolvedValue({
+          id: 'a1',
+          summary: 'Comment “thanks” on Week 1',
+        })
+        const toolset = await toolsetFromAMessage()
+
+        const outcome = await toolset.run('comment_on_post', {
+          postId: 'p1',
+          body: 'thank you so much',
+        })
+
+        expect(repo.findPendingAction).toHaveBeenCalledWith('c1', 'comment_on_post', 'p1')
+        expect(repo.createAction).not.toHaveBeenCalled()
+        // No new card on the page: the one that is waiting is already there.
+        expect(outcome.action).toBeUndefined()
+        expect(outcome.result).toEqual({
+          status: 'already_waiting',
+          actionId: 'a1',
+          summary: 'Comment “thanks” on Week 1',
+          note: expect.stringMatching(/edit the words on that card/),
+        })
+      })
+
+      it('is made when nothing is waiting, including after the first was answered', async () => {
+        tools.proposeWrite.mockResolvedValue(proposal)
+        repo.findPendingAction.mockResolvedValue(null)
+        repo.createAction.mockResolvedValue({ id: 'a2' })
+        const toolset = await toolsetFromAMessage()
+
+        const outcome = await toolset.run('comment_on_post', {
+          postId: 'p1',
+          body: 'thank you so much',
+        })
+
+        expect(repo.createAction).toHaveBeenCalledTimes(1)
+        expect(outcome.action).toMatchObject({ id: 'a2' })
+      })
+
+      it('looks for a waiting card on the target the write resolved to, not the words it was given', async () => {
+        // A request names its course by code; the card is about the course it resolved to.
+        tools.proposeWrite.mockResolvedValue({
+          ...proposal,
+          tool: 'create_request',
+          targetType: 'course',
+          targetId: 'c209',
+        })
+        repo.createAction.mockResolvedValue({ id: 'a3' })
+        tools.isWrite.mockReturnValue(true)
+        const toolset = await toolsetFromAMessage()
+
+        await toolset.run('create_request', { courseCode: 'csc209', title: 'Notes' })
+
+        expect(repo.findPendingAction).toHaveBeenCalledWith('c1', 'create_request', 'c209')
+      })
     })
 
     it('saves nothing when the write cannot be proposed', async () => {

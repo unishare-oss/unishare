@@ -179,6 +179,15 @@ export class AssistantRepository {
     })
   }
 
+  /** An action of this kind on this target still waiting for the student, if there is one. */
+  findPendingAction(conversationId: string, tool: string, targetId: string) {
+    return this.prisma.assistantAction.findFirst({
+      where: { conversationId, tool, targetId, status: 'PENDING' },
+      orderBy: { createdAt: 'desc' },
+      select: { id: true, summary: true },
+    })
+  }
+
   createAction(data: {
     conversationId: string
     ownerId: string

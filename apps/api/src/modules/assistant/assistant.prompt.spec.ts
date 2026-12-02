@@ -12,6 +12,12 @@ describe('assistantSystemPrompt', () => {
     expect(prompt).not.toMatch(/can't show LaTeX/)
   })
 
+  it('has Noto leave a waiting or answered card to the card, and not make a second one', () => {
+    expect(prompt).toMatch(/don.t bring either up again/i)
+    expect(prompt).toMatch(/already waiting, don.t try again/i)
+    expect(prompt).toMatch(/edit the words on that card/i)
+  })
+
   it('says to point at controls when asked where something is', () => {
     expect(prompt).toContain('point_at')
   })

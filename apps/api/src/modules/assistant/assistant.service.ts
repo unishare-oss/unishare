@@ -284,6 +284,28 @@ export class AssistantService {
     const proposal = await this.tools.proposeWrite(ctx, name, args)
     if (!proposal.ok) return { result: { error: proposal.error }, sources: [] }
 
+    // One card at a time for the same thing. A student who changes their mind about a comment
+    // would otherwise get a second card beside the first, and confirming both would post twice.
+    // The words can be edited on the card that is already there.
+    const waiting = await this.repo.findPendingAction(
+      conversationId,
+      proposal.tool,
+      proposal.targetId,
+    )
+    if (waiting) {
+      return {
+        result: {
+          status: 'already_waiting',
+          actionId: waiting.id,
+          summary: waiting.summary,
+          note:
+            'The student already has a card waiting for this, so nothing new was made. ' +
+            'Tell them they can edit the words on that card, or press Not now on it and ask again.',
+        },
+        sources: [],
+      }
+    }
+
     const action = await this.repo.createAction({
       conversationId,
       ownerId,
