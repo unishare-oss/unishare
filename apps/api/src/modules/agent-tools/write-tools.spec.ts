@@ -1,4 +1,5 @@
 import { NotFoundException } from '@nestjs/common'
+import { COMMENT_LIMITS, REQUEST_LIMITS } from '@unishare/config'
 import { writeTools } from './write-tools'
 import type { AgentTool, ToolContext } from './agent-tool.types'
 
@@ -174,5 +175,20 @@ describe('write tools', () => {
       tools.comment_on_post.input.safeParse({ postId: 'p', body: 'a'.repeat(2001) }).success,
     ).toBe(false)
     expect(tools.react_to_post.input.safeParse({ postId: 'p', type: 'ANGRY' }).success).toBe(false)
+  })
+
+  it('takes its limits from @unishare/config, counted in characters like the web', () => {
+    const body = (text: string) =>
+      tools.comment_on_post.input.safeParse({ postId: 'p', body: text }).success
+    // 2000 emoji are 4000 UTF-16 units but 2000 characters, which the comment form allows.
+    expect(body('😀'.repeat(COMMENT_LIMITS.contentMax))).toBe(true)
+    expect(body('😀'.repeat(COMMENT_LIMITS.contentMax + 1))).toBe(false)
+    expect(body('   ')).toBe(false)
+
+    const request = (title: string, description?: string) =>
+      tools.create_request.input.safeParse({ courseCode: 'CSC209', title, description }).success
+    expect(request('a'.repeat(REQUEST_LIMITS.titleMax))).toBe(true)
+    expect(request('a'.repeat(REQUEST_LIMITS.titleMax + 1))).toBe(false)
+    expect(request('Notes', 'a'.repeat(REQUEST_LIMITS.descriptionMax + 1))).toBe(false)
   })
 })

@@ -1,11 +1,13 @@
 import { NotFoundException } from '@nestjs/common'
 import { z } from 'zod'
+import { COMMENT_LIMITS, COURSE_LIMITS, REQUEST_LIMITS } from '@unishare/config'
 import { ReactionType } from '@/generated/prisma/client'
 import type { PostsService } from '@/modules/posts/posts.service'
 import type { CommentsService } from '@/modules/posts/comments/comments.service'
 import type { PostRequestsService } from '@/modules/post-requests/post-requests.service'
 import type { CoursesService } from '@/modules/courses/courses.service'
 import type { AgentTool, ToolContext, WriteDescription } from './agent-tool.types'
+import { chars } from './fields'
 
 export interface WriteToolDeps {
   posts: Pick<PostsService, 'findOne' | 'toggleReaction' | 'savePost' | 'unsavePost'>
@@ -51,7 +53,7 @@ export function writeTools(deps: WriteToolDeps): AgentTool[] {
       description: 'Comment on a post as the student. The student must confirm it first.',
       input: z.object({
         postId: z.string().min(1),
-        body: z.string().trim().min(1).max(2000).describe('The comment text'),
+        body: chars(COMMENT_LIMITS.contentMax, { min: 1 }).describe('The comment text'),
       }),
       label: () => 'Preparing a comment…',
       describe: (ctx, input: { postId: string; body: string }) =>
@@ -122,9 +124,13 @@ export function writeTools(deps: WriteToolDeps): AgentTool[] {
       description:
         "Ask classmates for notes in one of the student's courses. The student must confirm it first.",
       input: z.object({
-        courseCode: z.string().min(1).max(20).describe('A course code such as CSC209'),
-        title: z.string().trim().min(1).max(200),
-        description: z.string().trim().max(2000).optional(),
+        courseCode: z
+          .string()
+          .min(1)
+          .max(COURSE_LIMITS.codeMax)
+          .describe('A course code such as CSC209'),
+        title: chars(REQUEST_LIMITS.titleMax, { min: 1 }),
+        description: chars(REQUEST_LIMITS.descriptionMax).optional(),
         // Filled in when the request is described; never taken from Gemini.
         courseId: z.string().optional(),
       }),
