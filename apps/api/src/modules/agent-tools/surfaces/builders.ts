@@ -102,7 +102,11 @@ export function buildChoice(question: string, options: string[]): Surface {
 export interface ExamRow {
   course: string
   title: string
-  /** ISO time: the browser formats it in the student's own time zone. */
+  /**
+   * ISO time. A2UI's formatDate prints in UTC, so the web swaps each call for the same pattern
+   * formatted in the student's own time zone (apps/web/lib/assistant/localize-dates.ts). The
+   * pattern uses `E`: A2UI repeats the weekday for `EEE`.
+   */
   startsAt: string
   room?: string
 }
@@ -129,7 +133,7 @@ export function buildExamList(exams: ExamRow[]): Surface {
       text(`exam_name_${i}`, [exam.course, exam.title].filter(Boolean).join(' · ')),
       text(
         `exam_when_${i}`,
-        { '@call': 'formatDate', args: { value: exam.startsAt, format: 'EEE d MMM, HH:mm' } },
+        { '@call': 'formatDate', args: { value: exam.startsAt, format: 'E d MMM, HH:mm' } },
         'caption',
       ),
       ...(exam.room ? [text(`exam_room_${i}`, `Room ${exam.room}`, 'caption')] : []),

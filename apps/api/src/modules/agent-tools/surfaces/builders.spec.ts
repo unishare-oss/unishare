@@ -79,11 +79,11 @@ describe('surface builders', () => {
       valid(buildExamList([]).messages)
     })
 
-    it('leaves the date to the browser, so it shows in the student’s time zone', () => {
+    it('leaves the date to the web, which writes it in the student’s time zone', () => {
       const when = componentsOf(buildExamList([exam]).messages).find((c) => c.id === 'exam_when_0')
       expect(when?.text).toEqual({
         '@call': 'formatDate',
-        args: { value: '2026-12-10T02:00:00.000Z', format: 'EEE d MMM, HH:mm' },
+        args: { value: '2026-12-10T02:00:00.000Z', format: 'E d MMM, HH:mm' },
       })
     })
 
