@@ -27,11 +27,27 @@ interface PreparedChat {
  * error is returned unchanged.
  */
 function asTimeout(err: unknown, timeoutMs?: number): unknown {
-  const isAbort =
-    (err as { name?: string })?.name === 'AbortError' ||
-    String((err as Error)?.message ?? '').startsWith('Request aborted')
-  if (!timeoutMs || !isAbort) return err
+  if (!timeoutMs || !isAbort(err)) return err
   return Object.assign(new Error(`Gemini did not answer within ${timeoutMs} ms`), { status: 504 })
+}
+
+/**
+ * Whether the SDK aborted a request. It throws `GoogleGenerativeAIAbortError`, which keeps the
+ * name "Error" and prefixes its message with "[GoogleGenerativeAI Error]: ", so neither a name nor a
+ * message that starts with "Request aborted" matches it. A plain `AbortError` (from `fetch`
+ * itself) is also accepted.
+ */
+function isAbort(err: unknown): boolean {
+  const { name, message, constructor } = (err ?? {}) as {
+    name?: string
+    message?: unknown
+    constructor?: { name?: string }
+  }
+  return (
+    name === 'AbortError' ||
+    constructor?.name === 'GoogleGenerativeAIAbortError' ||
+    String(message ?? '').includes('Request aborted')
+  )
 }
 
 export class GeminiProvider implements LlmProvider {

@@ -169,6 +169,14 @@ describe('LlmService', () => {
         err.name = 'AbortError'
         return err
       }
+      /** The error the SDK really throws when its timeout aborts a request. */
+      const sdkAbort = () => {
+        const { GoogleGenerativeAIAbortError } =
+          jest.requireActual<typeof import('@google/generative-ai')>('@google/generative-ai')
+        return new GoogleGenerativeAIAbortError(
+          'Request aborted when fetching https://proxy/x: This operation was aborted',
+        )
+      }
 
       it('is cut off after the caller’s timeout, which the SDK is told about', async () => {
         service = await build()
@@ -196,6 +204,21 @@ describe('LlmService', () => {
         jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined)
         mockSendMessage
           .mockRejectedValueOnce(abort('Request aborted when fetching https://proxy'))
+          .mockResolvedValueOnce({ response: { text: () => 'quiz json' } })
+        service = await build()
+
+        await expect(
+          service.chat([{ role: 'user', content: 'hi' }], { timeoutMs: 100 }),
+        ).resolves.toBe('quiz json')
+        expect(mockSendMessage).toHaveBeenCalledTimes(2)
+      })
+
+      // Regression: the SDK's own abort error is named "Error" and its message is prefixed, so a
+      // check written against an invented error shape never matched it and nothing was retried.
+      it('is tried again when the SDK itself reports the timeout, in its own error', async () => {
+        jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined)
+        mockSendMessage
+          .mockRejectedValueOnce(sdkAbort())
           .mockResolvedValueOnce({ response: { text: () => 'quiz json' } })
         service = await build()
 
