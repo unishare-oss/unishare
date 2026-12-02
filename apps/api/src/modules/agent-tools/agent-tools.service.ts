@@ -29,7 +29,13 @@ export interface ToolOutcome {
   result: unknown
   sources: SourcePost[]
   /** A write proposed for the student to confirm (US-43). */
-  action?: { id: string; summary: string; confirmLabel: string; editable: EditableValue[] }
+  action?: {
+    id: string
+    summary: string
+    confirmLabel: string
+    confirmIcon?: string
+    editable: EditableValue[]
+  }
   /** A guide target for the page to point at (US-44). */
   point?: string
   /** Something to draw under the answer. `id` is set once the Assistant has saved it. */
@@ -201,6 +207,14 @@ export class AgentToolsService {
       if (isNotVisible(err)) return { ok: false, error: NOT_VISIBLE }
       throw err
     }
+  }
+
+  /** The icon for a write's confirm button, from its saved arguments, when its tool has one. */
+  iconFor(name: string, args: unknown): string | undefined {
+    const tool = this.assistantTool(name, 'write')
+    if (!tool?.confirmIcon) return undefined
+    const parsed = tool.input.safeParse(args ?? {})
+    return parsed.success ? tool.confirmIcon(parsed.data) : undefined
   }
 
   /** The fields a write's confirm card may change, filled in from its saved arguments. */

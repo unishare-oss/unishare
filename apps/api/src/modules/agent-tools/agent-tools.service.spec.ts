@@ -158,6 +158,19 @@ describe('AgentToolsService', () => {
       }
     })
 
+    describe('confirm icons', () => {
+      it('reads the icon from the saved arguments of a reaction', () => {
+        expect(service.iconFor('react_to_post', { postId: 'p1', type: 'WOW' })).toBe('reaction:WOW')
+      })
+
+      it('gives no icon to a tool without one, an unknown tool, or arguments that do not parse', () => {
+        expect(service.iconFor('save_post', { postId: 'p1' })).toBeUndefined()
+        expect(service.iconFor('search_posts', {})).toBeUndefined()
+        expect(service.iconFor('react_to_post', { postId: 'p1', type: 'ANGRY' })).toBeUndefined()
+        expect(service.iconFor('react_to_post', null)).toBeUndefined()
+      })
+    })
+
     describe('editable cards', () => {
       it('fills in the editable fields from the saved arguments', () => {
         expect(service.editableFor('comment_on_post', { postId: 'p1', body: 'Thanks!' })).toEqual([

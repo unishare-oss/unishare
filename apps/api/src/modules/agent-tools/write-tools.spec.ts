@@ -181,6 +181,13 @@ describe('write tools', () => {
     })
   })
 
+  it('names the reaction’s own icon for the react button, and gives the others none', () => {
+    expect(tools.react_to_post.confirmIcon!({ postId: 'p1', type: 'FIRE' })).toBe('reaction:FIRE')
+    for (const name of ['comment_on_post', 'save_post', 'unsave_post', 'create_request']) {
+      expect(tools[name].confirmIcon).toBeUndefined()
+    }
+  })
+
   it('marks what the student may change on the card: the words, never the target', () => {
     const keys = (name: string) => editableFields(tools[name].input).map((f) => f.key)
     expect(editableFields(tools.comment_on_post.input)).toEqual([

@@ -60,6 +60,11 @@ export interface AgentTool<I = any> {
    * target isn't visible, so no action is ever saved for it.
    */
   describe?(ctx: ToolContext, input: I): Promise<WriteDescription>
+  /**
+   * Write tools only: an icon for the confirm button, by name. The page maps names to its own
+   * icons ("reaction:LOVE" is the Love reaction's heart), so a button can show what it will do.
+   */
+  confirmIcon?(args: I): string | undefined
   /** The posts a result used, for the links under the Assistant's answer. */
   sources?(result: unknown): SourcePost[]
   /** A control for the page to point at (US-44). */

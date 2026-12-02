@@ -39,6 +39,7 @@ export type AgentEvent =
       id: string
       summary: string
       confirmLabel: string
+      confirmIcon?: string
       editable: EditableValue[]
     }
   | { type: 'point'; target: string }

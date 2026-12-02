@@ -283,6 +283,7 @@ export class AssistantService {
   ): Promise<ToolOutcome> {
     const proposal = await this.tools.proposeWrite(ctx, name, args)
     if (!proposal.ok) return { result: { error: proposal.error }, sources: [] }
+
     const action = await this.repo.createAction({
       conversationId,
       ownerId,
@@ -305,6 +306,7 @@ export class AssistantService {
         id: action.id,
         summary: proposal.summary,
         confirmLabel: proposal.confirmLabel,
+        confirmIcon: this.tools.iconFor(proposal.tool, proposal.args),
         editable: this.tools.editableFor(proposal.tool, proposal.args),
       },
     }
@@ -538,6 +540,7 @@ export class AssistantService {
     return actions.map(({ args, confirmLabel, ...action }) => ({
       ...action,
       confirmLabel: confirmLabel ?? DEFAULT_CONFIRM_LABEL,
+      confirmIcon: this.tools.iconFor(action.tool, args) ?? null,
       editable: action.status === 'PENDING' ? this.tools.editableFor(action.tool, args) : [],
     }))
   }

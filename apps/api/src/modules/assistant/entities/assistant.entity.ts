@@ -39,6 +39,13 @@ export class AssistantActionEntity {
   @ApiProperty({ example: 'Comment "Thanks!" on Week 1' }) summary!: string
   @ApiProperty({ example: 'Post comment', description: 'What the confirm button says' })
   confirmLabel!: string
+  @ApiPropertyOptional({
+    nullable: true,
+    type: String,
+    example: 'reaction:LOVE',
+    description: 'An icon for the confirm button, by name; the page picks the picture',
+  })
+  confirmIcon?: string | null
   @ApiProperty({
     type: [AssistantEditableFieldEntity],
     description: 'Fields the card may change; empty once the action is decided',

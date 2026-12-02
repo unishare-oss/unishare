@@ -92,6 +92,7 @@ describe('AssistantService', () => {
       proposeWrite: jest.fn(),
       runConfirmed: jest.fn(),
       editableFor: jest.fn().mockReturnValue([]),
+      iconFor: jest.fn().mockReturnValue(undefined),
       withEdits: jest.fn(),
     }
     audit = { record: jest.fn() }
@@ -959,11 +960,34 @@ describe('AssistantService', () => {
         confirmLabel: 'Post comment',
         editable: [BODY_FIELD],
       })
+      // No icon for a comment; the button is words only.
+      expect(outcome.action?.confirmIcon).toBeUndefined()
       expect(tools.editableFor).toHaveBeenCalledWith('comment_on_post', {
         postId: 'p1',
         body: 'Thanks!',
       })
       expect(outcome.result).toMatchObject({ status: 'pending_confirmation', actionId: 'a1' })
+    })
+
+    it('gives a reaction card the icon of the reaction, so the button shows what it will do', async () => {
+      tools.proposeWrite.mockResolvedValue({
+        ok: true,
+        tool: 'react_to_post',
+        args: { postId: 'p1', type: 'LOVE' },
+        summary: 'React Love to Week 1',
+        confirmLabel: 'React Love',
+        targetType: 'post',
+        targetId: 'p1',
+      })
+      tools.iconFor.mockReturnValue('reaction:LOVE')
+      tools.isWrite.mockReturnValue(true)
+      repo.createAction.mockResolvedValue({ id: 'a1' })
+      const toolset = await toolsetFromAMessage()
+
+      const outcome = await toolset.run('react_to_post', { postId: 'p1', type: 'LOVE' })
+
+      expect(tools.iconFor).toHaveBeenCalledWith('react_to_post', { postId: 'p1', type: 'LOVE' })
+      expect(outcome.action).toMatchObject({ confirmIcon: 'reaction:LOVE' })
     })
 
     it('saves nothing when the write cannot be proposed', async () => {
@@ -1043,6 +1067,8 @@ describe('AssistantService', () => {
       const actions = await service.listActions('c1', STUDENT)
 
       expect(actions[0]).toMatchObject({ confirmLabel: 'Post comment', editable: [BODY_FIELD] })
+      // A tool with no icon says null, so the field is always there for a client to read.
+      expect(actions[0].confirmIcon).toBeNull()
       // Saved before buttons had their own words; decided, so nothing to edit.
       expect(actions[1]).toMatchObject({ confirmLabel: 'Do it', editable: [] })
       // The saved arguments stay on the server.
