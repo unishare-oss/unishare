@@ -62,11 +62,12 @@ export class AssistantSurfaceEntity {
   messages!: Record<string, unknown>[]
   @ApiPropertyOptional({
     nullable: true,
-    type: 'object',
-    additionalProperties: true,
+    type: 'array',
+    // The element depends on the surface kind: quiz answers are objects, card backs are text.
+    items: {},
     description: 'What the student checks or reveals, kept outside the surface',
   })
-  answers?: unknown
+  answers?: unknown[]
   @ApiProperty() createdAt!: Date
 }
 
