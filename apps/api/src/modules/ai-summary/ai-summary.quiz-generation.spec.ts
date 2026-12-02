@@ -46,6 +46,19 @@ describe('AiSummaryService.generateQuizQuestions', () => {
     expect(llmMock.chat).not.toHaveBeenCalled()
   })
 
+  // Regression: an empty user turn made the Gemini proxy answer 400 "Model input cannot be
+  // empty", so no quiz could be generated behind it. The turn has to exist and say something.
+  it('sends a user turn with words in it, never an empty one', async () => {
+    llmMock.chat.mockResolvedValue(JSON.stringify([VALID_QUESTION]))
+
+    await service.generateQuizQuestions('material', 1)
+
+    const messages = llmMock.chat.mock.calls[0][0] as { role: string; content: string }[]
+    const user = messages.filter((m) => m.role === 'user')
+    expect(user).toHaveLength(1)
+    expect(user[0].content.trim()).not.toBe('')
+  })
+
   it('parses a well-formed JSON array response', async () => {
     llmMock.chat.mockResolvedValue(JSON.stringify([VALID_QUESTION]))
 

@@ -54,6 +54,17 @@ describe('AiSummaryService.extractCourseOutline', () => {
     ])
   })
 
+  it('sends a user turn with words in it, never an empty one the Gemini proxy would refuse', async () => {
+    llmMock.chat.mockResolvedValue(JSON.stringify([{ moduleNumber: 1, topics: ['x'] }]))
+
+    await service.extractCourseOutline('Module 1: ...')
+
+    const messages = llmMock.chat.mock.calls[0][0] as { role: string; content: string }[]
+    const user = messages.filter((m) => m.role === 'user')
+    expect(user).toHaveLength(1)
+    expect(user[0].content.trim()).not.toBe('')
+  })
+
   it('rejects a module missing a valid moduleNumber', async () => {
     llmMock.chat.mockResolvedValue(JSON.stringify([{ moduleNumber: 0, topics: ['x'] }]))
     await expect(service.extractCourseOutline('text')).rejects.toThrow('invalid moduleNumber')

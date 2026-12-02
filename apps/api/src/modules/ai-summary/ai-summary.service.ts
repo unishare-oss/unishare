@@ -165,6 +165,14 @@ Examples:
 SAFE
 FLAG: Contains what appears to be a complete leaked exam with answer keys intended for cheating.`
 
+/**
+ * The user turn that goes with a prompt written entirely as a system message. A user turn has to
+ * exist (without one the Gemini provider returns nothing), and it can't be empty: Google's own
+ * endpoint accepted "", but the Gemini proxy answers 400 "Model input cannot be empty", which
+ * failed every quiz generation and course-outline extraction behind it.
+ */
+const GENERATE_NOW = 'Go ahead.'
+
 function buildQuestionGenerationPrompt(count: number): string {
   return `You are an expert exam question generator for university students.
 
@@ -1048,7 +1056,7 @@ export class AiSummaryService {
                 text.slice(0, 4000),
               ),
             },
-            { role: 'user', content: '' },
+            { role: 'user', content: GENERATE_NOW },
           ],
           { maxTokens: questionCount * 300, temperature: 0 },
         )
@@ -1154,7 +1162,7 @@ export class AiSummaryService {
             role: 'system',
             content: buildCourseOutlineExtractionPrompt().replace('{TEXT}', text.slice(0, 12000)),
           },
-          { role: 'user', content: '' },
+          { role: 'user', content: GENERATE_NOW },
         ],
         { maxTokens: 4000, temperature: 0 },
       )

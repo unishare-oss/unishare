@@ -120,14 +120,12 @@ describe('LlmService', () => {
       mockSendMessage.mockResolvedValue({ response: { text: () => '  quiz json  ' } })
     })
 
-    // Regression: the original callGemini(systemPrompt, userContent) always sent a
-    // (possibly empty-string) user turn, so it always reached the Gemini API. A
-    // call site that sends only a system message with no user turn at all makes
-    // GeminiProvider's `turns` array empty, and it short-circuits to null before
-    // ever calling the SDK. Callers that need a system-only prompt (e.g. quiz
-    // generation) must include an explicit empty-content user turn to preserve
-    // that behaviour -- this test proves such a turn reaches `sendMessage`
-    // instead of being dropped.
+    // Regression: the original callGemini(systemPrompt, userContent) always sent a user turn, so
+    // it always reached the Gemini API. A call site that sends only a system message with no user
+    // turn at all makes GeminiProvider's `turns` array empty, and it short-circuits to null before
+    // ever calling the SDK. So callers with a system-only prompt need a user turn; this test proves
+    // that even an empty one reaches `sendMessage` instead of being dropped. Callers should give
+    // it words anyway: the Gemini proxy refuses an empty one (see generateQuizQuestions).
     it('reaches sendMessage with an empty-content user turn instead of short-circuiting', async () => {
       service = await build()
       const reply = await service.chat(
