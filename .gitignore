@@ -26,11 +26,8 @@ demo-output/
 /.codex/skills/graphify
 /.codex/hooks.json
 
-# Local agent instructions
-/AGENTS.md
+# Local agent instructions (shared ones are the tracked AGENTS.md files)
 /CLAUDE.local.md
-/apps/web/AGENTS.md
-/apps/api/AGENTS.md
 /gemini.md
 /apps/web/gemini.md
 /apps/api/gemini.md
