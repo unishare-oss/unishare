@@ -58,6 +58,16 @@ describe('parseFlashcards', () => {
     expect(() => parseFlashcards(JSON.stringify([card('Q?', long)]), 1)).toThrow()
   })
 
+  it('accepts a set a card or two short, but not one with fewer than half the cards', () => {
+    const cards = (n: number) =>
+      JSON.stringify(Array.from({ length: n }, (_, i) => card(`Q${i}?`, 'A')))
+    expect(parseFlashcards(cards(3), 6)).toHaveLength(3)
+    expect(parseFlashcards(cards(5), 6)).toHaveLength(5)
+    expect(() => parseFlashcards(cards(2), 6)).toThrow(/2 of 6 flashcards/)
+    expect(() => parseFlashcards(cards(1), 6)).toThrow(/1 of 6 flashcards/)
+    expect(parseFlashcards(cards(1), 1)).toHaveLength(1)
+  })
+
   it('refuses a reply whose JSON is broken', () => {
     expect(() => parseFlashcards('[{"front": "Q?", "back": "an "unquoted" word"}]', 1)).toThrow()
   })
@@ -75,5 +85,14 @@ describe('buildFlashcardPrompt', () => {
     const prompt = buildFlashcardPrompt(3)
     expect(prompt).toContain('{TEXT}')
     expect(prompt).toMatch(/only what the material says/i)
+  })
+
+  it('does not tell the model to reach outside the material, even for an activity', () => {
+    // A summary of "Calculus final exam on Friday" must give cards about the exam, not calculus
+    // facts it never contained.
+    const prompt = buildFlashcardPrompt(3)
+    expect(prompt).not.toMatch(/general cards/i)
+    expect(prompt).not.toMatch(/overall subject/i)
+    expect(prompt).toMatch(/nothing it does not say/i)
   })
 })

@@ -1146,7 +1146,9 @@ export class AiSummaryService {
           [
             {
               role: 'system',
-              content: buildFlashcardPrompt(cardCount).replace('{TEXT}', text.slice(0, 4000)),
+              // A function, not a string: "$&" or "$'" in a summary would otherwise be read as a
+              // replacement pattern and change what the model is asked about.
+              content: buildFlashcardPrompt(cardCount).replace('{TEXT}', () => text.slice(0, 4000)),
             },
             { role: 'user', content: GENERATE_NOW },
           ],

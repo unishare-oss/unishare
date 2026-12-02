@@ -86,6 +86,28 @@ describe('AiSummaryService.generateFlashcards', () => {
     expect(options.timeoutMs).toBe(INTERACTIVE_LLM_TIMEOUT_MS)
   })
 
+  it('puts a summary in the prompt as written, even one full of replacement patterns', async () => {
+    llmMock.chat.mockResolvedValue(JSON.stringify(CARDS))
+    const summary = "Covers String.replace: $& is the match, $' the text after it, and $$ a dollar."
+
+    await service.generateFlashcards(summary, 2)
+
+    const system = (llmMock.chat.mock.calls[0][0] as { content: string }[])[0].content
+    expect(system).toContain(summary)
+    // Nothing was swapped in for the placeholder, and none of it is left behind.
+    expect(system).not.toContain('{TEXT}')
+  })
+
+  it('asks again when the first reply has far fewer cards than were asked for', async () => {
+    const six = Array.from({ length: 6 }, (_, i) => ({ front: `Q${i}?`, back: 'A' }))
+    llmMock.chat
+      .mockResolvedValueOnce(JSON.stringify([six[0]]))
+      .mockResolvedValueOnce(JSON.stringify(six))
+
+    await expect(service.generateFlashcards('material', 6)).resolves.toEqual(six)
+    expect(llmMock.chat).toHaveBeenCalledTimes(2)
+  })
+
   it('only reads the first part of a long summary into the prompt', async () => {
     llmMock.chat.mockResolvedValue(JSON.stringify(CARDS))
 

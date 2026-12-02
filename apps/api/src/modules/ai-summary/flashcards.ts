@@ -35,8 +35,9 @@ IMPORTANT RULES:
 - The back is the answer, clear and brief, at most ${FLASHCARD_LIMITS.backMax} characters
 - Use only what the material says; do not add facts from elsewhere
 - Cover different parts of the material, and do not repeat a card
-- If the material describes a non-academic activity (a presentation, an exam, a deadline) rather
-  than teachable subject matter, write general cards about the course's overall subject instead
+- If the material describes an activity (a presentation, an exam, a deadline) rather than teachable
+  subject matter, write cards about the details it does give, such as what is covered, when and what
+  is required, and nothing it does not say
 - Never use a literal double-quote character inside a front or back; use single quotes ('...') if
   you need to quote a term, so the JSON stays valid
 - Output ONLY valid JSON, nothing else
@@ -52,7 +53,9 @@ Output format:
 
 /**
  * The cards in a model's reply, or an error saying what was wrong with them. Throws rather than
- * trimming: cutting a back in the middle of a sentence is worse than asking the model again.
+ * trimming: cutting a back in the middle of a sentence is worse than asking the model again. A reply
+ * with fewer than half the cards asked for counts as a failed one, so the caller asks again, but a
+ * set a card or two short is still worth showing.
  */
 export function parseFlashcards(reply: string, count: number): Flashcard[] {
   const match = reply.match(/\[[\s\S]*\]/)
@@ -73,5 +76,8 @@ export function parseFlashcards(reply: string, count: number): Flashcard[] {
     }
     return { front: front.trim(), back: back.trim() }
   })
+  if (cards.length < Math.ceil(count / 2)) {
+    throw new Error(`The model returned ${cards.length} of ${count} flashcards`)
+  }
   return cards
 }
