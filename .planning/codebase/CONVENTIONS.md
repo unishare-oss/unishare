@@ -6,7 +6,8 @@
 
 **Files:**
 - **General:** `dash-case.ts` (e.g., `app.module.ts`, `chat.service.ts`)
-- **React Components:** `PascalCase.tsx` (e.g., `PostCard.tsx`, `SearchBox.tsx`)
+- **React Components:** files in `kebab-case.tsx` (e.g., `post-card.tsx`), components named in
+  `PascalCase`. A few older files (e.g., `FeedSortDropdown.tsx`) predate this.
 - **Next.js Pages:** `page.tsx`, `layout.tsx` (standard Next.js)
 - **Tests:** `*.spec.ts` (API), `*.test.ts` or `*.spec.ts` (Web)
 
@@ -97,6 +98,15 @@
 
 **Barrel Files:**
 - Used for exporting multiple entities from a directory (e.g., `apps/api/src/common/middleware/index.ts`).
+
+## Limits and Configuration
+
+- Input limits come from `@unishare/config` (`packages/config/src/index.ts`) in both apps, never
+  a number written into a DTO or a form. `apps/api/src/common/shared-limits.spec.ts` checks them.
+- In the web, count and cut text with `charCount` and `clampChars` (`apps/web/lib/text-limit.ts`),
+  which count code points as class-validator does.
+- New env variables go in `apps/api/src/config/env.schema.ts` and `.env.example`; feature flags
+  in `apps/api/src/config/features.ts`. See the root `AGENTS.md`.
 
 ---
 

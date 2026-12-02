@@ -59,20 +59,20 @@
 
 **CI Pipeline:**
 - GitHub Actions - CI/CD workflow defined in `.github/workflows/`.
-  - `ci.yml`: Standard CI for linting and testing.
-  - `docker.yml`: Build and push Docker images.
-  - `release.yml`: Automated release with Semantic Release and Changesets.
+  - `ci.yml`: install, Prisma and API client codegen, lint, build. It does not run tests.
+  - `docker.yml`: build and push images on `dev` and `main`, then write the tags to infra.
+  - `release.yml`: after a `main` build, semantic-release tags `vX.Y.Z` and tags the images.
 
 ## Environment Configuration
 
-**Required env vars:**
-- `DATABASE_URL`: PostgreSQL connection string.
-- `BETTER_AUTH_SECRET`: Secret for auth token signing.
-- `BETTER_AUTH_URL`: API URL for auth callback.
-- `FRONTEND_URL`: URL of the web frontend.
+**Required env vars** (outside tests; `apps/api/src/config/env.schema.ts` is the source):
+- `DATABASE_URL`
+- `UNIAUTH_ISSUER`, `UNIAUTH_CLIENT_ID`, `UNIAUTH_CLIENT_SECRET` (sign-in through uniauth)
+- `S3_ENDPOINT`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `STORAGE_PUBLIC_URL`
+- `BETTER_AUTH_SECRET` in production
 
 **Secrets location:**
-- Stored in `.env` (development) and passed via Docker environments or CI/CD secrets (production).
+- `.env` locally. Deployed: sealed secrets in the infra repo (`unishare-chart/templates/`).
 
 ## Webhooks & Callbacks
 

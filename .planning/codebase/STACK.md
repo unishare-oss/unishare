@@ -56,8 +56,12 @@
 ## Configuration
 
 **Environment:**
-- Configured using `.env` files and `dotenv`.
-- Key configs include `DATABASE_URL`, `BETTER_AUTH_SECRET`, `FRONTEND_URL`, `API_URL`, and AI provider keys.
+- Every API variable is declared and checked at startup in `apps/api/src/config/env.schema.ts`
+  (zod); `apps/api/.env.example` documents each one. A bad or missing value stops the API.
+- Feature flags: `apps/api/src/config/features.ts`, served to the web by `GET /api/config`.
+- Limits shared by web and API: `packages/config` (`@unishare/config`).
+- Deployed values live in the infra repo (`unishare-oss/infra`, `unishare-chart/`).
+- See the Configuration section of the root `AGENTS.md`.
 
 **Build:**
 - `turbo.json`: Task orchestration for build, dev, lint, and format.
@@ -74,9 +78,10 @@
 - S3-compatible storage (Cloudflare R2, Minio, etc.)
 
 **Production:**
-- Linux (Optimized for Oracle Cloud low-memory instances in `docker-compose.yml`)
-- Docker & Docker Compose
-- PostgreSQL 17
+- k3s on Oracle Cloud, deployed by Argo CD from the infra repo (Helm chart `unishare-chart/`).
+  `dev` and `main` each deploy to their own namespace.
+- PostgreSQL 18 with pgvector, Redis 8, both in-cluster.
+- `docker-compose.yml` remains for local and self-hosted setups.
 
 ---
 
