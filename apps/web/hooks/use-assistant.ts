@@ -44,6 +44,8 @@ export interface PendingAction {
   summary: string
   /** What the confirm button says: "Post comment". */
   confirmLabel: string
+  /** An icon for the button by name ("reaction:LOVE"); the page picks the picture. */
+  confirmIcon?: string
   /** Words the student may change on the card before confirming. */
   editable: EditableField[]
   /** The reply that proposed it, so its card shows under that reply. */
@@ -59,6 +61,12 @@ export interface AssistantSurfaceView {
   answers?: unknown
   /** The reply it belongs to. */
   turnKey?: string
+}
+
+/** The functions that write something slow to draw, and what they draw. */
+const SURFACE_BY_TOOL: Record<string, SurfaceKind> = {
+  practice_quiz: 'practice_quiz',
+  show_flashcards: 'flashcards',
 }
 
 /** The button of a card saved before each card said what its button does. */
@@ -131,6 +139,11 @@ export function useAssistant({ active }: { active: boolean }) {
   const [messages, setMessages] = useState<AssistantTurn[]>([])
   const [pendingActions, setPendingActions] = useState<PendingAction[]>([])
   const [surfaces, setSurfaces] = useState<AssistantSurfaceView[]>([])
+  /**
+   * The surface Noto is writing right now, from the moment its function starts until it is drawn,
+   * so the drawer can show a place for it instead of nothing. Null otherwise.
+   */
+  const [building, setBuilding] = useState<SurfaceKind | null>(null)
   const [actionNotes, setActionNotes] = useState<ActionNote[]>([])
   const [isPending, setIsPending] = useState(false)
   const [unavailable, setUnavailable] = useState(false)
@@ -166,6 +179,7 @@ export function useAssistant({ active }: { active: boolean }) {
     setMessages([])
     setPendingActions([])
     setSurfaces([])
+    setBuilding(null)
     setActionNotes([])
     setError(null)
     setFailedLoad(null)
@@ -222,6 +236,7 @@ export function useAssistant({ active }: { active: boolean }) {
               id: a.id,
               summary: a.summary,
               confirmLabel: a.confirmLabel || DEFAULT_CONFIRM_LABEL,
+              ...(a.confirmIcon && { confirmIcon: a.confirmIcon }),
               editable: a.editable ?? [],
               turnKey: a.turnKey,
             })),
@@ -340,9 +355,12 @@ export function useAssistant({ active }: { active: boolean }) {
         }
 
         for await (const event of streamAssistantMessage(id, text, context, controller.signal)) {
+          // Whatever comes next ends the wait for the surface: it drew, it failed, or Noto went on.
+          if (event.type !== 'tool_call') setBuilding(null)
           if (event.type === 'text') {
             updateReply((turn) => ({ ...turn, content: turn.content + event.delta }))
           } else if (event.type === 'tool_call') {
+            setBuilding(SURFACE_BY_TOOL[event.name] ?? null)
             updateReply((turn) => ({ ...turn, steps: [...turn.steps, event.label] }))
           } else if (event.type === 'sources') {
             updateReply((turn) => ({
@@ -366,6 +384,7 @@ export function useAssistant({ active }: { active: boolean }) {
                 id: event.id,
                 summary: event.summary,
                 confirmLabel: event.confirmLabel || DEFAULT_CONFIRM_LABEL,
+                ...(event.confirmIcon && { confirmIcon: event.confirmIcon }),
                 editable: event.editable ?? [],
                 turnKey: replyKey,
               },
@@ -392,7 +411,12 @@ export function useAssistant({ active }: { active: boolean }) {
         if (err instanceof ApiError && err.status === 503) setUnavailable(true)
         else setError(err instanceof Error ? err.message : 'Something went wrong')
       } finally {
-        if (abortRef.current === controller) setIsPending(false)
+        // Only the stream that still owns the hook may clear it: an older one ending must not
+        // wipe the placeholder of a newer reply that has started since.
+        if (abortRef.current === controller) {
+          setIsPending(false)
+          setBuilding(null)
+        }
         refresh()
       }
     },
@@ -461,6 +485,7 @@ export function useAssistant({ active }: { active: boolean }) {
                       id,
                       summary: lookup.saved.summary,
                       confirmLabel: lookup.saved.confirmLabel || DEFAULT_CONFIRM_LABEL,
+                      ...(lookup.saved.confirmIcon && { confirmIcon: lookup.saved.confirmIcon }),
                       editable: lookup.saved.editable ?? [],
                     }
                   : card
@@ -468,6 +493,7 @@ export function useAssistant({ active }: { active: boolean }) {
                         id,
                         summary: card.summary,
                         confirmLabel: card.confirmLabel,
+                        confirmIcon: card.confirmIcon,
                         editable: card.editable,
                       }
                     : null,
@@ -558,6 +584,7 @@ export function useAssistant({ active }: { active: boolean }) {
     messages,
     pendingActions,
     surfaces,
+    building,
     actionNotes,
     isPending,
     isLoading,

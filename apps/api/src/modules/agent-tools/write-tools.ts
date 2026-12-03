@@ -92,6 +92,8 @@ export function writeTools(deps: WriteToolDeps): AgentTool[] {
         type: z.enum(Object.values(ReactionType) as [ReactionType, ...ReactionType[]]),
       }),
       label: () => 'Preparing a reaction…',
+      // The same icon the post page shows for this reaction.
+      confirmIcon: (input: { postId: string; type: ReactionType }) => `reaction:${input.type}`,
       // A toggle: the card says what Do it will do with the student's current reaction.
       describe: async (ctx, input: { postId: string; type: ReactionType }) => {
         const post = (await readPost(ctx, input.postId)) as {

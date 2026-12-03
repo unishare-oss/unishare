@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import type { PendingAction } from '@/hooks/use-assistant'
+import { ActionIcon } from '@/components/assistant/action-icon'
 import { charCount, clampChars } from '@/lib/text-limit'
 
 /**
@@ -89,6 +90,7 @@ export function ActionCard({
           disabled={empty.length > 0}
           onClick={confirm}
         >
+          <ActionIcon name={action.confirmIcon} />
           {action.confirmLabel || 'Do it'}
         </Button>
         <Button size="sm" variant="neutral" className="max-md:h-11" onClick={onCancel}>

@@ -39,6 +39,36 @@ describe('AssistantRepository.withdrawQuestion', () => {
   })
 })
 
+describe('AssistantRepository.findPendingAction', () => {
+  it('looks for a card of this kind on this target that is still waiting, newest first', async () => {
+    const findFirst = jest.fn().mockResolvedValue({ id: 'a1', summary: 'Save Week 1' })
+    const repository = new AssistantRepository({ assistantAction: { findFirst } } as any)
+
+    await expect(repository.findPendingAction('c1', 'save_post', 'p1')).resolves.toEqual({
+      id: 'a1',
+      summary: 'Save Week 1',
+    })
+
+    // Waiting only: one the student already answered must not block the next ask.
+    expect(findFirst).toHaveBeenCalledWith({
+      where: { conversationId: 'c1', tool: 'save_post', targetId: 'p1', status: 'PENDING' },
+      orderBy: { createdAt: 'desc' },
+      select: { id: true, summary: true },
+    })
+  })
+})
+
+describe('AssistantRepository.deleteSurface', () => {
+  it('removes the surface, and is no error when it is already gone', async () => {
+    const deleteMany = jest.fn().mockResolvedValue({ count: 0 })
+    const repository = new AssistantRepository({ assistantSurface: { deleteMany } } as any)
+
+    await expect(repository.deleteSurface('s1')).resolves.toEqual({ count: 0 })
+
+    expect(deleteMany).toHaveBeenCalledWith({ where: { id: 's1' } })
+  })
+})
+
 describe('AssistantRepository.unfinishedActions', () => {
   // Gemini hears about these on every turn: a card still waiting, or one confirmed whose outcome
   // is unknown. Without them it guesses, and once said a waiting comment had been posted.

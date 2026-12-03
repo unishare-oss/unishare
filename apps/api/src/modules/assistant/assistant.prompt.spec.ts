@@ -12,6 +12,14 @@ describe('assistantSystemPrompt', () => {
     expect(prompt).not.toMatch(/can't show LaTeX/)
   })
 
+  it('has Noto leave a waiting or answered card to the card, and not make a second one', () => {
+    expect(prompt).toMatch(/don.t bring either up again/i)
+    expect(prompt).toMatch(/already waiting, don.t try again/i)
+    // The way out depends on the card: only one with words can be edited.
+    expect(prompt).toMatch(/edit the words on that card if it has any/i)
+    expect(prompt).toMatch(/press Not now and ask again/i)
+  })
+
   it('says to point at controls when asked where something is', () => {
     expect(prompt).toContain('point_at')
   })
@@ -21,6 +29,8 @@ describe('assistantSystemPrompt', () => {
       expect(prompt).toContain(name)
     }
     expect(prompt).toMatch(/don.t repeat it in words/i)
+    // A failed quiz is reported, not improvised: a quiz Noto invents has no marking and no source.
+    expect(prompt).toMatch(/never write the questions or cards out yourself/i)
     expect(prompt).toMatch(/after ask_choice, stop/i)
   })
 

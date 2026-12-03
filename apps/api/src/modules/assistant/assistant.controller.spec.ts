@@ -2,7 +2,7 @@ import { ServiceUnavailableException } from '@nestjs/common'
 import { EventEmitter } from 'node:events'
 import { HttpException, HttpStatus, NotFoundException } from '@nestjs/common'
 import type { Response } from 'express'
-import { AssistantController } from './assistant.controller'
+import { AssistantController, KEEP_ALIVE_MS } from './assistant.controller'
 import type { AssistantService } from './assistant.service'
 import type { UserSession } from '@/auth/auth.config'
 
@@ -69,6 +69,83 @@ describe('AssistantController', () => {
         'data: {"type":"done","messageId":"m1"}\n\n',
       ])
       expect(res.end).toHaveBeenCalled()
+    })
+
+    describe('keep-alive', () => {
+      beforeEach(() => jest.useFakeTimers())
+      afterEach(() => jest.useRealTimers())
+
+      /** A reply that waits on `release()` before it finishes, as one waiting on a slow model does. */
+      function slowReply() {
+        let release: () => void = () => undefined
+        const gate = new Promise<void>((resolve) => (release = resolve))
+        service.sendMessage.mockImplementation(async function* () {
+          yield { type: 'text', delta: 'Hi' }
+          await gate
+          yield { type: 'done', messageId: 'm1' }
+        })
+        return release
+      }
+
+      it('sends a comment frame whenever the reply has been quiet for a while', async () => {
+        const release = slowReply()
+        const res = fakeResponse()
+
+        const done = controller.sendMessage(
+          'c1',
+          { text: 'Hello' },
+          SESSION,
+          res as unknown as Response,
+        )
+        await jest.advanceTimersByTimeAsync(KEEP_ALIVE_MS * 2)
+        const quiet = res.write.mock.calls.map((c) => c[0]) as string[]
+        release()
+        await done
+
+        expect(quiet.filter((frame) => frame === ': keep-alive\n\n')).toHaveLength(2)
+        // A comment is not an event: readers skip it, and it never holds data.
+        expect(quiet.filter((frame) => frame.startsWith('data:'))).toEqual([
+          'data: {"type":"text","delta":"Hi"}\n\n',
+        ])
+      })
+
+      it('stops sending them once the reply has ended', async () => {
+        const release = slowReply()
+        const res = fakeResponse()
+
+        const done = controller.sendMessage(
+          'c1',
+          { text: 'Hello' },
+          SESSION,
+          res as unknown as Response,
+        )
+        release()
+        await done
+        const before = res.write.mock.calls.length
+        await jest.advanceTimersByTimeAsync(KEEP_ALIVE_MS * 3)
+
+        expect(res.write.mock.calls).toHaveLength(before)
+        expect(jest.getTimerCount()).toBe(0)
+      })
+
+      it('sends none to a student who has gone', async () => {
+        const release = slowReply()
+        const res = fakeResponse()
+
+        const done = controller.sendMessage(
+          'c1',
+          { text: 'Hello' },
+          SESSION,
+          res as unknown as Response,
+        )
+        await jest.advanceTimersByTimeAsync(1)
+        res.emit('close')
+        await jest.advanceTimersByTimeAsync(KEEP_ALIVE_MS * 2)
+        release()
+        await done
+
+        expect(res.write.mock.calls.map((c) => c[0])).not.toContain(': keep-alive\n\n')
+      })
     })
 
     it('passes the page context on to the service', async () => {

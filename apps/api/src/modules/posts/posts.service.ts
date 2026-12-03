@@ -24,6 +24,7 @@ import { FollowsService } from '../follows/follows.service'
 import { TagsService } from '../tags/tags.service'
 import { AiChatStreamEvent, AiSummaryService } from '../ai-summary/ai-summary.service'
 import { buildPracticeQuiz, type PracticeQuiz } from '../ai-summary/practice-quiz-surface'
+import { FLASHCARD_LIMITS, type Flashcard } from '../ai-summary/flashcards'
 import { PrismaService } from '@/prisma/prisma.service'
 import { PostsRepository } from './posts.repository'
 import { CreatePostDto } from './dto/create-post.dto'
@@ -696,15 +697,7 @@ export class PostsService {
     dto: PracticeQuizDto,
     scope: UniversityScope,
   ): Promise<PracticeQuiz> {
-    await this.assertChatable(postId, scope)
-
-    const post = await this.prisma.post.findFirst({
-      where: { id: postId, deletedAt: null, AND: [postInScope(scope)] },
-      select: { summary: true },
-    })
-    if (!post?.summary?.trim()) {
-      throw new BadRequestException('This post does not have an AI summary yet')
-    }
+    const post = await this.summaryForPractice(postId, scope)
 
     try {
       const questions = await this.aiSummaryService.generateQuizQuestions(
@@ -720,6 +713,51 @@ export class PostsService {
       this.logger.warn(`Practice quiz failed for post ${postId}: ${(err as Error).message}`)
       throw new BadGatewayException('Could not generate practice questions')
     }
+  }
+
+  /**
+   * Flashcards about the post, for Noto to draw.
+   *
+   * Written from the post's stored summary in one validated call, like the practice quiz, and
+   * behind the same access gate. Nothing is saved: the cards are for the student who asked.
+   */
+  async practiceFlashcards(
+    postId: string,
+    dto: { count?: number },
+    scope: UniversityScope,
+  ): Promise<{ title: string; cards: Flashcard[] }> {
+    const post = await this.summaryForPractice(postId, scope)
+
+    try {
+      const cards = await this.aiSummaryService.generateFlashcards(
+        post.summary,
+        dto.count ?? FLASHCARD_LIMITS.default,
+      )
+      if (cards.length === 0) throw new Error('The model returned no flashcards')
+      return { title: post.title || 'Flashcards', cards }
+    } catch (err) {
+      // Not configured, or busy: a state of the deployment, not a bad generation.
+      if (err instanceof ServiceUnavailableException) throw err
+      this.logger.warn(`Flashcards failed for post ${postId}: ${(err as Error).message}`)
+      throw new BadGatewayException('Could not generate flashcards')
+    }
+  }
+
+  /**
+   * The post a practice quiz or flashcards are written from: chat's access gate, then the post's
+   * own AI summary, which is all they are built from.
+   */
+  private async summaryForPractice(postId: string, scope: UniversityScope) {
+    await this.assertChatable(postId, scope)
+
+    const post = await this.prisma.post.findFirst({
+      where: { id: postId, deletedAt: null, AND: [postInScope(scope)] },
+      select: { title: true, summary: true },
+    })
+    if (!post?.summary?.trim()) {
+      throw new BadRequestException('This post does not have an AI summary yet')
+    }
+    return { title: post.title, summary: post.summary }
   }
 
   /**

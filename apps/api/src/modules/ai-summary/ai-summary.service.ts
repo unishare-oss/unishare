@@ -20,6 +20,12 @@ import { groupIntoWindows, SUMMARY_WINDOW_CHARS } from '../ai/chunking/windows'
 import { chunkDocument } from '../ai/chunking/chunker'
 import { isOffTopicReply, SentinelGate } from './off-topic'
 import { buildSuggestionPrompt, parseSuggestedQuestions } from './suggested-questions'
+import {
+  buildFlashcardPrompt,
+  FLASHCARD_LIMITS,
+  parseFlashcards,
+  type Flashcard,
+} from './flashcards'
 
 type ChatMessage = { role: 'user' | 'assistant'; content: string }
 
@@ -164,6 +170,14 @@ Do NOT flag content for:
 Examples:
 SAFE
 FLAG: Contains what appears to be a complete leaked exam with answer keys intended for cheating.`
+
+/**
+ * The user turn that goes with a prompt written entirely as a system message. A user turn has to
+ * exist (without one the Gemini provider returns nothing), and it can't be empty: Google's own
+ * endpoint accepted "", but the Gemini proxy answers 400 "Model input cannot be empty", which
+ * failed every quiz generation and course-outline extraction behind it.
+ */
+const GENERATE_NOW = 'Go ahead.'
 
 function buildQuestionGenerationPrompt(count: number): string {
   return `You are an expert exam question generator for university students.
@@ -329,6 +343,13 @@ export const SNIPPET_CHARS = 160
  */
 const CHAT_MAX_TOKENS = 600
 const CHAT_TEMPERATURE = 0.3
+/**
+ * How long one model call may take while a student waits for it. The Gemini proxy stalls at random
+ * for a minute or more on calls that take a couple of seconds, so a stalled one is cut off here
+ * and `LlmService` tries again, instead of the student watching a spinner until the proxy gives
+ * up. Generous enough for a slow answer: ordinary calls finish in well under ten seconds.
+ */
+export const INTERACTIVE_LLM_TIMEOUT_MS = 40_000
 
 /**
  * The sentinel, its predicate and the streaming gate now live in `off-topic.ts`, so the gate can
@@ -402,7 +423,11 @@ export class AiSummaryService {
 
     const reply = await this.llm.chat(
       [{ role: 'system', content: plan.systemPrompt }, ...messages],
-      { maxTokens: CHAT_MAX_TOKENS, temperature: CHAT_TEMPERATURE },
+      {
+        maxTokens: CHAT_MAX_TOKENS,
+        temperature: CHAT_TEMPERATURE,
+        timeoutMs: INTERACTIVE_LLM_TIMEOUT_MS,
+      },
     )
     if (!reply) throw new ServiceUnavailableException('No response from AI')
 
@@ -584,7 +609,7 @@ export class AiSummaryService {
           { role: 'system', content: CONDENSE_PROMPT },
           { role: 'user', content: history },
         ],
-        { maxTokens: 80, temperature: 0 },
+        { maxTokens: 80, temperature: 0, timeoutMs: INTERACTIVE_LLM_TIMEOUT_MS },
       )
       // The raw final message still retrieves something useful most of the time, so a failed
       // condensation degrades the query rather than the request.
@@ -1048,9 +1073,13 @@ export class AiSummaryService {
                 text.slice(0, 4000),
               ),
             },
-            { role: 'user', content: '' },
+            { role: 'user', content: GENERATE_NOW },
           ],
-          { maxTokens: questionCount * 300, temperature: 0 },
+          {
+            maxTokens: questionCount * 300,
+            temperature: 0,
+            timeoutMs: INTERACTIVE_LLM_TIMEOUT_MS,
+          },
         )
 
         if (!response) {
@@ -1085,6 +1114,62 @@ export class AiSummaryService {
     }
 
     this.logger.error(`Question generation failed: ${lastError.message}`)
+    throw lastError
+  }
+
+  /**
+   * Flashcards about a document, written from its summary.
+   *
+   * The same shape as `generateQuizQuestions`: a prompt in the system turn, a JSON reply that is
+   * checked card by card, and a second try when the model slips (a stray quote breaks its JSON now
+   * and then). An unconfigured provider is a 503, not a failed generation.
+   */
+  async generateFlashcards(text: string, cardCount: number): Promise<Flashcard[]> {
+    if (!this.llm.enabled) {
+      throw new ServiceUnavailableException('AI service not configured')
+    }
+    if (
+      !Number.isInteger(cardCount) ||
+      cardCount < FLASHCARD_LIMITS.min ||
+      cardCount > FLASHCARD_LIMITS.max
+    ) {
+      throw new Error(
+        `Card count must be between ${FLASHCARD_LIMITS.min} and ${FLASHCARD_LIMITS.max}`,
+      )
+    }
+
+    const MAX_ATTEMPTS = 2
+    let lastError: Error = new Error('Failed to generate flashcards')
+    for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+      try {
+        const reply = await this.llm.chat(
+          [
+            {
+              role: 'system',
+              // A function, not a string: "$&" or "$'" in a summary would otherwise be read as a
+              // replacement pattern and change what the model is asked about.
+              content: buildFlashcardPrompt(cardCount).replace('{TEXT}', () => text.slice(0, 4000)),
+            },
+            { role: 'user', content: GENERATE_NOW },
+          ],
+          {
+            maxTokens: cardCount * 200,
+            temperature: 0,
+            timeoutMs: INTERACTIVE_LLM_TIMEOUT_MS,
+          },
+        )
+        if (!reply) throw new Error('Failed to generate flashcards')
+        return parseFlashcards(reply, cardCount)
+      } catch (err) {
+        // The caller wants an unconfigured or busy provider as it is, not as a bad generation.
+        if (err instanceof ServiceUnavailableException) throw err
+        lastError = err as Error
+        this.logger.warn(
+          `Flashcard generation attempt ${attempt}/${MAX_ATTEMPTS} failed: ${lastError.message}`,
+        )
+      }
+    }
+    this.logger.error(`Flashcard generation failed: ${lastError.message}`)
     throw lastError
   }
 
@@ -1154,7 +1239,7 @@ export class AiSummaryService {
             role: 'system',
             content: buildCourseOutlineExtractionPrompt().replace('{TEXT}', text.slice(0, 12000)),
           },
-          { role: 'user', content: '' },
+          { role: 'user', content: GENERATE_NOW },
         ],
         { maxTokens: 4000, temperature: 0 },
       )

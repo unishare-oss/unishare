@@ -29,6 +29,7 @@ function assistant(overrides: Record<string, unknown> = {}) {
     messages: [],
     pendingActions: [],
     surfaces: [],
+    building: null,
     pointTarget: null,
     clearPoint: vi.fn(),
     pointAt: vi.fn(),
@@ -406,6 +407,53 @@ describe('AssistantDrawer', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save post' }))
     expect(mocks.assistant.confirm).toHaveBeenCalledWith('a1', undefined)
     expect(screen.queryByRole('button', { name: 'Do it' })).toBeNull()
+  })
+
+  describe('while Noto is writing a quiz or cards', () => {
+    const replying = (overrides: Record<string, unknown>) =>
+      assistant({
+        messages: [
+          { key: 'q1', role: 'user', content: 'Quiz me', steps: [], sources: [], points: [] },
+          {
+            key: 'a1',
+            role: 'assistant',
+            content: 'Sure.',
+            steps: ['Writing practice questions…'],
+            sources: [],
+            points: [],
+          },
+        ],
+        ...overrides,
+      })
+
+    it('shows a placeholder for it, so the wait is not an empty gap', () => {
+      mocks.assistant = replying({ isPending: true, building: 'practice_quiz' })
+      render(<AssistantDrawer />)
+      open()
+
+      expect(screen.getByTestId('surface-placeholder').textContent).toContain(
+        'Writing practice questions…',
+      )
+    })
+
+    it('says flashcards for flashcards', () => {
+      mocks.assistant = replying({ isPending: true, building: 'flashcards' })
+      render(<AssistantDrawer />)
+      open()
+
+      expect(screen.getByTestId('surface-placeholder').textContent).toContain('Making flashcards…')
+    })
+
+    it.each([
+      ['nothing is being written', { isPending: true, building: null }],
+      ['the reply is not on its way any more', { isPending: false, building: 'flashcards' }],
+    ])('shows no placeholder when %s', (_name, state) => {
+      mocks.assistant = replying(state)
+      render(<AssistantDrawer />)
+      open()
+
+      expect(screen.queryByTestId('surface-placeholder')).toBeNull()
+    })
   })
 
   it('draws what Noto drew under the reply it belongs to', async () => {

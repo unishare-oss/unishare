@@ -18,6 +18,13 @@ export function formatSseEvent(payload: unknown): string {
   return `data: ${JSON.stringify(payload)}\n\n`
 }
 
+/**
+ * A comment frame, which readers ignore. Sent now and then while a stream has nothing to say, so a
+ * proxy or tunnel that closes quiet connections does not close one that is only waiting on a slow
+ * model or tool.
+ */
+export const SSE_KEEP_ALIVE = ': keep-alive\n\n'
+
 /** The headers an SSE response must carry, including the one that defeats nginx's proxy buffer. */
 export const SSE_HEADERS = {
   'Content-Type': 'text/event-stream',

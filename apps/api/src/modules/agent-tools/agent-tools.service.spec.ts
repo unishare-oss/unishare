@@ -1,4 +1,9 @@
-import { BadGatewayException, BadRequestException, NotFoundException } from '@nestjs/common'
+import {
+  BadGatewayException,
+  BadRequestException,
+  NotFoundException,
+  ServiceUnavailableException,
+} from '@nestjs/common'
 import { z } from 'zod'
 import { RequireScope } from '@/common/decorators/require-scope.decorator'
 import { AgentToolsService } from './agent-tools.service'
@@ -89,6 +94,7 @@ describe('AgentToolsService', () => {
       chatWithPost: jest.fn(),
       savePost: jest.fn(),
       practiceQuiz: jest.fn(),
+      practiceFlashcards: jest.fn(),
     }
     service = new AgentToolsService(
       new FakeMcpToolsService() as unknown as McpToolsService,
@@ -150,6 +156,19 @@ describe('AgentToolsService', () => {
         expect(d.description).toBeTruthy()
         expect(d.parametersJsonSchema).toMatchObject({ type: 'object' })
       }
+    })
+
+    describe('confirm icons', () => {
+      it('reads the icon from the saved arguments of a reaction', () => {
+        expect(service.iconFor('react_to_post', { postId: 'p1', type: 'WOW' })).toBe('reaction:WOW')
+      })
+
+      it('gives no icon to a tool without one, an unknown tool, or arguments that do not parse', () => {
+        expect(service.iconFor('save_post', { postId: 'p1' })).toBeUndefined()
+        expect(service.iconFor('search_posts', {})).toBeUndefined()
+        expect(service.iconFor('react_to_post', { postId: 'p1', type: 'ANGRY' })).toBeUndefined()
+        expect(service.iconFor('react_to_post', null)).toBeUndefined()
+      })
     })
 
     describe('editable cards', () => {
@@ -269,15 +288,108 @@ describe('AgentToolsService', () => {
         expect(outcome.surface).toBeUndefined()
       })
 
-      it('show_flashcards draws the cards Gemini wrote, with the backs kept aside', async () => {
-        const outcome = await service.runForAssistant(CTX, 'show_flashcards', {
-          title: 'Stacks',
-          cards: [{ front: 'What is a stack?', back: 'Last in, first out' }],
+      describe('show_flashcards', () => {
+        const SET = {
+          title: 'Week 1: Stacks',
+          cards: [
+            { front: 'What is a stack?', back: 'Last in, first out' },
+            { front: 'What is a queue?', back: 'First in, first out' },
+          ],
+        }
+
+        it('asks the server for cards about the post, so Gemini does not have to write them', async () => {
+          posts.practiceFlashcards.mockResolvedValue(SET)
+
+          const outcome = await service.runForAssistant(CTX, 'show_flashcards', {
+            postId: 'p1',
+            count: 4,
+          })
+
+          expect(posts.practiceFlashcards).toHaveBeenCalledWith('p1', { count: 4 }, CTX.scope)
+          expect(outcome.surface?.kind).toBe('flashcards')
+          expect(outcome.surface?.answers).toEqual(['Last in, first out', 'First in, first out'])
         })
 
-        expect(outcome.surface?.kind).toBe('flashcards')
-        expect(outcome.surface?.answers).toEqual(['Last in, first out'])
-        expect(outcome.result).toEqual({ shown: 'flashcards', count: 1 })
+        it('tells Gemini what the cards cover, not their answers', async () => {
+          posts.practiceFlashcards.mockResolvedValue(SET)
+
+          const outcome = await service.runForAssistant(CTX, 'show_flashcards', { postId: 'p1' })
+
+          expect(outcome.result).toEqual({
+            shown: 'flashcards',
+            title: 'Week 1: Stacks',
+            count: 2,
+            fronts: ['What is a stack?', 'What is a queue?'],
+            note: expect.any(String),
+          })
+          expect(JSON.stringify(outcome.result)).not.toContain('Last in, first out')
+        })
+
+        it('no longer takes cards from Gemini: only a post and a count', async () => {
+          const outcome = await service.runForAssistant(CTX, 'show_flashcards', {
+            title: 'Stacks',
+            cards: [{ front: 'Q?', back: 'A' }],
+          })
+
+          expect(posts.practiceFlashcards).not.toHaveBeenCalled()
+          expect(outcome.surface).toBeUndefined()
+          expect(outcome.result).toEqual({ error: expect.stringMatching(/Invalid input/) })
+        })
+
+        it('cuts a long post title to fit the caption instead of refusing the set', async () => {
+          posts.practiceFlashcards.mockResolvedValue({ ...SET, title: 'T'.repeat(300) })
+
+          const outcome = await service.runForAssistant(CTX, 'show_flashcards', { postId: 'p1' })
+
+          const caption = JSON.stringify(outcome.surface?.messages).match(
+            /"id":"title","component":"Text","text":"(T+)"/,
+          )
+          expect(caption?.[1]).toHaveLength(80)
+        })
+
+        it.each([
+          ['has no AI summary', new BadRequestException('no summary'), /no AI summary/],
+          [
+            'could not be written',
+            new BadGatewayException('Could not generate flashcards'),
+            /could not be written/,
+          ],
+          [
+            'is unavailable',
+            new ServiceUnavailableException('AI service not configured'),
+            /unavailable/,
+          ],
+        ])('says so, and draws nothing, when the post %s', async (_name, error, message) => {
+          posts.practiceFlashcards.mockRejectedValue(error)
+
+          const outcome = await service.runForAssistant(CTX, 'show_flashcards', { postId: 'p1' })
+
+          expect(outcome.surface).toBeUndefined()
+          expect(outcome.result).toEqual({ error: expect.stringMatching(message) })
+        })
+
+        it('is switched off with the post AI chat (FEATURE_AI_CHAT)', async () => {
+          const off = new AgentToolsService(
+            new FakeMcpToolsService() as unknown as McpToolsService,
+            posts as unknown as PostsService,
+            { findSaved: jest.fn() } as unknown as PostsRepository,
+            { findAll: jest.fn() } as unknown as CoursesService,
+            { findInRange: jest.fn() } as unknown as ExamsService,
+            { create: jest.fn() } as unknown as CommentsService,
+            { create: jest.fn() } as unknown as PostRequestsService,
+            { getForStudent: jest.fn() } as unknown as MyCoursesService,
+            { isEnabled: () => false } as never,
+          )
+
+          const outcome = await off.runForAssistant(CTX, 'show_flashcards', { postId: 'p1' })
+
+          expect(posts.practiceFlashcards).not.toHaveBeenCalled()
+          expect(outcome.surface).toBeUndefined()
+        })
+
+        it('is a read function: it changes nothing, so it needs no confirmation', () => {
+          expect(service.isWrite('show_flashcards')).toBe(false)
+        })
       })
 
       it('ask_choice draws one button per option, and refuses repeated options', async () => {

@@ -27,7 +27,10 @@ import { GuestReadOnly } from '@/common/decorators/guest-read-only.decorator'
 import { ResponseMessage } from '@/common/decorators/response-message.decorator'
 import { ThrottleBucket } from '@/common/decorators/throttle-bucket.decorator'
 import { UserThrottlerGuard } from '@/common/guards/user-throttler.guard'
-import { formatSseEvent, SSE_HEADERS } from '@/common/utils/sse'
+import { formatSseEvent, SSE_HEADERS, SSE_KEEP_ALIVE } from '@/common/utils/sse'
+
+/** How long a reply may be quiet before a keep-alive goes out. */
+export const KEEP_ALIVE_MS = 15_000
 import { AssistantService, type AssistantStreamEvent } from './assistant.service'
 import { ConfirmActionDto } from './dto/confirm-action.dto'
 import { RenameConversationDto } from './dto/rename-conversation.dto'
@@ -189,6 +192,11 @@ export class AssistantController {
 
     res.writeHead(200, SSE_HEADERS)
     res.flushHeaders?.()
+    // A slow model or function can leave the stream silent for a while, which some proxies take
+    // for a dead connection and close. A comment frame every so often says it is still there.
+    const keepAlive = setInterval(() => {
+      if (!clientGone) res.write(SSE_KEEP_ALIVE)
+    }, KEEP_ALIVE_MS)
 
     try {
       for (let result = first; !result.done; result = await iterator.next()) {
@@ -202,6 +210,7 @@ export class AssistantController {
       this.logger.warn(`Assistant stream failed for conversation ${id}: ${String(err)}`)
       if (!clientGone) res.write(formatSseEvent({ type: 'error', status, message }))
     } finally {
+      clearInterval(keepAlive)
       try {
         await iterator.return?.(undefined)
       } catch (err) {

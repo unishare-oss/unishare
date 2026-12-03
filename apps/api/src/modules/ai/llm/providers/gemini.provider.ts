@@ -20,16 +20,51 @@ interface PreparedChat {
   maxOutputTokens: number | undefined
 }
 
+/**
+ * A request the SDK gave up on because `timeoutMs` passed, as an error `LlmService` retries. The
+ * SDK reports it as an abort with no HTTP status, which would otherwise count as the caller's
+ * mistake and escape as a 500. 504 is how a gateway that gave up waiting is reported. Any other
+ * error is returned unchanged.
+ */
+function asTimeout(err: unknown, timeoutMs?: number): unknown {
+  if (!timeoutMs || !isAbort(err)) return err
+  return Object.assign(new Error(`Gemini did not answer within ${timeoutMs} ms`), { status: 504 })
+}
+
+/**
+ * Whether the SDK aborted a request. It throws `GoogleGenerativeAIAbortError`, which keeps the
+ * name "Error" and prefixes its message with "[GoogleGenerativeAI Error]: ", so neither a name nor a
+ * message that starts with "Request aborted" matches it. A plain `AbortError` (from `fetch`
+ * itself) is also accepted.
+ */
+function isAbort(err: unknown): boolean {
+  const { name, message, constructor } = (err ?? {}) as {
+    name?: string
+    message?: unknown
+    constructor?: { name?: string }
+  }
+  return (
+    name === 'AbortError' ||
+    constructor?.name === 'GoogleGenerativeAIAbortError' ||
+    String(message ?? '').includes('Request aborted')
+  )
+}
+
 export class GeminiProvider implements LlmProvider {
   private readonly logger = new Logger(GeminiProvider.name)
 
   constructor(private readonly config: ConfigService) {}
 
   async chat(messages: LlmMessage[], options: LlmChatOptions): Promise<string | null> {
-    const prepared = await this.prepare(messages, options)
+    const prepared = await this.prepare(messages, options, options.timeoutMs)
     if (!prepared) return null
 
-    const result = await prepared.session.sendMessage(prepared.lastTurn)
+    let result
+    try {
+      result = await prepared.session.sendMessage(prepared.lastTurn)
+    } catch (err) {
+      throw asTimeout(err, options.timeoutMs)
+    }
     this.warnIfCutOff(result.response, prepared.maxOutputTokens)
     return result.response.text().trim() || null
   }
@@ -55,6 +90,7 @@ export class GeminiProvider implements LlmProvider {
   private async prepare(
     messages: LlmMessage[],
     options: LlmChatOptions,
+    timeoutMs?: number,
   ): Promise<PreparedChat | null> {
     const turns = messages.filter((m) => m.role !== 'system')
     const last = turns[turns.length - 1]
@@ -82,7 +118,9 @@ export class GeminiProvider implements LlmProvider {
         // case up front. The headroom above keeps that cap from cutting answers short.
         generationConfig: { temperature: options.temperature, maxOutputTokens },
       },
-      baseUrl ? { baseUrl } : undefined,
+      baseUrl || timeoutMs
+        ? { ...(baseUrl && { baseUrl }), ...(timeoutMs && { timeout: timeoutMs }) }
+        : undefined,
     )
 
     const history = turns.slice(0, -1).map((m) => ({

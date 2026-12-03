@@ -1,3 +1,4 @@
+import type { Flashcard } from '@/modules/ai-summary/flashcards'
 import { BASIC_CATALOG_ID, type A2uiMessage, type Surface } from './surface.types'
 
 /**
@@ -7,9 +8,6 @@ import { BASIC_CATALOG_ID, type A2uiMessage, type Surface } from './surface.type
  * `openUrl`, so a surface can't load or open anything.
  */
 
-export const FLASHCARDS_MAX = 12
-export const FLASHCARD_FRONT_MAX = 200
-export const FLASHCARD_BACK_MAX = 500
 export const CHOICE_OPTIONS_MIN = 2
 export const CHOICE_OPTIONS_MAX = 6
 export const CHOICE_QUESTION_MAX = 200
@@ -47,11 +45,6 @@ const button = (
   { id, component: 'Button', child: `${id}_label`, variant, action: { event: { name, context } } },
   text(`${id}_label`, label),
 ]
-
-export interface Flashcard {
-  front: string
-  back: string
-}
 
 /**
  * Cards with the question showing and a Show answer button. The backs are not in the messages:

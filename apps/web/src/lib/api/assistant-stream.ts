@@ -30,6 +30,7 @@ export type AssistantStreamEvent =
       id: string
       summary: string
       confirmLabel: string
+      confirmIcon?: string
       editable: EditableField[]
     }
   | { type: 'point'; target: string }

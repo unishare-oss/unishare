@@ -32,6 +32,7 @@ import { AiMessage, AiThinking } from '@/components/ai/ai-message'
 import { Notice } from '@/components/shared/notice'
 import { ActionCard } from '@/components/assistant/assistant-action-card'
 import { AssistantSurface } from '@/components/assistant/assistant-surface'
+import { SurfacePlaceholder } from '@/components/assistant/surface-placeholder'
 import { useAssistant, type AssistantTurn } from '@/hooks/use-assistant'
 import { useMediaQuery } from '@/hooks/use-media-query'
 import { inertOutside } from '@/lib/dom/inert-outside'
@@ -312,7 +313,13 @@ function Conversation({
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ block: 'nearest' })
-  }, [messages, assistant.pendingActions, assistant.actionNotes, assistant.surfaces])
+  }, [
+    messages,
+    assistant.pendingActions,
+    assistant.actionNotes,
+    assistant.surfaces,
+    assistant.building,
+  ])
 
   // Each card and each answered action stays under the reply that proposed it. One whose reply
   // isn't on screen yet (it arrived before any text) goes at the end until the reply shows.
@@ -455,6 +462,7 @@ function Conversation({
         )
       })}
       {isPending && messages[last]?.role === 'user' && <AiThinking />}
+      {isPending && assistant.building && <SurfacePlaceholder kind={assistant.building} />}
       {actions}
     </div>
   )

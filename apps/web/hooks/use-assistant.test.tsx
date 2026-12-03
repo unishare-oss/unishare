@@ -26,7 +26,14 @@ vi.mock('@/src/lib/api/assistant-stream', () => ({
   streamAssistantMessage: (...args: unknown[]) => {
     mocks.stream(...args)
     return (async function* () {
-      for (const event of mocks.events) yield event as AssistantStreamEvent
+      for (const event of mocks.events) {
+        // A test can hold the stream here to look at the hook while a function is still running.
+        if (event && typeof event === 'object' && '__pause' in event) {
+          await (event as { __pause: Promise<void> }).__pause
+          continue
+        }
+        yield event as AssistantStreamEvent
+      }
       if (mocks.streamError) throw mocks.streamError
     })()
   },
@@ -128,6 +135,220 @@ describe('useAssistant', () => {
       }),
     ])
     expect(result.current.isPending).toBe(false)
+  })
+
+  describe('a surface being made', () => {
+    const SURFACE = { type: 'surface', id: 's1', kind: 'practice_quiz', messages: [], answers: [] }
+
+    /**
+     * Starts a send whose stream holds at each 'hold:N' until `release(N)`, so the hook can be
+     * looked at while a function is still running. `finish` lets everything through and waits.
+     */
+    function sendHeldAt(events: unknown[]) {
+      const gates = new Map<number, { promise: Promise<void>; open: () => void }>()
+      const gate = (n: number) => {
+        if (!gates.has(n)) {
+          let open: () => void = () => undefined
+          gates.set(n, { promise: new Promise<void>((resolve) => (open = resolve)), open })
+        }
+        return gates.get(n)!
+      }
+      mocks.events = events.map((event) =>
+        typeof event === 'string' ? { __pause: gate(Number(event.split(':')[1])).promise } : event,
+      )
+      const { result } = setup()
+      let sending: Promise<void> = Promise.resolve()
+      act(() => {
+        sending = result.current.send('Quiz me', null)
+      })
+      return {
+        result,
+        release: (n: number) => act(async () => gate(n).open()),
+        finish: () =>
+          act(async () => {
+            for (const { open } of gates.values()) open()
+            await sending
+          }),
+      }
+    }
+
+    it.each([
+      ['practice_quiz', 'practice_quiz'],
+      ['show_flashcards', 'flashcards'],
+    ])('knows %s is writing a %s until it is drawn', async (name, kind) => {
+      const held = sendHeldAt([
+        { type: 'tool_call', name, label: 'Writing…' },
+        'hold:1',
+        { ...SURFACE, kind },
+        { type: 'done', messageId: 'm1' },
+      ])
+
+      await waitFor(() => expect(held.result.current.building).toBe(kind))
+      await held.finish()
+
+      expect(held.result.current.building).toBeNull()
+      expect(held.result.current.surfaces).toHaveLength(1)
+    })
+
+    it('does not wait on a function that makes nothing to draw', async () => {
+      const held = sendHeldAt([
+        { type: 'tool_call', name: 'search_posts', label: 'Searching posts…' },
+        'hold:1',
+        { type: 'done', messageId: 'm1' },
+      ])
+      await waitFor(() => expect(held.result.current.messages.at(-1)?.steps).toHaveLength(1))
+      expect(held.result.current.building).toBeNull()
+      await held.finish()
+    })
+
+    it('stops waiting as soon as Noto goes on, as when the function failed', async () => {
+      const held = sendHeldAt([
+        { type: 'tool_call', name: 'practice_quiz', label: 'Writing…' },
+        'hold:1',
+        { type: 'text', delta: 'I could not make questions just now.' },
+        'hold:2',
+        { type: 'done', messageId: 'm1' },
+      ])
+      await waitFor(() => expect(held.result.current.building).toBe('practice_quiz'))
+
+      await held.release(1)
+
+      // The reply is still being written (held at 2), but nothing is being made any more.
+      await waitFor(() => expect(held.result.current.messages.at(-1)?.content).toMatch(/could not/))
+      expect(held.result.current.isPending).toBe(true)
+      expect(held.result.current.building).toBeNull()
+      await held.finish()
+      expect(held.result.current.surfaces).toEqual([])
+    })
+
+    it('stops waiting when the stream fails', async () => {
+      mocks.streamError = new ApiError('The Assistant is busy', 503)
+      mocks.events = [{ type: 'tool_call', name: 'show_flashcards', label: 'Making flashcards…' }]
+      const { result } = setup()
+
+      await act(() => result.current.send('Flashcards', null))
+
+      expect(result.current.building).toBeNull()
+      expect(result.current.isPending).toBe(false)
+    })
+
+    it('is not cleared by an older reply ending while a newer one is still writing', async () => {
+      const gate = () => {
+        let open: () => void = () => undefined
+        const promise = new Promise<void>((resolve) => (open = resolve))
+        return { promise, open }
+      }
+      const older = gate()
+      const newer = gate()
+      mocks.events = [
+        { type: 'tool_call', name: 'practice_quiz', label: 'Writing…' },
+        { __pause: older.promise },
+      ]
+      const { result } = setup()
+      let first: Promise<void> = Promise.resolve()
+      act(() => {
+        first = result.current.send('Quiz me', null)
+      })
+      await waitFor(() => expect(result.current.building).toBe('practice_quiz'))
+
+      mocks.events = [
+        { type: 'tool_call', name: 'show_flashcards', label: 'Making flashcards…' },
+        { __pause: newer.promise },
+      ]
+      let second: Promise<void> = Promise.resolve()
+      act(() => {
+        second = result.current.send('And flashcards', null)
+      })
+      await waitFor(() => expect(result.current.building).toBe('flashcards'))
+
+      // The older reply ends. The newer one is still being written, so its placeholder stays.
+      await act(async () => {
+        older.open()
+        await first
+      })
+      expect(result.current.building).toBe('flashcards')
+      expect(result.current.isPending).toBe(true)
+
+      await act(async () => {
+        newer.open()
+        await second
+      })
+      expect(result.current.building).toBeNull()
+      expect(result.current.isPending).toBe(false)
+    })
+
+    it('forgets it when another chat is opened', async () => {
+      const held = sendHeldAt([
+        { type: 'tool_call', name: 'practice_quiz', label: 'Writing…' },
+        'hold:1',
+      ])
+      await waitFor(() => expect(held.result.current.building).toBe('practice_quiz'))
+
+      act(() => held.result.current.newChat())
+
+      expect(held.result.current.building).toBeNull()
+      await held.finish()
+    })
+  })
+
+  describe('the icon on a confirm button', () => {
+    it('comes through with a card Noto proposes', async () => {
+      mocks.events = [
+        {
+          type: 'action',
+          id: 'a1',
+          summary: 'React Love to Week 1',
+          confirmLabel: 'React Love',
+          confirmIcon: 'reaction:LOVE',
+          editable: [],
+        },
+        { type: 'done', messageId: 'm1' },
+      ]
+      const { result } = setup()
+
+      await act(() => result.current.send('React love', null))
+
+      expect(result.current.pendingActions[0]).toMatchObject({
+        confirmLabel: 'React Love',
+        confirmIcon: 'reaction:LOVE',
+      })
+    })
+
+    it('comes back with a waiting card when the chat is reopened', async () => {
+      mocks.getMessages.mockResolvedValue({ data: [] })
+      mocks.listActions.mockResolvedValue({
+        data: [
+          {
+            id: 'a1',
+            tool: 'react_to_post',
+            summary: 'React Love to Week 1',
+            confirmLabel: 'React Love',
+            confirmIcon: 'reaction:LOVE',
+            editable: [],
+            status: 'PENDING',
+            createdAt: '2026-11-30T10:00:03Z',
+          },
+          {
+            id: 'a2',
+            tool: 'save_post',
+            summary: 'Save Week 1',
+            confirmLabel: 'Save post',
+            confirmIcon: null,
+            editable: [],
+            status: 'PENDING',
+            createdAt: '2026-11-30T10:00:04Z',
+          },
+        ],
+      })
+      const { result } = setup()
+
+      await act(() => result.current.openConversation('c9'))
+
+      const [love, save] = result.current.pendingActions
+      expect(love).toMatchObject({ confirmIcon: 'reaction:LOVE' })
+      // No icon is no key at all, so a card without one is the same as before icons existed.
+      expect(save).not.toHaveProperty('confirmIcon')
+    })
   })
 
   it('waits for the student before an action runs, then confirms it', async () => {
