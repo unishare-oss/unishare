@@ -59,7 +59,8 @@
 
 **CI Pipeline:**
 - GitHub Actions - CI/CD workflow defined in `.github/workflows/`.
-  - `ci.yml`: install, Prisma and API client codegen, lint, build. It does not run tests.
+  - `ci.yml`: install, Prisma and API client codegen (a shared local action), then three
+    parallel jobs: Lint & Build, API tests (Jest) and Web tests (Vitest).
   - `docker.yml`: build and push images on `dev` and `main`, then write the tags to infra.
   - `release.yml`: after a `main` build, semantic-release tags `vX.Y.Z` and tags the images.
 
