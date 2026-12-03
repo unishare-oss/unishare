@@ -104,4 +104,27 @@ describe('customFetch', () => {
 
     expect((error as ApiError).traceId).toBe('def456')
   })
+
+  it('resolves a 204 No Content without reading a body, since there is none', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          ({
+            ok: true,
+            status: 204,
+            headers: new Headers(),
+            json: async () => {
+              throw new SyntaxError('Unexpected end of JSON input')
+            },
+          }) as unknown as Response,
+      ),
+    )
+
+    const result = await customFetch<{ data: unknown; status: number }>('/api/x', {
+      method: 'DELETE',
+    })
+
+    expect(result).toMatchObject({ data: undefined, status: 204 })
+  })
 })

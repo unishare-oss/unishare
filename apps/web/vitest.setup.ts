@@ -18,3 +18,11 @@ globalThis.ResizeObserver = ResizeObserverStub as typeof ResizeObserver
 if (typeof Element !== 'undefined') {
   Element.prototype.scrollIntoView ??= function scrollIntoView() {}
 }
+
+// jsdom has no layout, so it has no checkVisibility either. An element in a test counts as shown
+// unless the test says otherwise.
+if (typeof Element !== 'undefined') {
+  Element.prototype.checkVisibility ??= function checkVisibility() {
+    return true
+  }
+}

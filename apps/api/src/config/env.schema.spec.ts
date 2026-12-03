@@ -82,8 +82,26 @@ describe('validateEnv', () => {
     ['a month out of range', { ACADEMIC_START_MONTH: '13' }, 'ACADEMIC_START_MONTH'],
     ['a port that is not a number', { PORT: 'http' }, 'PORT'],
     ['a misspelt flag', { FEATURE_DECKS: 'flase' }, 'FEATURE_DECKS'],
+    [
+      'an Assistant proxy that is not a URL',
+      { ASSISTANT_GEMINI_BASE_URL: 'proxy' },
+      'ASSISTANT_GEMINI_BASE_URL',
+    ],
   ])('refuses %s', (_case, override, key) => {
     expect(problems({ ...DEPLOYED, ...override }).join('\n')).toContain(key)
+  })
+
+  it('reads the Assistant settings', () => {
+    const env = validateEnv({
+      ...DEPLOYED,
+      ASSISTANT_GEMINI_API_KEY: 'key',
+      ASSISTANT_GEMINI_BASE_URL: 'https://gemini-proxy.example.com',
+      ASSISTANT_MODEL: ' ',
+    })
+
+    expect(env.ASSISTANT_GEMINI_API_KEY).toBe('key')
+    expect(env.ASSISTANT_GEMINI_BASE_URL).toBe('https://gemini-proxy.example.com')
+    expect(env.ASSISTANT_MODEL).toBeUndefined()
   })
 
   it('wants both halves of a credential pair', () => {

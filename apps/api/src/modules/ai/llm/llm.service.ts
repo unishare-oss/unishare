@@ -95,6 +95,7 @@ export class LlmService {
     return {
       maxTokens: options.maxTokens ?? DEFAULT_MAX_TOKENS,
       temperature: options.temperature ?? DEFAULT_TEMPERATURE,
+      timeoutMs: options.timeoutMs,
     }
   }
 

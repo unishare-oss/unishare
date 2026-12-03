@@ -23,7 +23,7 @@ export function AiSuggestedPrompts({
           type="button"
           onClick={() => onSelect(prompt)}
           disabled={disabled}
-          className="rounded-full border border-border bg-background px-3 py-1 text-xs text-foreground transition-colors hover:bg-accent disabled:opacity-50 disabled:pointer-events-none"
+          className="rounded-full border border-border bg-background px-3 py-1 text-xs text-foreground max-md:min-h-11 max-md:px-4 max-md:text-sm transition-colors hover:bg-accent disabled:opacity-50 disabled:pointer-events-none"
         >
           {prompt}
         </button>

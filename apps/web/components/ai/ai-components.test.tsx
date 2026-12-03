@@ -1,11 +1,26 @@
 import { describe, expect, it, vi } from 'vitest'
-import { act, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { AiMessage, AiThinking, STILL_THINKING_AFTER_MS } from '@/components/ai/ai-message'
+import {
+  AiMessage,
+  AiThinking,
+  STILL_THINKING_AFTER_MS,
+  TAKING_LONGER_AFTER_MS,
+} from '@/components/ai/ai-message'
 import { AiSuggestedPrompts } from '@/components/ai/ai-suggested-prompts'
 import { AiComposer } from '@/components/ai/ai-composer'
 
 describe('AiMessage', () => {
+  // jsdom has no layout, so this checks the classes the browser needs. Without them a reply's
+  // widest line sets its width, and one code block pushes the whole chat sideways.
+  it('lets a reply shrink to its bubble, so wide code scrolls inside it and long words wrap', () => {
+    render(<AiMessage message={{ role: 'assistant', content: '```\nconst x = 1\n```' }} />)
+
+    const reply = screen.getByText('const x = 1').closest('pre')!.parentElement!
+    expect(reply.className).toContain('min-w-0')
+    expect(reply.className).toContain('wrap-break-word')
+  })
+
   it('renders the assistant’s text as markdown', () => {
     render(<AiMessage message={{ role: 'assistant', content: '**Eigenvalues** are scalars' }} />)
 
@@ -47,6 +62,22 @@ describe('AiMessage', () => {
     render(<AiMessage message={message} showCopy={showCopy} />)
 
     expect(screen.queryByRole('button', { name: 'Copy reply' })).toBeNull()
+  })
+})
+
+describe('AiMessage before any text has arrived', () => {
+  it('shows only the footer, with no empty line above it', () => {
+    const { container } = render(
+      <AiMessage
+        message={{ role: 'assistant', content: '' }}
+        streaming
+        footer={<p data-testid="footer">Searching posts…</p>}
+      />,
+    )
+
+    const column = screen.getByTestId('footer').parentElement!
+    expect(column.firstElementChild).toBe(screen.getByTestId('footer'))
+    expect(container.querySelectorAll('[data-testid="footer"]')).toHaveLength(1)
   })
 })
 
@@ -144,6 +175,25 @@ describe('AiThinking', () => {
     }
   })
 
+  it('says it is taking longer than usual once the wait is well past that', () => {
+    vi.useFakeTimers()
+    try {
+      render(<AiThinking />)
+      act(() => {
+        vi.advanceTimersByTime(TAKING_LONGER_AFTER_MS - 1)
+      })
+      expect(screen.getByRole('status')).toHaveTextContent('Still thinking…')
+
+      act(() => {
+        vi.advanceTimersByTime(1)
+      })
+
+      expect(screen.getByRole('status')).toHaveTextContent('Taking longer than usual')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('keeps the dots out of what a screen reader hears, and still for reduced motion', () => {
     const { container } = render(<AiThinking />)
 
@@ -161,6 +211,14 @@ describe('AiSuggestedPrompts', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Two?' }))
 
     expect(onSelect).toHaveBeenCalledWith('Two?')
+  })
+
+  it('gives each prompt a 44px touch target on phones', () => {
+    render(<AiSuggestedPrompts prompts={['Explain this']} onSelect={vi.fn()} />)
+
+    expect(screen.getByRole('button', { name: 'Explain this' }).className).toContain(
+      'max-md:min-h-11',
+    )
   })
 
   it('disables every prompt while an answer is on its way', () => {
@@ -217,5 +275,34 @@ describe('AiComposer', () => {
 
     expect(screen.getByPlaceholderText('Ask…')).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled()
+  })
+})
+
+describe('AiComposer on phones', () => {
+  it('uses 16px text on phones, so iOS does not zoom the page when the box is tapped', () => {
+    render(<AiComposer onSend={vi.fn()} />)
+
+    const box = screen.getByRole('textbox')
+    expect(box.className).toContain('text-base')
+    expect(box.className).toContain('md:text-sm')
+  })
+
+  it('does not send on the Enter that finishes an IME character', () => {
+    const onSend = vi.fn()
+    render(<AiComposer onSend={onSend} />)
+    const box = screen.getByRole('textbox')
+
+    fireEvent.change(box, { target: { value: 'สวัสดี' } })
+    fireEvent.keyDown(box, { key: 'Enter', isComposing: true })
+    expect(onSend).not.toHaveBeenCalled()
+
+    fireEvent.keyDown(box, { key: 'Enter' })
+    expect(onSend).toHaveBeenCalledWith('สวัสดี')
+  })
+
+  it('gives Send a 44px touch target on phones', () => {
+    render(<AiComposer onSend={vi.fn()} />)
+
+    expect(screen.getByRole('button', { name: 'Send' }).className).toContain('max-md:size-11')
   })
 })

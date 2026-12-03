@@ -6,6 +6,12 @@ export interface LlmMessage {
 export interface LlmChatOptions {
   maxTokens?: number
   temperature?: number
+  /**
+   * Give up on one request after this long, so a stalled call fails fast and `LlmService` can try
+   * again. The Gemini proxy stalls at random, for a minute or two, on calls that normally take two
+   * seconds. Applies to `chat` on Gemini only; a stream is never cut short by it.
+   */
+  timeoutMs?: number
 }
 
 export interface LlmProvider {

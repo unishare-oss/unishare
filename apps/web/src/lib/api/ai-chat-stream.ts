@@ -36,7 +36,7 @@ const GENERIC_FAILURE = 'An error occurred'
  * The status is what the caller keys on, so an unreadable body degrades the message rather than
  * replacing the status with a parse failure.
  */
-async function errorFromResponse(response: Response): Promise<ApiError> {
+export async function errorFromResponse(response: Response): Promise<ApiError> {
   try {
     const body = (await response.json()) as { message?: string }
     return new ApiError(body?.message ?? GENERIC_FAILURE, response.status)
@@ -53,8 +53,10 @@ async function errorFromResponse(response: Response): Promise<ApiError> {
  * Returns the events found plus the unconsumed remainder, which is the half-frame that has to
  * wait for the next network chunk.
  */
-export function parseSseFrames(buffered: string): {
-  events: AiChatStreamEvent[]
+export function parseSseFrames<E = AiChatStreamEvent>(
+  buffered: string,
+): {
+  events: E[]
   rest: string
 } {
   const normalised = buffered.replace(/\r\n/g, '\n')
@@ -63,7 +65,7 @@ export function parseSseFrames(buffered: string): {
   // empty string when the chunk happened to end on a boundary.
   const rest = frames.pop() ?? ''
 
-  const events: AiChatStreamEvent[] = []
+  const events: E[] = []
   for (const frame of frames) {
     const data = frame
       .split('\n')
@@ -73,7 +75,7 @@ export function parseSseFrames(buffered: string): {
     if (!data) continue
 
     try {
-      events.push(JSON.parse(data) as AiChatStreamEvent)
+      events.push(JSON.parse(data) as E)
     } catch {
       // A frame we cannot parse is not worth destroying a good answer over; the terminal `done`
       // or `error` event is what the caller waits on.
@@ -109,6 +111,19 @@ export async function* streamPostAiChat(
     signal,
   })
 
+  yield* readSseEvents<AiChatStreamEvent>(response)
+}
+
+/**
+ * Reads an SSE response and yields its events, shared by every hand-written stream.
+ *
+ * A refused request (not 2xx) and an `error` event are both thrown as `ApiError` with the server's
+ * status, so a caller handles "it broke" in one place. The reader is cancelled however the loop
+ * ends, so a stopped stream releases the connection.
+ */
+export async function* readSseEvents<E extends { type: string }>(
+  response: Response,
+): AsyncGenerator<Exclude<E, { type: 'error' }>> {
   if (!response.ok) throw await errorFromResponse(response)
   if (!response.body) throw new ApiError(GENERIC_FAILURE, response.status)
 
@@ -125,19 +140,20 @@ export async function* streamPostAiChat(
       if (done) break
 
       buffered += decoder.decode(value, { stream: true })
-      const { events, rest } = parseSseFrames(buffered)
+      const { events, rest } = parseSseFrames<
+        E | { type: 'error'; status: number; message: string }
+      >(buffered)
       buffered = rest
 
       for (const event of events) {
         if (event.type === 'error') {
-          throw new ApiError(event.message || GENERIC_FAILURE, event.status)
+          const failure = event as { status: number; message: string }
+          throw new ApiError(failure.message || GENERIC_FAILURE, failure.status)
         }
-        yield event
+        yield event as Exclude<E, { type: 'error' }>
       }
     }
   } finally {
-    // Runs when the consumer stops early too — closing the tab or aborting must not leave the
-    // response half-read and the connection open.
     await reader.cancel().catch(() => undefined)
   }
 }

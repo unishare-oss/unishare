@@ -88,16 +88,20 @@ export function AiMessage({
         )}
       >
         <div className="flex flex-col gap-1.5">
-          <div className="flex items-start gap-1.5">
-            {message.offTopic && (
-              <AlertCircle className="size-3.5 shrink-0 mt-0.5 text-brand-edge" />
-            )}
-            {isUser ? (
-              <span>{message.content}</span>
-            ) : (
-              <AiReply streaming={typing}>{shown}</AiReply>
-            )}
-          </div>
+          {/* Before the first words arrive there is nothing to show here, and an empty row would
+              push a footer (status lines) off centre. */}
+          {(isUser || message.offTopic || message.content) && (
+            <div className="flex items-start gap-1.5">
+              {message.offTopic && (
+                <AlertCircle className="size-3.5 shrink-0 mt-0.5 text-brand-edge" />
+              )}
+              {isUser ? (
+                <span>{message.content}</span>
+              ) : (
+                <AiReply streaming={typing}>{shown}</AiReply>
+              )}
+            </div>
+          )}
           {footer}
         </div>
       </div>
@@ -124,6 +128,37 @@ export function AiMessage({
 
 /** After this long, the label says so: a thinking model can take many seconds before its first word. */
 export const STILL_THINKING_AFTER_MS = 8000
+/**
+ * After this long it says the wait is longer than usual. The AI provider now and then stalls for a
+ * minute or more on a call that normally takes a couple of seconds, and "Still thinking…" alone
+ * reads as stuck.
+ */
+export const TAKING_LONGER_AFTER_MS = 20000
+
+/** 0 until a wait gets long, 1 once it has, 2 once it is longer than usual. */
+export type WaitingStage = 0 | 1 | 2
+
+const WAITING_LABELS: Record<WaitingStage, string> = {
+  0: 'Thinking…',
+  1: 'Still thinking…',
+  2: 'Taking longer than usual. Still working…',
+}
+
+/** How long the caller has been waiting, as a stage. Starts counting when the caller mounts. */
+export function useWaitingStage(): WaitingStage {
+  const [stage, setStage] = useState<WaitingStage>(0)
+
+  useEffect(() => {
+    const first = setTimeout(() => setStage(1), STILL_THINKING_AFTER_MS)
+    const second = setTimeout(() => setStage(2), TAKING_LONGER_AFTER_MS)
+    return () => {
+      clearTimeout(first)
+      clearTimeout(second)
+    }
+  }, [])
+
+  return stage
+}
 
 /**
  * Shown from the moment a question is sent until the first word of the answer arrives.
@@ -133,12 +168,7 @@ export const STILL_THINKING_AFTER_MS = 8000
  * anyone who asked for less motion, and screen readers hear the label, not the dots.
  */
 export function AiThinking() {
-  const [slow, setSlow] = useState(false)
-
-  useEffect(() => {
-    const timer = setTimeout(() => setSlow(true), STILL_THINKING_AFTER_MS)
-    return () => clearTimeout(timer)
-  }, [])
+  const stage = useWaitingStage()
 
   return (
     <div className="flex justify-start">
@@ -158,7 +188,7 @@ export function AiThinking() {
             />
           ))}
         </span>
-        <span>{slow ? 'Still thinking…' : 'Thinking…'}</span>
+        <span>{WAITING_LABELS[stage]}</span>
       </div>
     </div>
   )

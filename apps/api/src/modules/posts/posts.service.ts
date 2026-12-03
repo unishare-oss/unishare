@@ -24,6 +24,7 @@ import { FollowsService } from '../follows/follows.service'
 import { TagsService } from '../tags/tags.service'
 import { AiChatStreamEvent, AiSummaryService } from '../ai-summary/ai-summary.service'
 import { buildPracticeQuiz, type PracticeQuiz } from '../ai-summary/practice-quiz-surface'
+import { FLASHCARD_LIMITS, type Flashcard } from '../ai-summary/flashcards'
 import { PrismaService } from '@/prisma/prisma.service'
 import { PostsRepository } from './posts.repository'
 import { CreatePostDto } from './dto/create-post.dto'
@@ -210,10 +211,19 @@ export class PostsService {
     })
   }
 
-  async findOne(id: string, scope: UniversityScope, viewer?: { id?: string; role?: UserRole }) {
+  /**
+   * A post in the viewer's scope. Opening it counts a view; `recordView: false` reads it without
+   * one, for lookups the viewer didn't make themselves (Noto reading a post for them).
+   */
+  async findOne(
+    id: string,
+    scope: UniversityScope,
+    viewer?: { id?: string; role?: UserRole },
+    { recordView = true }: { recordView?: boolean } = {},
+  ) {
     const post = await this.postsRepository.findInScope(id, scope, viewer)
     if (!post) throw new NotFoundException('Post not found')
-    if (viewer?.id) void this.postsRepository.recordView(id, viewer.id)
+    if (recordView && viewer?.id) void this.postsRepository.recordView(id, viewer.id)
     return withVisibleLinkCopies(post)
   }
 
@@ -385,13 +395,15 @@ export class PostsService {
 
   /**
    * Search posts by full-text search
-   * Searches across title, description, and course code using PostgreSQL FTS
+   * Searches across title, description, and course code using PostgreSQL FTS.
+   * `courseCode` keeps one course, before the limit, so a page is full of that course's posts.
    */
   async searchPosts(
     query: string,
     scope: UniversityScope,
     limit: number = 20,
     page: number = 1,
+    courseCode?: string,
   ): Promise<{
     results: any[]
     total: number
@@ -412,6 +424,9 @@ export class PostsService {
       scope.kind === 'university'
         ? Prisma.sql`AND f."universityId" = ${scope.universityId}`
         : Prisma.empty
+    const inCourse = courseCode
+      ? Prisma.sql`AND UPPER(c.code) = ${courseCode.toUpperCase()}`
+      : Prisma.empty
 
     // Use raw SQL only to get ordered IDs — avoids deserializing the Unsupported tsvector column.
     // Uses 'simple' dictionary (no stemming) so alphanumeric course codes like "csc217" are
@@ -433,6 +448,7 @@ export class PostsService {
         AND p."publicationStatus" = ${'PUBLISHED'}
         AND p."deletedAt" IS NULL
         ${inUniversity}
+        ${inCourse}
       ORDER BY p.id, relevance DESC, p."createdAt" DESC
       LIMIT ${limit}
       OFFSET ${(page - 1) * limit}
@@ -454,6 +470,7 @@ export class PostsService {
         AND p."publicationStatus" = ${'PUBLISHED'}
         AND p."deletedAt" IS NULL
         ${inUniversity}
+        ${inCourse}
     `) as { count: bigint }[]
 
     const total = Number(totalResult[0]?.count ?? 0n)
@@ -680,21 +697,15 @@ export class PostsService {
     dto: PracticeQuizDto,
     scope: UniversityScope,
   ): Promise<PracticeQuiz> {
-    await this.assertChatable(postId, scope)
-
-    const post = await this.prisma.post.findFirst({
-      where: { id: postId, deletedAt: null, AND: [postInScope(scope)] },
-      select: { summary: true },
-    })
-    if (!post?.summary?.trim()) {
-      throw new BadRequestException('This post does not have an AI summary yet')
-    }
+    const post = await this.summaryForPractice(postId, scope)
 
     try {
       const questions = await this.aiSummaryService.generateQuizQuestions(
         post.summary,
         dto.count ?? PRACTICE_QUIZ_DEFAULT_COUNT,
       )
+      // generateQuizQuestions only checks the questions it gets, so "[]" comes back as success.
+      if (questions.length === 0) throw new Error('The model returned no questions')
       return buildPracticeQuiz(questions)
     } catch (err) {
       // An unconfigured provider is a deployment state and must stay a 503, as it is for chat.
@@ -702,6 +713,51 @@ export class PostsService {
       this.logger.warn(`Practice quiz failed for post ${postId}: ${(err as Error).message}`)
       throw new BadGatewayException('Could not generate practice questions')
     }
+  }
+
+  /**
+   * Flashcards about the post, for Noto to draw.
+   *
+   * Written from the post's stored summary in one validated call, like the practice quiz, and
+   * behind the same access gate. Nothing is saved: the cards are for the student who asked.
+   */
+  async practiceFlashcards(
+    postId: string,
+    dto: { count?: number },
+    scope: UniversityScope,
+  ): Promise<{ title: string; cards: Flashcard[] }> {
+    const post = await this.summaryForPractice(postId, scope)
+
+    try {
+      const cards = await this.aiSummaryService.generateFlashcards(
+        post.summary,
+        dto.count ?? FLASHCARD_LIMITS.default,
+      )
+      if (cards.length === 0) throw new Error('The model returned no flashcards')
+      return { title: post.title || 'Flashcards', cards }
+    } catch (err) {
+      // Not configured, or busy: a state of the deployment, not a bad generation.
+      if (err instanceof ServiceUnavailableException) throw err
+      this.logger.warn(`Flashcards failed for post ${postId}: ${(err as Error).message}`)
+      throw new BadGatewayException('Could not generate flashcards')
+    }
+  }
+
+  /**
+   * The post a practice quiz or flashcards are written from: chat's access gate, then the post's
+   * own AI summary, which is all they are built from.
+   */
+  private async summaryForPractice(postId: string, scope: UniversityScope) {
+    await this.assertChatable(postId, scope)
+
+    const post = await this.prisma.post.findFirst({
+      where: { id: postId, deletedAt: null, AND: [postInScope(scope)] },
+      select: { title: true, summary: true },
+    })
+    if (!post?.summary?.trim()) {
+      throw new BadRequestException('This post does not have an AI summary yet')
+    }
+    return { title: post.title, summary: post.summary }
   }
 
   /**

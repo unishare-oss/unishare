@@ -87,6 +87,13 @@ export const EXAM_LIMITS = {
   timetableFileBytes: 10 * MB,
 } as const
 
+export const ASSISTANT_LIMITS = {
+  /** One message to Noto. */
+  messageMax: 4000,
+  /** A Noto chat's name. */
+  titleMax: 80,
+} as const
+
 export const CHAT_LIMITS = {
   /** A group's name when it is created. */
   groupNameMax: 30,

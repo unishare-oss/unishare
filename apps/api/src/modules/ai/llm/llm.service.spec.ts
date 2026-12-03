@@ -120,14 +120,12 @@ describe('LlmService', () => {
       mockSendMessage.mockResolvedValue({ response: { text: () => '  quiz json  ' } })
     })
 
-    // Regression: the original callGemini(systemPrompt, userContent) always sent a
-    // (possibly empty-string) user turn, so it always reached the Gemini API. A
-    // call site that sends only a system message with no user turn at all makes
-    // GeminiProvider's `turns` array empty, and it short-circuits to null before
-    // ever calling the SDK. Callers that need a system-only prompt (e.g. quiz
-    // generation) must include an explicit empty-content user turn to preserve
-    // that behaviour -- this test proves such a turn reaches `sendMessage`
-    // instead of being dropped.
+    // Regression: the original callGemini(systemPrompt, userContent) always sent a user turn, so
+    // it always reached the Gemini API. A call site that sends only a system message with no user
+    // turn at all makes GeminiProvider's `turns` array empty, and it short-circuits to null before
+    // ever calling the SDK. So callers with a system-only prompt need a user turn; this test proves
+    // that even an empty one reaches `sendMessage` instead of being dropped. Callers should give
+    // it words anyway: the Gemini proxy refuses an empty one (see generateQuizQuestions).
     it('reaches sendMessage with an empty-content user turn instead of short-circuiting', async () => {
       service = await build()
       const reply = await service.chat(
@@ -163,6 +161,92 @@ describe('LlmService', () => {
     const generationConfig = () =>
       (mockGetGenerativeModel.mock.calls[0] as unknown as [{ generationConfig: object }])[0]
         .generationConfig
+
+    describe('a stalled request', () => {
+      const requestOptions = () => (mockGetGenerativeModel.mock.calls[0] as unknown[])[1]
+      const abort = (message: string) => {
+        const err = new Error(message)
+        err.name = 'AbortError'
+        return err
+      }
+      /** The error the SDK really throws when its timeout aborts a request. */
+      const sdkAbort = () => {
+        const { GoogleGenerativeAIAbortError } =
+          jest.requireActual<typeof import('@google/generative-ai')>('@google/generative-ai')
+        return new GoogleGenerativeAIAbortError(
+          'Request aborted when fetching https://proxy/x: This operation was aborted',
+        )
+      }
+
+      it('is cut off after the caller’s timeout, which the SDK is told about', async () => {
+        service = await build()
+        await service.chat([{ role: 'user', content: 'hi' }], { timeoutMs: 40_000 })
+        expect(requestOptions()).toEqual({ timeout: 40_000 })
+      })
+
+      it('keeps the base URL beside the timeout', async () => {
+        configValues.AI_SUMMARY_BASE_URL = 'https://gemini-proxy.example'
+        service = await build()
+        await service.chat([{ role: 'user', content: 'hi' }], { timeoutMs: 40_000 })
+        expect(requestOptions()).toEqual({
+          baseUrl: 'https://gemini-proxy.example',
+          timeout: 40_000,
+        })
+      })
+
+      it('sends no timeout unless the caller asks for one', async () => {
+        service = await build()
+        await service.chat([{ role: 'user', content: 'hi' }])
+        expect(requestOptions()).toBeUndefined()
+      })
+
+      it('is tried again, and the second try can answer', async () => {
+        jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined)
+        mockSendMessage
+          .mockRejectedValueOnce(abort('Request aborted when fetching https://proxy'))
+          .mockResolvedValueOnce({ response: { text: () => 'quiz json' } })
+        service = await build()
+
+        await expect(
+          service.chat([{ role: 'user', content: 'hi' }], { timeoutMs: 100 }),
+        ).resolves.toBe('quiz json')
+        expect(mockSendMessage).toHaveBeenCalledTimes(2)
+      })
+
+      // Regression: the SDK's own abort error is named "Error" and its message is prefixed, so a
+      // check written against an invented error shape never matched it and nothing was retried.
+      it('is tried again when the SDK itself reports the timeout, in its own error', async () => {
+        jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined)
+        mockSendMessage
+          .mockRejectedValueOnce(sdkAbort())
+          .mockResolvedValueOnce({ response: { text: () => 'quiz json' } })
+        service = await build()
+
+        await expect(
+          service.chat([{ role: 'user', content: 'hi' }], { timeoutMs: 100 }),
+        ).resolves.toBe('quiz json')
+        expect(mockSendMessage).toHaveBeenCalledTimes(2)
+      })
+
+      it('ends as "busy" rather than a 500 when every try stalls', async () => {
+        jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined)
+        mockSendMessage.mockRejectedValue(abort('Request aborted when fetching https://proxy'))
+        service = await build()
+
+        await expect(
+          service.chat([{ role: 'user', content: 'hi' }], { timeoutMs: 100 }),
+        ).rejects.toBeInstanceOf(ServiceUnavailableException)
+        expect(mockSendMessage).toHaveBeenCalledTimes(3)
+      })
+
+      it('is not mistaken for a timeout when no timeout was set', async () => {
+        mockSendMessage.mockRejectedValue(abort('The user aborted a request'))
+        service = await build()
+        // Someone else's abort is not retried: it is not a stall.
+        await expect(service.chat([{ role: 'user', content: 'hi' }])).rejects.toThrow('aborted')
+        expect(mockSendMessage).toHaveBeenCalledTimes(1)
+      })
+    })
 
     it('caps the output at the caller’s budget plus room for thinking', async () => {
       service = await build()
