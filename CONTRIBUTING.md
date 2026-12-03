@@ -125,8 +125,7 @@ dev
 1. Create a branch from `dev` (or from a parent feature branch for sub-tasks)
 2. Make your changes, with tests next to the code they cover
 3. Run `pnpm lint`, `pnpm build` and the tests for the app you changed
-   (`pnpm --filter api test`, `pnpm --filter web test`). CI lints and builds but does not run
-   tests.
+   (`pnpm --filter api test`, `pnpm --filter web test`). CI runs all of them on your PR too.
 4. Open a pull request against `dev` with a clear description, and fill in the PR template
 5. Address CodeRabbit's review comments
 

@@ -62,8 +62,10 @@ Deployment lives in **infra** (`unishare-oss/infra`, Helm chart `unishare-chart/
 | New migration          | `cd apps/api && pnpm db:migrate --name <what_changed>`                                     |
 | Sync API spec into web | API running, then `pnpm api:sync` (writes `apps/web/openapi.json`, regenerates the client) |
 
-CI (`.github/workflows/ci.yml`) runs install, codegen, lint and build only. **It does not run
-tests**, so run the tests for what you changed yourself and say which ones you ran.
+CI (`.github/workflows/ci.yml`) runs three jobs on every PR: Lint & Build, API tests and Web
+tests. Run the tests for what you changed before you push, so CI is a check and not the first
+run, and say which ones you ran. A failing test is yours to fix, not to skip; the suites pass
+on `dev`.
 
 ## Git and PR flow
 

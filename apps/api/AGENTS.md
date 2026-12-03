@@ -81,6 +81,7 @@ Regenerate the web's spec and client so the web compiles against the change: run
 - `pnpm test` (Jest with `--experimental-vm-modules`, already in the script). Run one file with
   `pnpm test -- <path>`.
 - e2e specs in `test/` need a database: `pnpm test:e2e`.
-- CI does not run tests. Run the specs for what you changed, and before calling a failure
-  yours, check whether it also fails on `dev` (some collab specs already do).
+- CI runs the whole suite (the "API tests" job), with no database or Redis: specs mock both.
+  Run the specs for what you changed before you push. The suite passes on `dev`, so a failure
+  is yours.
 - Use `Logger` from `@nestjs/common` with the class name as context, not `console`.

@@ -70,4 +70,5 @@ New files use kebab-case (`post-card.tsx`), components are named exports in Pasc
 - On Node 25 or newer, Vitest needs a localStorage file:
   `NODE_OPTIONS=--localstorage-file=/tmp/vitest-ls.db pnpm test`.
 - Mock hooks at the module boundary (`vi.mock('@/hooks/use-features', ...)`), as existing tests do.
-- CI does not run tests. Run the ones for what you changed and `pnpm build`, which type-checks.
+- CI runs the whole suite (the "Web tests" job) and `pnpm build`, which type-checks. Run the
+  tests for what you changed, and the build, before you push.

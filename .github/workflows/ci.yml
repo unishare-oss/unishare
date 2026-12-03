@@ -19,30 +19,53 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v6
+      - name: Set up the workspace
+        uses: ./.github/actions/setup-workspace
         with:
-          version: '10.29.2'
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: pnpm
-
-      - name: Install dependencies
-        run: pnpm install
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.GH_PACKAGES_TOKEN || secrets.GITHUB_TOKEN }}
-
-      - name: Generate Prisma client
-        run: pnpm --filter api db:generate
-
-      - name: Generate API client
-        run: pnpm --filter web api:generate
+          token: ${{ secrets.GH_PACKAGES_TOKEN || secrets.GITHUB_TOKEN }}
 
       - name: Lint
         run: pnpm lint
 
       - name: Build
         run: pnpm build
+
+  test-api:
+    name: API tests
+    runs-on: ubuntu-latest
+    if: github.actor != 'unishare-release-bot[bot]'
+    permissions:
+      contents: read
+      packages: read
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up the workspace
+        uses: ./.github/actions/setup-workspace
+        with:
+          token: ${{ secrets.GH_PACKAGES_TOKEN || secrets.GITHUB_TOKEN }}
+
+      - name: Test
+        run: pnpm --filter api test
+
+  test-web:
+    name: Web tests
+    runs-on: ubuntu-latest
+    if: github.actor != 'unishare-release-bot[bot]'
+    permissions:
+      contents: read
+      packages: read
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up the workspace
+        uses: ./.github/actions/setup-workspace
+        with:
+          token: ${{ secrets.GH_PACKAGES_TOKEN || secrets.GITHUB_TOKEN }}
+
+      - name: Test
+        run: pnpm --filter web test

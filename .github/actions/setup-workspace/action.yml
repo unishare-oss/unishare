@@ -1,0 +1,35 @@
+name: Set up the workspace
+description: pnpm, Node, the dependencies, and the generated Prisma and API clients, which are not committed.
+
+inputs:
+  token:
+    description: A token that can read GitHub Packages, for the one private package .npmrc needs.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Setup pnpm
+      uses: pnpm/action-setup@v6
+      with:
+        version: '10.29.2'
+
+    - name: Setup Node.js
+      uses: actions/setup-node@v7
+      with:
+        node-version: 24
+        cache: pnpm
+
+    - name: Install dependencies
+      shell: bash
+      run: pnpm install
+      env:
+        NODE_AUTH_TOKEN: ${{ inputs.token }}
+
+    - name: Generate Prisma client
+      shell: bash
+      run: pnpm --filter api db:generate
+
+    - name: Generate API client
+      shell: bash
+      run: pnpm --filter web api:generate
